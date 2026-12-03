@@ -322,6 +322,11 @@ def 내용(가정, 가정경로, 언어="ko", 이름말=None):
                         한[k] = _n(x)
                         서[k] = fs
                 출 = [x for x in (_딴말(칸, "범위출처", 언어), _딴말(칸, "까닭", 언어)) if x]
+                # 판정 7회차 D6-4. 판단 칸의 구조 단절 메모(범위는 편입 전 구조로 잰 값 따위)를 17번 출처 칸에 싣는다. 영어판은 그 언어 글이 있을 때만
+                단 = 칸.get("구조단절") if isinstance(칸.get("구조단절"), dict) else {}
+                단글 = 단.get("글") if 언어 == "ko" else ((단.get(언어) or {}).get("글") if isinstance(단.get(언어), dict) else None)
+                if 단글 and 단글 not in 출:
+                    출.append(설("구조단절", 글=단글))
                 한["출처"] = 설("출처잇기").join(출)
                 한["집단"] = _집단글(c)
                 한["지속"] = ((c.get("지속성형태") or {}).get("형태") or "") if isinstance(c.get("지속성형태"), dict) else ""

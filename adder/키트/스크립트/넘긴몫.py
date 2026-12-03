@@ -60,6 +60,20 @@ _번호들 = re.compile(r"([ICR]-\d+)")
 _검토 = re.compile(r"\(검토 (R-\d+)")
 
 
+_시나리오re = re.compile(r"\[?(비관|기준|낙관)\]?")
+_같은물음넘김 = re.compile(r"같은 물음: 넘긴 몫 원천 물음")
+
+
+def _시나리오빼기(머리):
+    """판정7 S7-1. 경보 머리에서 시나리오 낱말(비관 · 기준 · 낙관)을 뺀 글. 시나리오만 다른 같은 경보를 한 줄로 묶는 키."""
+    return re.sub(r"\s+", " ", _시나리오re.sub("", 머리, count=1)).strip()[:80]
+
+
+def _펴기(글):
+    """판정7 S7-1 · O7-3. 여러 줄 경보를 한 줄로 편다(줄 사이 「 / 」). 장부는 첫 줄만 실어 뒤 줄(손잡이 · 행 이름)을 잃었다."""
+    return " / ".join(l.strip() for l in ("%s" % 글).replace("PLACE_N", "\n").split("\n") if l.strip())
+
+
 def _읽기(p):
     try:
         return json.load(io.open(p, encoding="utf-8"))
@@ -243,6 +257,64 @@ def _연결근거(폴더, x):
     return (" (근거 _raw/%s%s)" % (f, ", 별도. 연결 파일에서 이 계정을 찾지 못했다" if "별도" in f else "")) if f else ""
 
 
+다른자기저 = ("다른자", "다른정의")      # 「다른범위」(급여와 인원의 범위 차 · 묶음 태그)는 자체검사 ㊴ 목록에 표지만 단다
+
+
+def _수들(v):
+    """가정 칸 값(스칼라 · 시나리오 · 열 사전)의 숫자 잎 목록."""
+    if isinstance(v, bool):
+        return []
+    if isinstance(v, (int, float)):
+        return [float(v)]
+    if isinstance(v, dict):
+        return [y for k in v for y in _수들(v[k])]
+    if isinstance(v, list):
+        return [y for k in v for y in _수들(k)]
+    return []
+
+
+def _값글(값들):
+    if not 값들:
+        return "없음"
+    a, b = min(값들), max(값들)
+    return ("%.4g" % a) if abs(a - b) <= 1e-12 else "%.4g ~ %.4g" % (a, b)
+
+
+def 엔진자범위(칸, 결합, 번):
+    """판정7 S7-2 · J7-3. 다른 자 칸의 엔진 자 범위. 돌려주는 것은 {"글", "출처", "안"(값들이 범위 안인가)} 또는 None.
+    ① 결합민감도 손잡이(`손잡이` · `뺀손잡이`)의 `다시쓴범위` {하, 상, 근거}(judge-21. 하 · 상은 그 줄의 값)
+    ② 동인진단 판단 칸 `대조` 가운데 「가정 원천」 으로 「다시 잰」 값(회계연도 열만. 없으면 모든 열)의 최소 ~ 최대."""
+    for h in (list((결합 or {}).get("손잡이") or []) + list((결합 or {}).get("뺀손잡이") or [])) if isinstance(결합, dict) else []:
+        if not isinstance(h, dict) or not isinstance(h.get("다시쓴범위"), dict):
+            continue
+        if 번 not in {("%s" % y).replace("A-", "").strip() for y in (h.get("대상") or [])}:
+            continue
+        d = h["다시쓴범위"]
+        a, b = d.get("하"), d.get("상")
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            lo, hi = min(a, b), max(a, b)                 # 결합 `다시쓴범위` 의 하 · 상은 그 줄의 값이다(오프셋이 아니다)
+            폭 = max(abs(hi - lo) * 0.01, 1e-9)
+            return {"글": "[%.4g, %.4g]" % (lo, hi), "출처": "결합 다시쓴범위%s" % ((". %s" % ("%s" % d["근거"])[:80]) if d.get("근거") else ""),
+                    "안": (lambda 값들, lo=lo, hi=hi, 폭=폭: bool(값들) and all(lo - 폭 <= x <= hi + 폭 for x in 값들))}
+    for k, v in ((칸.get("대조") or {}).items() if isinstance(칸.get("대조"), dict) else []):
+        if "가정 원천" in k and "다시 잰" in k and isinstance(v, dict):
+            쌍 = [(c, x) for c, x in v.items() if isinstance(x, (int, float)) and not isinstance(x, bool)]
+            연 = [x for c, x in 쌍 if ("%s" % c).startswith("FY")] or [x for _c, x in 쌍]
+            if not 연:
+                continue
+            lo, hi = min(연), max(연)
+            폭 = max(abs(hi - lo) * 0.01, 1e-9)
+            return {"글": "[%.4g, %.4g]" % (lo, hi), "출처": "동인진단 대조: %s" % k[:40],
+                    "안": (lambda 값들, lo=lo, hi=hi, 폭=폭: bool(값들) and all(lo - 폭 <= x <= hi + 폭 for x in 값들))}
+    return None
+
+
+def _빈열(글):
+    """판정7 한섬 Q8. 확인 불가 글이 짚은 빈 열(「뒤 열 FY2025A · 1H26A 을 찾지 못했다」) 목록. 못 읽으면 빈 목록."""
+    m = re.search(r"뒤 열\s+(.+?)\s*(?:을|를)\s*찾지 못했다", "%s" % 글)
+    return re.findall(r"(?:FY\d{4}A|\d[HQ]\d{2}A)", m.group(1)) if m else []
+
+
 def 결합범위물음(결):
     """판정 5회차 S5-1 · J5-1. `_raw/결합민감도.json` 의 손잡이(`손잡이` · `뺀손잡이`) 가운데 `범위밖` 이면서 범위 근거가 약하다는 표지(`범위약`)가 있거나
     덮여 결합에서 뺀(`덮은손잡이`) 것의 물음 글 목록. 결합 경보는 이런 손잡이를 단정하지 않으므로 사람이 범위를 정하는 자리를 여기에 둔다."""
@@ -274,10 +346,11 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
     폴더 = 원천폴더 or os.path.join(회차, "_raw")
     줄 = []
 
-    def 넣기(출처, 종류, 글, 번호=None, 닫힘=None, 칸=None, 길=240):
+    def 넣기(출처, 종류, 글, 번호=None, 닫힘=None, 칸=None, 길=240, 키글=None):
         """칸 = (블록, 번호) 면 키를 칸과 그 값에 묶는다(근거 글을 다듬어도 닫힘이 풀리지 않고, 값이 바뀌면 다시 열린다 — 3차 회차 6번).
-        칸이 없는 줄(도구가 낸 글)은 종전대로 글에 묶는다. 길 = 장부에 남기는 글 길이(키는 글 앞 80자라 길이와 무관하다)."""
-        옛키 = _키(출처, 종류, 번호, _첫줄(글)[:80])
+        칸이 없는 줄(도구가 낸 글)은 종전대로 글에 묶는다. 길 = 장부에 남기는 글 길이(키는 글 앞 80자라 길이와 무관하다).
+        키글 = 키를 셀 글(판정7 S7-1. 여러 줄 경보를 한 줄로 펴 실을 때 키는 종전처럼 첫 줄로 센다)."""
+        옛키 = _키(출처, 종류, 번호, _첫줄(글 if 키글 is None else 키글)[:80])
         if 칸:
             값 = json.dumps(_칸값(가정, 칸[0], 칸[1]), ensure_ascii=False, sort_keys=True)
             키 = _키(출처, 종류, "칸", 칸[0], 칸[1], "값", 값)
@@ -308,10 +381,38 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
             if isinstance(마, dict) and 마.get("판정") == "마감" and not (set(번호들) & 미완):
                 닫 = "워크북 마감(%s) — 15번 %s 통과" % (os.path.basename(마곳), " · ".join(번호들))
             넣기("자체검사 %s" % 기호, "15번 판정", x, " · ".join(번호들), 닫)
+        # 판정7 S7-1. 「검토 R-n」 꼬리표가 없는 경보도 싣는다(㉖ 반기 금액 · 물량 역방향 · 스프레드 · 인건비율 따위가 장부에 닿지 않았다).
+        # 키는 검사 기호와 글 머리. 시나리오 낱말만 다른 같은 글은 한 줄로 묶고 시나리오를 적는다(정보는 그대로 남는다).
+        # 여러 줄 경보는 한 줄로 펴서 싣는다(판정7 O7-3. 첫 줄만 실어 뒤 줄의 손잡이가 장부에 닿지 않았다). 키는 종전처럼 첫 줄로 센다
+        묶음 = {}
         for x in 검.get("경보") or []:
-            m = _검토.search("%s" % x)
+            x = "%s" % x
+            if x.strip().startswith("방향 미선언 "):
+                continue                                    # 자체검사도 세지 않는 줄
+            m = _검토.search(x)
             if m:
-                넣기("자체검사 %s" % 기호, "검토 의견", x, m.group(1))
+                넣기("자체검사 %s" % 기호, "검토 의견", _펴기(x), m.group(1), 길=1200, 키글=x)
+                continue
+            m = _15번.search(x)
+            if m:
+                번호들 = _번호들.findall(m.group(1))
+                닫 = None
+                if isinstance(마, dict) and 마.get("판정") == "마감" and not (set(번호들) & 미완):
+                    닫 = "워크북 마감(%s). 15번 %s 통과" % (os.path.basename(마곳), " · ".join(번호들))
+                넣기("자체검사 %s" % 기호, "15번 판정", _펴기(x), " · ".join(번호들), 닫, 길=600, 키글=x)
+                continue
+            if _같은물음넘김.search(x):
+                continue                                    # 같은 물음을 원천 물음 줄이 이미 싣는다(㉟ 공급자금융)
+            머리 = _시나리오빼기(_첫줄(x))
+            시 = _시나리오re.search(_첫줄(x))
+            if 머리 in 묶음:
+                if 시:
+                    묶음[머리][1].append(시.group(1))
+                continue
+            묶음[머리] = (x, [시.group(1)] if 시 else [])
+        for 머리, (x, 시들) in 묶음.items():
+            덧 = (" (같은 경보: 시나리오 %s)" % " · ".join(시들)) if len(시들) > 1 else ""
+            넣기("자체검사 %s" % 기호, "자체검사 경보", _펴기(x) + 덧, None, 길=1200 + len(덧), 키글=머리)
 
     # ── 멈춤 — 마지막 멈춤의 문항(값 · 범위)과 답
     기록 = _읽기(os.path.join(폴더, "멈춤기록.json"))
@@ -355,18 +456,44 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
                     x.get("노드"), ("%s(%s)" % (확.get("방식"), 확.get("시각"))) if 확.get("누가") == "사람" else None)
 
     # ── 다른 갈래가 남긴 「모름」 표지(12차 gate-20). 키가 없는 회차는 건너뛴다.
-    #    ① 동인진단 판단 칸의 기저 「다른자」: 그 범위는 엔진이 읽는 자와 다른 자로 잰 것이다. 근거 글이 「다른 자」 를 짚으면 닫힌다
+    #    ① 동인진단 판단 칸의 기저 「다른자」(판정7: 「다른정의」 도. 엔진이 그 칸을 읽고 범위가 있을 때만): 그 범위는 엔진이 읽는 자와
+    #       다른 자로 잰 것이다. 엔진 자 범위(결합 `다시쓴범위`, 없으면 동인진단 `대조` 의 가정 원천으로 다시 잰 값)를 함께 싣는다.
+    #       판정7 S7-2. 근거 칸에 「다른 자」 라고만 적어서는 닫지 않는다. 지금 값이 엔진 자 범위 안이거나 `--사유` 가 있어야 닫힌다
+    결합 = _읽기(os.path.join(폴더, "결합민감도.json"))
     for x in ((진단 or {}).get("항목") or []) if isinstance(진단, dict) else []:
         판 = (x.get("판정") if isinstance(x, dict) and isinstance(x.get("판정"), dict) else {}) or {}
         for 칸 in 판.get("판단칸") or []:
-            if not (isinstance(칸, dict) and 칸.get("기저") == "다른자" and 칸.get("번호") is not None):
+            if not (isinstance(칸, dict) and 칸.get("번호") is not None):
                 continue
             번 = "%s" % 칸["번호"]
-            근 = json.dumps((가정.get("근거") or {}).get(번) or "", ensure_ascii=False)
-            닫 = "근거.%s 가 다른 자를 짚음" % 번 if re.search(r"다른\s?자", 근) else None
-            넣기("동인 진단", "다른 자 범위", "%s %s: 동인진단이 낸 범위는 엔진이 읽는 자와 다른 자로 잰 것입니다(%s). 이 범위로 값을 고르지 않거나, "
-                "그 자를 쓴 까닭을 근거.%s 에 「다른 자」 로 적습니다" % (번, 칸.get("이름") or "", ("%s" % (칸.get("기저근거") or "기저근거 없음"))[:160], 번),
-                번, 닫, 칸=("근거", 번), 길=400)
+            if 칸.get("근거모름") is True:            # drv-21 표지. 모르는 값으로 잰 기저근거
+                넣기("동인 진단", "근거 모름", "%s %s: 동인진단이 범위 근거의 한 값을 모른 채 쟀습니다(%s). 그 값을 원문에서 확인한 뒤 범위를 씁니다. "
+                    "확인했거나 이 범위를 쓰지 않으면 `--사유` 로 적습니다" % (번, 칸.get("이름") or "", ("%s" % (칸.get("기저근거") or "기저근거 없음"))[:200]),
+                    번, None, 길=400)
+            기 = 칸.get("기저")
+            범 = 칸.get("범위")
+            범있음 = isinstance(범, list) and bool(범) and all(isinstance(v, (int, float)) for v in 범)
+            if 기 not in 다른자기저 or (기 != "다른자" and (_칸값(가정, "근거", 번) is None or not 범있음)):
+                continue
+            엔 = 엔진자범위(칸, 결합, 번)
+            값들 = _수들(_칸값(가정, "근거", 번))
+            닫, 엔글 = None, "엔진 자 범위는 아직 없습니다"
+            if 엔:
+                엔글 = "엔진 자 범위 %s(%s)" % (엔["글"], 엔["출처"])
+                if 엔["안"](값들):
+                    닫 = "지금 값이 엔진 자 범위 %s 안" % 엔["글"]
+            범글 = ("범위 [%s]" % ", ".join("%.4g" % v for v in 범)) if 범있음 else "범위"
+            넣기("동인 진단", "다른 자 범위", "%s %s: 동인진단이 낸 %s 는 엔진이 읽는 자와 다른 자(기저 %s)로 잰 것입니다(%s). %s. 지금 값 %s. "
+                "이 범위로 값을 고르지 않습니다. 엔진 자 범위 안 값을 고르거나 그 값을 둔 까닭을 `--사유` 로 적습니다(근거 칸에 「다른 자」 만 적어서는 닫히지 않습니다)"
+                % (번, 칸.get("이름") or "", 범글, 기, ("%s" % (칸.get("기저근거") or "기저근거 없음"))[:160], 엔글, _값글(값들)),
+                번, 닫, 칸=("근거", 번), 길=700)
+    #    ③ 회차실행이 `--다시` 로 보호 단계를 덮기 전에 남긴 보존본(run-21 `_회차실행/보존.json`). 사람이 고친 판이었으면 고친 몫을 새 판에 옮겨야 한다
+    보존 = _읽기(os.path.join(회차, "_회차실행", "보존.json"))
+    for x in (보존 if isinstance(보존, list) else ((보존 or {}).get("보존") or []) if isinstance(보존, dict) else []):
+        if isinstance(x, dict) and x.get("보존"):
+            넣기("회차실행", "보존본", "%s 단계: `--다시` 로 덮기 전 산출 %s 를 %s 에 남겼습니다. 사람이나 갈래가 고친 판이었으면 두 판을 견주어 고친 몫을 새 판에 다시 "
+                "옮깁니다. 옮겼거나 옮길 것이 없으면 `--사유` 로 적습니다%s" % (x.get("단계") or "?", x.get("원래") or "?", x.get("보존"),
+                                                          (" (까닭: %s)" % x.get("까닭")) if x.get("까닭") else ""), None, None, 길=400)
     #    ② 거친 바퀴 편입크기 행의 「크기모름」: 편입 의심 해의 크기를 셈하지 못했다. 사람이 `관측.구조블록시작연도` 를 적으면 닫힌다
     바퀴 = _읽기(os.path.join(폴더, "거친바퀴.json"))
     본해 = set()
@@ -415,6 +542,23 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
         같 = "(모순 장부 M-06 · 투자능력 물음과 같은 판단. 이 줄에서 정하면 자체검사 ㉟ 의 그 경보도 닫힌다) " if "공급자금융" in ("%s" % q.get("물음")) else ""
         넣기("원천 조립", "원천 물음", "13번 %s %s: %s%s" % (번, q.get("이름") or "", 같, q.get("물음") or ""), 번, 닫, 칸=칸)
 
+    # ── 투자능력 공급자금융 물음(판정7 H7-2). 원천 조립이 약정 표를 못 찾아 물음을 내지 않은 회차에서 투자능력만 약정을 읽고 물었다.
+    #    같은 물음이 원천 조립에 있으면 그 줄이 정본이라 싣지 않는다. `--사유` 로 닫는다(분류는 사람이 정한다)
+    공원천 = any(isinstance(q, dict) and "공급자금융" in ("%s" % q.get("물음")) for q in ((조립 or {}).get("물음") or [])) if isinstance(조립, dict) else False
+    능 = _읽기(os.path.join(폴더, "투자능력.json"))
+    공 = 능.get("공급자금융") if isinstance(능, dict) and isinstance(능.get("공급자금융"), dict) else None    # drv-21 최상위 키. 약정이 없으면 null
+    능물음 = ([dict(공, 재료=["%s %s %s(%s)" % (y.get("이름") or "", y.get("금액") if y.get("금액") is not None else "", y.get("통화") or "", y.get("기준일") or "")
+                              for y in (공.get("약정") or []) if isinstance(y, dict)])] if 공 and 공.get("분류") is None
+            else ([] if 공 else ((능 or {}).get("물음") or []) if isinstance(능, dict) else []))
+    for q in (능물음 if not 공원천 else []):
+        if not (isinstance(q, dict) and "공급자금융" in ("%s" % q.get("항목")) + ("%s" % q.get("물음"))):
+            continue
+        재 = q.get("재료") if isinstance(q.get("재료"), list) else ([q["재료"]] if q.get("재료") else [])
+        넣기("투자능력", "원천 물음", "%s: %s. 후보 %s. 재료 %s. 원천 조립은 약정 표를 못 찾아 이 물음을 내지 않았다(모순 장부 M-06 과 같은 판단). "
+            "분류를 정하면 가정 `소비처`(35 · 37 따위)에 적고 이 줄은 `--사유` 로 닫는다"
+            % (q.get("항목") or "공급자금융약정", q.get("물음") or "", " / ".join("%s" % y for y in (q.get("후보") or [])) or "-",
+               " / ".join(("%s" % y).strip()[:80] for y in 재[:3]) or "-"), None, None, 길=600)
+
     # ── 동인원천 확인 불가(판정 3회차 C3). 동인원천이 읽지 못한 칸(퇴직급여 538 · 사업지표 따위)은 로그에만 남았다. 원천 칸 번호면
     #    가정 원천에 값과 근거가 서면 닫히고, 번호가 아닌 항목은 `--사유` 로 닫는다
     동원 = _읽기(os.path.join(폴더, "동인원천.json"))
@@ -424,9 +568,12 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
         항 = ("%s" % (x.get("항목") or "")).strip()
         닫, 칸 = None, None
         if 항.isdigit():
+            # 판정7 한섬 Q8. 옛 열에 값이 있다고 닫으면 「뒤 열을 찾지 못했다」 는 확인 불가가 스스로 닫힌다. 글이 짚은 빈 열(「뒤 열 X · Y」)에
+            # 모두 값이 서야 닫는다. 빈 열을 글에서 못 읽으면 닫지 않는다(`--사유` 로 닫는다)
             원 = (가정.get("원천") or {}).get(항)
-            if isinstance(원, dict) and any(v is not None for v in 원.values()) and (가정.get("원천근거") or {}).get(항):
-                닫 = "원천 %s 에 값과 근거가 섰다" % 항
+            빈열 = _빈열(x.get("원인") or x.get("까닭") or "")
+            if (빈열 and isinstance(원, dict) and all(원.get(c) is not None for c in 빈열) and (가정.get("원천근거") or {}).get(항)):
+                닫 = "원천 %s 의 빈 열(%s)에 값과 근거가 섰다" % (항, " · ".join(빈열))
             칸 = ("원천근거", 항)
         넣기("동인원천", "확인 불가", "%s: %s" % (항 or "항목 없음", x.get("원인") or x.get("까닭") or ""), 항 or None, 닫, 칸=칸)
 

@@ -179,6 +179,7 @@
   "날짜없음": "no date",
   "해당없음연동": "Not applicable: {까닭}",
   "출처잇기": "; ",
+  "구조단절": "Structural break. {글}",
   "재료_카드대신": "assumption cells of the variable cards instead of the driver map",
   "재료_못실음": "{못} of {n} rows not shown (sheet rows {최대})"
  },
@@ -319,7 +320,27 @@
   "사업보고서": "Annual report {d} (receipt {r})",
   "반기보고서": "Half-year report {d} (receipt {r})",
   "분기보고서": "Quarterly report {d} (receipt {r})",
-  "최저한세": "Global minimum tax: {g}"
+  "최저한세": "Global minimum tax: {g}",
+  "추세줄범위": "Lowest and highest coefficient over the last {n} years of a trending line ({a}~{b}). The coefficient over {c}~{d} is {방} ({k} reversal(s), each within {p} of the prior value), so the overall lowest and highest {r} is not used as the range",
+  "추세줄까닭": "The lowest and highest are the start and end of a trend, not the trough and peak of a cycle. There is no evidence of reversion to a cycle average. A person decides whether the trend continues and where it stops (question)",
+  "인원근거없음": "No evidence that headcount follows volume or a revenue-segment Q indicator; headcount path = growth rate (the relation is in the evidence)",
+  "이익연동0못뺌": "Profit-linked share: labour cost per head ~ trend + operating profit per head, slope {b} (90% interval {lo}~{hi}; {n} years observed, {a}~{c}); cannot exclude 0",
+  "이익연동섞임": "Profit-linked share: labour cost per head ~ trend + operating profit per head, slope {b} (90% interval {lo}~{hi}; {n} years observed, {a}~{c}); lower bound above 0: labour cost includes profit-linked pay",
+  "성과급원문곳": "Bonus scheme mentioned in {n} place(s) in the filings (rate not confirmed): {w}",
+  "구조선택": "Structural choice (not a value)",
+  "현금CAPEX여러해": "Cash tangible CAPEX ÷ revenue over several years: robust centre {m} ± {s}p ({목})",
+  "현금CAPEX작은해": "Cash tangible CAPEX ÷ revenue in years with small expansion: robust centre {m} ± {s}p ({목})",
+  "경량풀이짧음": "Asset-light company with investment that follows revenue: maintenance CAPEX (tangible) = revenue × 851; intangible purchases go to 160. If growth investment is set separately (projects or growth rule), 851 is maintenance only; then choose near tangible depreciation ÷ revenue (comparison), and a value near the actual total CAPEX rate triggers sheet 15 R-111 and ㊹ ④",
+  "경량성장짝": "Asset-light, but the assumption sets growth rule = sales-to-capital. Keep it and set the maintenance rule to its pair (depreciation-linked: net CAPEX = Δrevenue ÷ 859). Paired with revenue-linked maintenance, growth investment would be counted twice (S5R1-N1)",
+  "S2C순장부": "3-year windows Δrevenue ÷ Δtangible assets (net book value, balance sheet): {n} window(s) ({a}~{b}; Δrevenue > 10% of opening)",
+  "S2C사분위": "3-year windows Δrevenue ÷ Δtangible assets ({n} window(s) with Δrevenue > 10% of opening; quartiles, median {m})",
+  "S2C까닭": "Growth without projects is not free: growth CAPEX = Δrevenue (annualised) ÷ 859 (Damodaran sales-to-capital). With depreciation-linked maintenance, net CAPEX = growth CAPEX, so 859 is on the same basis as Δrevenue ÷ Δnet tangible assets",
+  "상각가정원천": "Assumption source (579 - 78) ÷ (opening (17 + 19) + 80 ÷ 2). {목}",
+  "상각률사용권풀이": "156 takes the observed depreciation rate (not 1 ÷ useful life). For a company with large right-of-use assets, measuring on the owned-tangible basis (excluding right-of-use) puts depreciation below half",
+  "몇개년범위": "with no phase split; range {a}~{b}",
+  "미지급범위": "Accrued expenses ÷ SG&A × 365, within engine 190 (sheet 13 rows 35 · 36; the working capital share for services and SaaS). Comparison · range {r}",
+  "원문줄": "{보} line {l}",
+  "공시있음출처": "disclosed ({출})"
  },
  "낱말": {
   "매출액": "revenue",
@@ -387,6 +408,10 @@
   "기타의유형자산": "Other PP&E",
   "기타유형자산": "Other PP&E",
   "사용권자산": "Right-of-use assets",
-  "투자부동산": "Investment property"
+  "투자부동산": "Investment property",
+  "상승": "rising",
+  "하락": "falling",
+  "매출(연환산) ÷ 기말 잔액 \u2014 엔진 9번 21 과 같은 자": "annualised revenue ÷ closing balance, same basis as engine sheet 9 row 21",
+  "매출원가(연환산) \u2014 엔진 9번 112 = 5번 18 의 자": "annualised cost of sales, the basis of engine sheet 9 row 112 = sheet 5 row 18"
  }
 }
