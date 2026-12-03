@@ -23,8 +23,9 @@
   원천 물음  `_raw/원천_조립.json` 의 「물음」(dart_원천 이 낸 판단 행 · 사람이 가를 물음, 넥센 6차 결함 2). 가정 `소비처` 에 분류 낱말을 적으면
             (기본 분류가 있는 줄은 기본과 다르게 적거나 `--사유`) 닫힌다. 원천 칸 물음(98 따위)은 그 칸에 값과 근거가 서면 닫힌다.
             번호 없는 물음(구조 단절 따위)도 싣는다. `--사유` 로 닫고, 구조 단절은 `관측.구조블록시작연도` 를 적으면 닫힌다(11차)
+            구조 단절 물음에는 편입 회사 크기 칸(`편입크기` 따위. 물음 칸 또는 `_raw/거친바퀴.json` 머리)이 있으면 끝에 붙인다(판정 4회차)
   매출 정의  손익계산서에 총액 매출과 다른 수익 지표(`거친바퀴.매출정의물음`, 판단값 `거친범위.순액지표낱말`)가 있으면 어느 분모 위에
-            세울지 묻는다. `--사유` 로 닫는다(11차 제일기획 3절)
+            세울지 묻는다. `--사유` 로 닫는다(11차 제일기획 3절). 근거 파일은 연결 재무 파일을 먼저 적는다(판정 4회차)
   미배선 축  `_raw/매출스트림_웹조사.json` 의 축(B1 `scenario_axes[]` · B2 `축추가[]`) 가운데 `_raw/축배선.json` 으로 가정 줄에 잇지 않은 것
             (`거친바퀴.미배선축`. 한 표의 `B1축_미배선` · `B2축_미배선` 과 같은 셈). 축을 배선하면 줄이 사라지고, 축배선 줄이나 축 항목의
             `안담은사유`(20자 넘게)를 적으면 닫힌다
@@ -86,8 +87,8 @@ def 사유찾기(사유표, x):
     return 사유표.get(x["키"]) or (사유표.get(x["옛키"]) if x.get("옛키") else None)
 
 
-def _첫줄(글):
-    return re.sub(r"\*\*", "", ("%s" % 글).strip().split("\n")[0]).strip()[:240]
+def _첫줄(글, 길=240):
+    return re.sub(r"\*\*", "", ("%s" % 글).strip().split("\n")[0]).strip()[:길]
 
 
 def 마감기록(회차):
@@ -151,6 +152,82 @@ def 기본값의심(가정, 가정경로, 원천폴더=None):
     return 낸
 
 
+편입크기칸 = ("편입크기", "편입회사크기", "편입규모")
+
+
+def _크기수(k, x):
+    """편입 크기 칸 하나를 사람이 읽는 꼴로. 배수 칸은 「배」, 비(比) 칸은 %, 큰 금액은 천 단위 쉼표, 목록은 빼고 적는다."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None if isinstance(x, (list, dict)) else "%s %s" % (k, x)
+    if k.endswith("배수"):
+        return "%s %.3f배" % (k, x)
+    if k.endswith("비") or k.endswith("몫"):
+        return "%s %.2f%%" % (k, x * 100)
+    return "%s %s" % (k, "{:,.0f}".format(x) if abs(x) >= 1000 else ("%.4g" % x))
+
+
+def _크기말(v):
+    """판정 5회차 J5-2. 거친 바퀴가 지은 「글」 이 있으면 그것만 쓴다(칸 꼴이 바뀌어도 글이 정본이다). 없을 때만 칸을 사람이 읽는 꼴로 잇는다."""
+    if isinstance(v, dict):
+        if isinstance(v.get("글"), str) and v["글"].strip():
+            return v["글"].strip()
+        return " · ".join(t for t in (_크기수(k, x) for k, x in v.items() if x not in (None, "") and k not in ("해", "근거")) if t)
+    if isinstance(v, (list, tuple)):
+        return " / ".join(t for t in (_크기말(x) for x in v) if t)
+    return ("%s" % v).strip() if v not in (None, "") else ""
+
+
+def _편입크기글(q, 폴더):
+    """판정 4회차(J1). 구조 단절 물음에 편입 회사 크기(매출 · 자산 · 연결 대비 몫)를 붙인다. 크기는 다른 도구(거친 바퀴)가 낼 칸이라
+    아직 없을 수 있다. 물음 자체의 칸, 또는 `_raw/거친바퀴.json` 머리의 같은 이름 칸(해가 물음 이름의 해와 맞는 것)에 있으면 싣고, 없으면 빈 글."""
+    for k in 편입크기칸:
+        t = _크기말(q.get(k))
+        if t:
+            return " (편입 회사 크기: %s)" % t
+    바 = _읽기(os.path.join(폴더, "거친바퀴.json"))
+    해들 = set(re.findall(r"\d{4}", "%s" % (q.get("이름") or "")))
+    for k in 편입크기칸:
+        v = 바.get(k) if isinstance(바, dict) else None
+        if isinstance(v, list):
+            v = [x for x in v if not (isinstance(x, dict) and x.get("해") and not (set(re.findall(r"\d{4}", "%s" % x.get("해"))) & 해들))]
+        t = _크기말(v)
+        if t:
+            return " (편입 회사 크기: %s)" % t
+    return ""
+
+
+def _연결근거(폴더, x):
+    """판정 4회차. 매출 정의 물음의 근거 파일을 연결 재무 파일로 댄다(엔진 매출은 연결이다). `거친바퀴.매출정의물음` 은 파일 이름 차례로
+    별도 파일을 먼저 집는다. 같은 계정이 연결 파일(`dart_재무_연결_*.json`)의 손익계산서에 있으면 그 파일을, 없으면 물음이 집은 파일을 적는다.
+    글 끝에 붙여 줄 키(글 앞 80자)는 바뀌지 않는다."""
+    계정 = ("%s" % (x.get("계정") or "")).strip()
+    for p in sorted(glob.glob(os.path.join(폴더, "dart_재무_연결_*.json"))):
+        d = _읽기(p)
+        for r in ((d or {}).get("list") or []) if isinstance(d, dict) else []:
+            if isinstance(r, dict) and r.get("sj_div") in ("IS", "CIS") and ("%s" % (r.get("account_nm") or "")).strip() == 계정:
+                return " (근거 _raw/%s, 연결)" % os.path.basename(p)
+    f = x.get("파일")
+    return (" (근거 _raw/%s%s)" % (f, ", 별도. 연결 파일에서 이 계정을 찾지 못했다" if "별도" in f else "")) if f else ""
+
+
+def 결합범위물음(결):
+    """판정 5회차 S5-1 · J5-1. `_raw/결합민감도.json` 의 손잡이(`손잡이` · `뺀손잡이`) 가운데 `범위밖` 이면서 범위 근거가 약하다는 표지(`범위약`)가 있거나
+    덮여 결합에서 뺀(`덮은손잡이`) 것의 물음 글 목록. 결합 경보는 이런 손잡이를 단정하지 않으므로 사람이 범위를 정하는 자리를 여기에 둔다."""
+    낸 = []
+    if not isinstance(결, dict):
+        return 낸
+    for h in list(결.get("손잡이") or []) + list(결.get("뺀손잡이") or []):
+        if not isinstance(h, dict) or not h.get("범위밖") or not (h.get("범위약") or h.get("덮은손잡이")):
+            continue
+        a, b = h.get("하"), h.get("상")
+        범 = ("지금 값 대비 [%+.4g, %+.4g]" % (a, b)) if isinstance(a, (int, float)) and isinstance(b, (int, float)) else "범위 미상"
+        약 = ("범위 근거가 약하다(%s). " % h["범위약"]) if h.get("범위약") else ""
+        덮 = ("결합에서는 뺐다(뒤의 시나리오 손잡이가 그 줄을 덮는다: %s). " % " · ".join("%s" % n for n in h["덮은손잡이"])[:80]) if h.get("덮은손잡이") else ""
+        낸.append("%s: 지금 값이 근거 범위 밖이다(%s, %s). %s%s기준 주당가치가 틀렸다고 단정하지 않는다. 이 범위가 예측을 대표하는지 정한다. "
+                 "범위를 다시 세우거나 지금 값을 둔 까닭을 `--사유` 로 적는다" % (h.get("이름"), 범, h["범위밖"], 약, 덮))
+    return 낸
+
+
 def _자체검사(가정, 가정경로):
     import 자체검사 as _자                                 # noqa: PLC0415
     return _자.검사결과(가정, 복사=True, 가정경로=가정경로)
@@ -164,16 +241,16 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
     폴더 = 원천폴더 or os.path.join(회차, "_raw")
     줄 = []
 
-    def 넣기(출처, 종류, 글, 번호=None, 닫힘=None, 칸=None):
+    def 넣기(출처, 종류, 글, 번호=None, 닫힘=None, 칸=None, 길=240):
         """칸 = (블록, 번호) 면 키를 칸과 그 값에 묶는다(근거 글을 다듬어도 닫힘이 풀리지 않고, 값이 바뀌면 다시 열린다 — 3차 회차 6번).
-        칸이 없는 줄(도구가 낸 글)은 종전대로 글에 묶는다."""
+        칸이 없는 줄(도구가 낸 글)은 종전대로 글에 묶는다. 길 = 장부에 남기는 글 길이(키는 글 앞 80자라 길이와 무관하다)."""
         옛키 = _키(출처, 종류, 번호, _첫줄(글)[:80])
         if 칸:
             값 = json.dumps(_칸값(가정, 칸[0], 칸[1]), ensure_ascii=False, sort_keys=True)
             키 = _키(출처, 종류, "칸", 칸[0], 칸[1], "값", 값)
         else:
             키 = 옛키
-        줄.append({"키": 키, "출처": 출처, "종류": 종류, "번호": 번호, "글": _첫줄(글),
+        줄.append({"키": 키, "출처": 출처, "종류": 종류, "번호": 번호, "글": _첫줄(글, 길),
                   "상태": "닫힘" if 닫힘 else "미결", "닫힘까닭": 닫힘})
         if 키 != 옛키:
             줄[-1]["옛키"] = 옛키
@@ -260,7 +337,9 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
             # 구조 단절 물음은 사람이 `관측.구조블록시작연도` 를 적으면 닫힌다
             블 = (가정.get("관측") or {}).get("구조블록시작연도") if isinstance(가정.get("관측"), dict) else None
             닫 = ("관측.구조블록시작연도 %s" % 블) if (q.get("종류") == "구조단절" and isinstance(블, (int, float)) and not isinstance(블, bool)) else None
-            넣기("원천 조립", "원천 물음", "%s: %s" % (q.get("이름") or q.get("종류") or "번호 없는 물음", q.get("물음") or ""), None, 닫)
+            넣기("원천 조립", "원천 물음", "%s: %s%s" % (q.get("이름") or q.get("종류") or "번호 없는 물음", q.get("물음") or "",
+                                                  _편입크기글(q, 폴더) if q.get("종류") == "구조단절" else ""), None, 닫,
+                길=600 if q.get("종류") == "구조단절" else 240)   # 판정 5회차 J5-2. 편입 크기 글이 잘리지 않게(키는 글 앞 80자)
             continue
         번 = "%s" % q["번호"]
         닫 = None
@@ -346,7 +425,12 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
         매물 = []
         넣기("매출 정의", "물음 못 셈", "매출 정의 물음을 세지 못했다(%s: %s)" % (type(e).__name__, ("%s" % e)[:120]))
     for x in 매물:
-        넣기("매출 정의", "원천 물음", "%s: %s" % (x.get("이름"), x.get("물음")), None)
+        넣기("매출 정의", "원천 물음", "%s: %s%s" % (x.get("이름"), x.get("물음"), _연결근거(폴더, x)), None)
+
+    # ── 결합 범위 물음(판정 5회차 S5-1 · J5-1). 지금 값이 근거 범위 밖인 손잡이 가운데 범위 근거가 약하다는 표지(`범위약`)가 있거나
+    #    뒤의 시나리오 손잡이가 덮어 결합에서 뺀 것은 결합 경보가 「기준 주당가치는 이 범위 안 값이 아니다」 로 단정하지 않는다. 그 자리에 범위를 묻는다
+    for x in 결합범위물음(_읽기(os.path.join(폴더, "결합민감도.json"))):
+        넣기("결합민감도", "범위 물음", x, None, 길=400)
 
     # ── 모순 장부 critical. 장부의 칸 이름은 「중요도」 다(에스원 10차 5번: 「등급」 만 읽어 critical 이 한 줄도 안 실렸다)
     장 = _읽기(os.path.join(폴더, "모순장부.json"))
