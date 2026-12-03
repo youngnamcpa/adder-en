@@ -148,7 +148,8 @@ def 겹침글(가정경로):
     장부가 없으면 그 뜻만 적는다."""
     try:
         장 = _읽기(os.path.join(os.path.dirname(os.path.abspath(가정경로)), "_raw", "넘긴몫.json"))
-        미 = [x for x in 장.get("줄") or [] if isinstance(x, dict) and x.get("상태") == "미결" and not x.get("사유")]
+        미 = [x for x in 장.get("줄") or [] if isinstance(x, dict) and ((x.get("상태") == "미결" and not x.get("사유"))
+                                                                or ("%s" % (x.get("상태") or "")).startswith("다시 열림"))]   # 판정 11회차 H11-4
         n = sum(1 for x in 미 if ("%s" % x.get("출처") or "").startswith("자체검사"))
         return "자체검사 조건과 겹치는 %d건 빼고. 장부 _raw/넘긴몫.json 요약은 미결 %d건" % (n, len(미))
     except (OSError, ValueError, AttributeError):

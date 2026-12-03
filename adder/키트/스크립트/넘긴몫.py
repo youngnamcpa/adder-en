@@ -128,11 +128,23 @@ def 사유찾기(사유표, x, 옛키표=None):
     """줄 x 의 사유. 지금 키, 없으면 옛 키(글 해시 키, 3차 회차 6번 전 장부)로 찾는다. 옛 키는 글이 그대로일 때만 같다.
     판정 9회차 H9-5. 글에 묶인 줄은 옛 장부 줄의 `옛키`(표지를 걷은 글의 키)로도 찾는다(옛키표). 표지가 붙었다 떨어져도 사유가 이어진다.
     칸에 묶인 줄은 옛키끼리 잇지 않는다(값이 바뀌면 다시 열려야 한다)."""
-    v = 사유표.get(x["키"]) or (사유표.get(x["옛키"]) if x.get("옛키") else None)
-    if v or not 옛키표 or x["키"] in _칸키들:
-        return v
+    return 사유찾기키(사유표, x, 옛키표)[0]
+
+
+def 사유찾기키(사유표, x, 옛키표=None):
+    """사유찾기와 같다. (사유, 찾은 키) 를 돌려준다. 옛키표에서 찾았으면 키 앞에 「옛」(판정 11회차 H11-4. `_사유옛글` 로 사유를 단 옛 줄의 글을 찾는다)."""
+    for k in (x["키"], x.get("옛키")):
+        if k and 사유표.get(k):
+            return 사유표[k], k
+    if not 옛키표 or x["키"] in _칸키들:
+        return None, None
     # 판정 10회차 H10-4. 옛키표에는 옛 장부 줄의 정규키(표지 문장 · 줄표 · 화살표를 걷은 글의 키, 「정:」 머리)도 든다
-    return 옛키표.get(x.get("옛키") or x["키"]) or (옛키표.get("정:" + x["정규키"]) if x.get("정규키") else None)
+    k = x.get("옛키") or x["키"]
+    if 옛키표.get(k):
+        return 옛키표[k], "옛" + k
+    if x.get("정규키") and 옛키표.get("정:" + x["정규키"]):
+        return 옛키표["정:" + x["정규키"]], "옛정:" + x["정규키"]
+    return None, None
 
 
 def _표지빼기(글):
@@ -317,6 +329,43 @@ def _크기말(v):
     if isinstance(v, (list, tuple)):
         return " / ".join(t for t in (_크기말(x) for x in v) if t)
     return ("%s" % v).strip() if v not in (None, "") else ""
+
+
+_앵커연환산 = re.compile(r"구조신호 (\d{4}) 사업결합 기여매출_연환산 새로 ([\d,]+)")
+
+
+def _앵커편입(y):
+    """판정 11회차 K11-2. 새 판 신호 앵커 줄 요약의 {해: 사업결합 기여매출 연환산(원)}."""
+    낸 = {}
+    if ("%s" % (y.get("칸") or "")).strip() != "앵커":
+        return 낸
+    for m in _앵커연환산.finditer("%s" % (y.get("요약") or "")):
+        try:
+            낸.setdefault(m.group(1), float(m.group(2).replace(",", "")))
+        except ValueError:
+            continue
+    return 낸
+
+
+def _앵커크기글(회차, 가정, 해):
+    """판정 11회차 K11-2. 편입 크기를 모르는 해에 새 판 신호 앵커가 사업결합 기여매출 연환산을 냈으면 그 크기와 전년 매출(원천 62) 대비 몫을 적는다."""
+    해 = "%s" % (해 or "")
+    새 = _읽기(os.path.join(회차, "_회차실행", "새신호.json"))
+    for y in (새 if isinstance(새, list) else []):
+        v = _앵커편입(y).get(해) if isinstance(y, dict) else None
+        if v is None:
+            continue
+        몫 = ""
+        try:
+            배 = (정렬설정()[0].get("금액단위배") or {}).get(((가정.get("메타") or {}).get("금액단위") or ""))
+            전 = ((가정.get("원천") or {}).get("62") or {}).get("FY%dA" % (int(해) - 1))
+            if _수(배) and _수(전) and 전:
+                몫 = ", 전년(FY%dA) 매출의 %.2f%%" % (int(해) - 1, v / (전 * 배) * 100)
+        except (ValueError, TypeError, AttributeError):
+            몫 = ""
+        return (" (새 판 신호 앵커: %s 사업결합 기여매출 연환산 %s%s. 보호된 원천이 옛 판이라 거친 바퀴가 이 크기를 읽지 못했다)"
+                % (해, ("%.1f억" % (v / 1e8)) if 1e8 <= abs(v) < 1e10 else _억글(v), 몫))
+    return ""
 
 
 def _편입크기글(q, 폴더):
@@ -616,6 +665,49 @@ def _지난설명(폴더, 결):
     return 낸
 
 
+def _옮길칸글(x):
+    """판정 11회차 J11-3. 보존본 줄에 회차실행이 견준 `옮길칸` 을 싣는다. 칸이 없으면 없다고 적는다(옛 보존본은 칸이 없어 아무것도 싣지 않는다)."""
+    칸 = x.get("옮길칸")
+    if not isinstance(칸, list):
+        return ""
+    if not 칸:
+        return ". 회차실행이 보존본과 새 판을 견준 결과 옮길 칸이 비었습니다(보존본에만 있는 칸도, 사람이 고친 칸도 없음)"
+    글 = ["%s %s" % (c.get("키") or "?", c.get("개수") if c.get("개수") is not None else "?") for c in 칸 if isinstance(c, dict)]
+    return ". 옮길 칸 %d개: %s%s" % (len(글), " · ".join(글[:8]), " 외" if len(글) > 8 else "")
+
+
+def _같은줄오류(결, 닿):
+    """판정 11회차 S11-2. critical 의 닿는 행(13번 원천 `H-n`)을 「13번 n」 으로 짚는 자체검사 오류(㉑ 보존 어긋남 따위)의 굵은 머리를 덧붙인다.
+    오류는 장부 줄이 아니라(자체검사 관문이 본다) 같은 뿌리임만 적는다. 없으면 빈 글."""
+    번들 = {"%d" % int(m.group(1)) for y in 닿 for m in [re.match(r"^H-0*(\d+)$", "%s" % y)] if m}
+    낸 = []
+    for 검 in ((결 or {}).get("검사") or []) if isinstance(결, dict) and 번들 else []:
+        for g in 검.get("오류") or []:
+            g = "%s" % g
+            같 = sorted({n for n in re.findall(r"13번 0*(\d+)", g) if n in 번들}, key=int)
+            m = re.search(r"\*\*(.+?)\*\*", g)
+            if 같 and m:
+                낸.append("자체검사 %s 오류 「%s」(13번 %s)" % ((검.get("기호") or "").split()[0], m.group(1).strip().rstrip(":"), " · ".join(같)))
+    return (". 같은 줄을 짚는 %s" % " · ".join(낸[:3])) if 낸 else ""
+
+
+_옛주의 = re.compile(r"옛 원천 주의 (\d+)건이 남았습니다\(((?:M-\d+-[0-9a-f]+(?:\s*·\s*)?)+)\)")
+
+
+def _옛주의쪼개기(x, 옛주의글):
+    """판정 11회차 J11-1. 「옛 원천 주의 N건이 남았습니다(M-a · M-b)」 경보를 주의마다 나눈 [(글, 덧)] . 한 건이면 빈 목록.
+    덧 = 그 주의 내용(모순 장부 충돌 글) 과 ID. 묶기는 그 줄 글로 뿌리를 읽어 주의마다 제 뿌리에 선다."""
+    m = _옛주의.search("%s" % x)
+    ids = re.findall(r"M-\d+-[0-9a-f]+", m.group(2)) if m else []
+    if len(ids) < 2:
+        return []
+    낸 = []
+    for k, i in enumerate(ids):
+        xi = ("%s" % x).replace(m.group(0), "옛 원천 주의 %d건 가운데 %d번째가 남았습니다" % (len(ids), k + 1), 1)
+        낸.append((xi, " (주의 내용: %s) %s" % (_말자르기(옛주의글.get(i) or "모순 장부에 글 없음", 200), i)))
+    return 낸
+
+
 def _자체검사(가정, 가정경로):
     import 자체검사 as _자                                 # noqa: PLC0415
     return _자.검사결과(가정, 복사=True, 가정경로=가정경로)
@@ -661,6 +753,9 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
         넣기("자체검사", "검사 못 돎", "자체검사를 돌리지 못했다 — %s: %s" % (type(e).__name__, e))
     _검사재료읽기(결)
     지난 = _지난설명(폴더, 결)
+    _장 = _읽기(os.path.join(폴더, "모순장부.json"))
+    옛주의글 = {("%s" % y.get("ID")): re.sub(r"^조립기 주의:\s*", "", re.sub(r"\*\*", "", "%s" % (y.get("충돌") or ""))).strip()
+               for y in ((_장 or {}).get("항목") or []) if isinstance(y, dict) and y.get("ID")} if isinstance(_장, dict) else {}
     for 검 in ((결 or {}).get("검사") or []):
         기호 = 검.get("기호") or ""
         for x in 검.get("목록") or []:
@@ -706,6 +801,12 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
             mi = re.match(r"[\s*]*\[(M-\d+-[0-9a-f]+)\b", "%s" % x)
             if mi and 지난.get(mi.group(1)):                  # 판정 10회차 J10-4. 같은 칸의 옛 장부 사람 설명을 붙여 보인다(닫지 않는다)
                 덧 += "".join(" (지난 설명 %s, 이 경보를 닫지 않음: %s)" % (i, t) for i, t in 지난[mi.group(1)][:2])
+            쪼갬 = _옛주의쪼개기(x, 옛주의글)
+            if 쪼갬:                                          # 판정 11회차 J11-1. 옛 원천 주의 여러 건은 주의마다 한 줄(첫 줄은 종전 키)
+                for k, (xi, 덧i) in enumerate(쪼갬):
+                    넣기("자체검사 %s" % 기호, "자체검사 경보", _펴기(xi) + 덧 + 덧i, None, 길=1200 + len(덧) + len(덧i),
+                        키글=머리 if k == 0 else "%s %s" % (덧i.split()[-1], 머리))
+                continue
             넣기("자체검사 %s" % 기호, "자체검사 경보", _펴기(x) + 덧, None, 길=1200 + len(덧), 키글=머리)
 
     # ── 멈춤 — 마지막 멈춤의 문항(값 · 범위)과 답
@@ -791,8 +892,8 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
     for x in (보존 if isinstance(보존, list) else ((보존 or {}).get("보존") or []) if isinstance(보존, dict) else []):
         if isinstance(x, dict) and x.get("보존"):
             넣기("회차실행", "보존본", "%s 단계: `--다시` 로 덮기 전 산출 %s 를 %s 에 남겼습니다. 사람이나 갈래가 고친 판이었으면 두 판을 견주어 고친 몫을 새 판에 다시 "
-                "옮깁니다. 옮겼거나 옮길 것이 없으면 `--사유` 로 적습니다%s" % (x.get("단계") or "?", x.get("원래") or "?", x.get("보존"),
-                                                          (" (까닭: %s)" % x.get("까닭")) if x.get("까닭") else ""), None, None, 길=400)
+                "옮깁니다. 옮겼거나 옮길 것이 없으면 `--사유` 로 적습니다%s%s" % (x.get("단계") or "?", x.get("원래") or "?", x.get("보존"),
+                                                          (" (까닭: %s)" % x.get("까닭")) if x.get("까닭") else "", _옮길칸글(x)), None, None, 길=600)
     #    ② 거친 바퀴 편입크기 행의 「크기모름」: 편입 의심 해의 크기를 셈하지 못했다. 사람이 `관측.구조블록시작연도` 를 적으면 닫힌다
     바퀴 = _읽기(os.path.join(폴더, "거친바퀴.json"))
     본해 = set()
@@ -802,7 +903,8 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
         본해.add(x.get("해"))
         블 = (가정.get("관측") or {}).get("구조블록시작연도") if isinstance(가정.get("관측"), dict) else None
         닫 = ("관측.구조블록시작연도 %s" % 블) if (isinstance(블, (int, float)) and not isinstance(블, bool)) else None
-        넣기("거친 바퀴", "편입 크기 모름", "%s 편입 크기 모름: %s" % (x.get("해"), _크기말(x) or "글 없음"), None, 닫, 길=600)
+        넣기("거친 바퀴", "편입 크기 모름", "%s 편입 크기 모름: %s%s" % (x.get("해"), _크기말(x) or "글 없음", _앵커크기글(회차, 가정, x.get("해"))),
+            None, 닫, 길=800)
 
     # ── 원천 물음(넥센 6차 결함 2). 조립 도구(dart_원천)가 소비처 칸 대신 올린 판단 행 · 사람이 가를 물음. 분류(가정 `소비처`)를 정하면 닫힌다.
     #    기본 분류가 있는 줄(30 · 35 따위)은 기본과 다른 분류를 적거나 `--사유` 로 기본을 확인한다. 98 같은 원천 칸은 가정 원천에 값과 근거가 서면 닫힌다
@@ -944,8 +1046,9 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
         for x in 장.get("항목") or []:
             if isinstance(x, dict) and ("%s" % (x.get("중요도") or x.get("등급") or "")).lower() == "critical" and x.get("상태") != "해소" and not x.get("승격"):
                 닿 = [("%s" % y) for y in (x.get("닿는_행") or [])]
-                넣기("모순 장부", "critical", "%s: %s%s" % (x.get("ID") or x.get("id") or "?", x.get("내용") or x.get("요약") or x.get("충돌") or "",
-                                                       (". 닿는 행 %s" % " · ".join(닿)) if 닿 else ""), x.get("ID") or x.get("id"))
+                글 = "%s: %s%s" % (x.get("ID") or x.get("id") or "?", x.get("내용") or x.get("요약") or x.get("충돌") or "",
+                                (". 닿는 행 %s" % " · ".join(닿)) if 닿 else "")
+                넣기("모순 장부", "critical", 글 + _같은줄오류(결, 닿), x.get("ID") or x.get("id"), 길=600, 키글=글)
     # ── 회차실행 옛 판 산출 · 새 판 신호(판정 9회차 D9-1). 보호된 판단 산출이 옛 키트 판이면 관문에만 경보가 갔다. 사람 몫 줄로 싣는다.
     #    `_회차실행/새신호.json`(회차실행이 덮지 않는 이름으로 이번 판 도구를 돌려 새 산출에만 있는 칸)이 있으면 줄마다 싣는다. 없으면 건너뛴다
     판 = _읽기(os.path.join(회차, "진행판.json"))
@@ -964,13 +1067,17 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
         자리 = [("%s" % z).strip() for z in (y.get("자리") if isinstance(y.get("자리"), list) else ([y["자리"]] if y.get("자리") else []))]
         자리 = [z for z in 자리 if re.match(r"^(A-\d+|13번 \d+)$", z)]
         기록 = ("%s" % (y.get("층") or "")).strip() == "글"
-        넣기("회차실행", "새 판 신호", "보호된 %s 산출이 옛 판이라 새 판 신호가 가정에 닿지 않았습니다: %s. %s%s%s%s" % (
-            y.get("단계") or "?", y.get("칸") or "?", ("%s" % (y.get("요약") or "")).strip(), (". 값 영향 %s" % 영) if 영 else "",
-            (". 크기 %s" % 크) if 크 else "", (". 들어갈 자리 %s" % " · ".join(자리)) if 자리 else ""),
+        # 판정 11회차 K11-1. 크기 글은 칸 이름 바로 뒤(로그 · 먼저 볼 것이 160자에서 자른다). D11-3. 값 층인데 값 영향이 없으면 run-25 의 까닭을 싣는다
+        무까 = ("%s" % y["값영향없음까닭"]).strip() if (not 영 and not 기록 and y.get("값영향없음까닭") not in (None, "", "None")) else ""
+        넣기("회차실행", "새 판 신호", "보호된 %s 산출이 옛 판이라 새 판 신호가 가정에 닿지 않았습니다: %s%s. %s%s%s%s" % (
+            y.get("단계") or "?", y.get("칸") or "?", ("(크기 %s)" % 크) if 크 else "", ("%s" % (y.get("요약") or "")).strip(),
+            (". 값 영향 %s" % 영) if 영 else "", (". 값 영향 없음: %s" % 무까) if 무까 else "",
+            (". 들어갈 자리 %s" % " · ".join(자리)) if 자리 else ""),
             None, "기록 층: 글만 다른 칸이라 사유를 요구하지 않는다(회차실행 새신호 층 「글」)" if 기록 else None,
             길=800, 키글="새 판 신호 %s %s" % (y.get("단계") or "", y.get("칸") or ""))
-        if 자리:
-            줄[-1]["자리"] = 자리
+        편해 = sorted(_앵커편입(y)) if not 기록 else []          # 판정 11회차 K11-2. 앵커의 사업결합 해는 편입 뿌리
+        if 자리 or 편해:
+            줄[-1]["자리"] = 자리 + ["편입 %s" % h for h in 편해]
         if 기록:
             줄[-1]["층"] = "기록"
     # ── 동인진단의 원가 줄 정의 어긋남 주의(판정 9회차 H9-1). 성격 분류기 줄이 가정 원가 줄의 어느 노드에도 들지 않으면 동인원천 값을
@@ -1027,15 +1134,47 @@ def 사유빈약(사유, 설, x=None):
             남2 = 남2.replace(w, " ")
         if not re.sub(r"[\s\W_]+", "", 남2):
             return ("사유에서 빈 낱말과 빈 말(판단값 `넘긴몫사유.빈낱말` · `빈말`)을 빼면 숫자 · 가정 번호 · 고유 낱말이 남지 않습니다")
-    return None
+    return _내용없음(s, 설, x)
+
+
+def _내용없음(s, 설, x):
+    """판정 11회차 K11-4 · S11-1. 낱말 목록으로 빈말을 다 막을 수 없다(「함께 포함하여 진행 결과 있음 없음 유지함」). 사유가 내용을 담아야 닫힌다:
+    숫자(가정 번호 A-n · 13번 n · 12번 n 포함), 출처 낱말(판단값 `넘긴몫사유.출처낱말`), 또는 그 줄 글에 있는 고유 낱말(2자 이상,
+    빈 낱말 · 빈 말 · 일반말(`넘긴몫사유.일반말`) 밖, 끝 조사(`낱말꼬리`)를 뗀 꼴) 가운데 하나. 판단값 `내용요구` 가 거짓이면 보지 않는다."""
+    if 설.get("내용요구") is False or re.search(r"\d", s):
+        return None
+    출 = [w for w in (설.get("출처낱말") or []) if isinstance(w, str) and w]
+    if any(w in s for w in 출):
+        return None
+    글 = re.sub(r"\s+", "", "%s" % ((x or {}).get("글") or ""))
+    구 = sorted((w for w in list(설.get("빈낱말") or []) + list(설.get("빈말") or []) if isinstance(w, str) and " " in w), key=len, reverse=True)
+    t = s
+    for w in 구:
+        t = t.replace(w, " ")
+    일반 = {w.replace(" ", "") for w in list(설.get("빈낱말") or []) + list(설.get("빈말") or []) + list(설.get("일반말") or []) if isinstance(w, str) and w}
+    머일반 = tuple(w for w in 일반 if len(w) >= 2)
+    꼬리 = sorted((w for w in (설.get("낱말꼬리") or []) if isinstance(w, str) and w), key=len, reverse=True)
+    for 낱 in re.findall(r"[가-힣A-Za-z]+", t):
+        for w in 꼬리:
+            if len(낱) - len(w) >= 2 and 낱.endswith(w):
+                낱 = 낱[:-len(w)]
+                break
+        if len(낱) < 2 or 낱 in 일반 or 낱.startswith(머일반):
+            continue
+        if 글 and 낱 in 글:
+            return None
+    return ("사유에 내용이 없습니다. 숫자 · 가정 번호(A-n · 13번 n) · 출처(판단값 `넘긴몫사유.출처낱말`) · 이 줄 글에 있는 고유 낱말 "
+            "가운데 하나를 담아야 닫힙니다")
 
 
 def 사유검사할줄(x, 설):
     """판정 9회차 K9-2 · S9-6. 내용 없는 사유를 거절할 줄: 판단값 `넘긴몫사유.종류` 의 줄이거나 무게가 사람 몫 바닥 이상인 줄(묶기 뒤)."""
     if x.get("종류") in set(설.get("종류") or []):
         return True
-    b = (정렬설정()[0].get("바닥") or {}).get("사람")
-    return isinstance(b, (int, float)) and (x.get("무게") or 0.0) >= b
+    # 판정 11회차 K11-4. 무게가 0 보다 큰 줄(결합 무게 0.1~10% 줄), 근거.n 줄, 사람 몫 줄(층 위 · 사람) 전부를 잰다
+    if (x.get("무게") or 0.0) > 0 or x.get("층") in ("위", "사람"):
+        return True
+    return bool(re.search(r"근거\.\d+", "%s" % (x.get("글") or ""))) or x.get("출처") in ("가정 근거", "동인 진단")
 
 
 def _사유표(장부, 옛키로=False):
@@ -1046,13 +1185,25 @@ def _사유표(장부, 옛키로=False):
         if isinstance(x, dict):
             v = x.get("사유") or ((x.get("사유못닫음") or {}).get("사유") if isinstance(x.get("사유못닫음"), dict) else None)
             k = x.get("옛키") if 옛키로 else x.get("키")
+            # 판정 11회차 H11-4. 사유를 단 옛 줄의 글과 다시 열림 표지(사람이 다시 사유를 달기 전까지 이어진다)
+            옛글 = ("%s" % (x.get("글") or ""), x.get("다시열림") or False)
             if v and k:
                 낸.setdefault(k, v)
+                _사유옛글[("옛" if 옛키로 else "") + k] = _사유옛글.get(("옛" if 옛키로 else "") + k) or 옛글
             if v and 옛키로 and x.get("키") not in _칸키들 and isinstance(x.get("글"), str):
                 # 판정 10회차 H10-4. 옛 장부 줄의 정규키(장부에 적힌 것, 없으면 실린 글로 센다). 8회차 키처럼 정규키 칸이 없는 장부도 잇는다
                 정 = x.get("정규키") or _정규키(x.get("출처") or "", x.get("종류"), x.get("번호"), x["글"])
                 낸.setdefault("정:" + 정, v)
+                _사유옛글["옛정:" + 정] = _사유옛글.get("옛정:" + 정) or 옛글
     return 낸
+
+
+_사유옛글 = {}         # 판정 11회차 H11-4. _사유표 가 채운다: {표 키: (사유를 단 옛 줄의 글, 다시 열림이었나)}
+
+
+def _근약표지들(글, 설):
+    """판정 11회차 H11-4. 글에 든 근거 약 표지(판단값 `넘긴몫사유.근약표지`) 집합."""
+    return {w for w in (설.get("근약표지") or []) if isinstance(w, str) and w and w in ("%s" % 글)}
 
 
 def 사유붙이기(줄, 사유표, 건너뛸키=None, 옛키표=None):
@@ -1062,10 +1213,19 @@ def 사유붙이기(줄, 사유표, 건너뛸키=None, 옛키표=None):
     for x in 줄:
         if 건너뛸키 and 건너뛸키 in (x["키"], x.get("옛키")):
             continue
-        v = 사유찾기(사유표, x, 옛키표)
+        v, 찾키 = 사유찾기키(사유표, x, 옛키표)
         if not v:
             continue
         까 = 사유빈약(v, 설, x) if 사유검사할줄(x, 설) else None
+        # 판정 11회차 H11-4. 사유를 단 옛 줄에 없던 근거 약 표지가 이 줄 글에 새로 붙었으면 사유는 보이되 다시 연다.
+        # 사람이 이 줄에 사유를 다시 달 때까지(`다시열림` 이 이어진다) 열어 둔다. 표지가 그대로면 닫힌 채 둔다
+        옛글, 옛열림 = _사유옛글.get(찾키) or (None, False)
+        새표지 = sorted(_근약표지들(x.get("글"), 설) - _근약표지들(옛글, 설)) if 옛글 is not None else []
+        if not 까 and (새표지 or 옛열림):
+            x.pop("사유", None)
+            x["다시열림"] = " · ".join(새표지) if 새표지 else (옛열림 if isinstance(옛열림, str) else "근거 약 표지")
+            x["사유못닫음"] = {"사유": v, "까닭": "다시 열림(근거 약 표지 새로 붙음: %s). 표지를 보고 이 줄에 `--사유` 를 다시 적는다" % x["다시열림"]}
+            continue
         if 까:
             x.pop("사유", None)
             x["사유못닫음"] = {"사유": v, "까닭": 까}
@@ -1077,6 +1237,9 @@ def 장부짓기(줄, 낼, 가정경로, 옛):
     """사유를 붙이고 무게 · 묶음을 단 장부 사전(쓰지 않는다). 「먼저볼것」 과 요약 「묶음」 은 미결(사유 없음) 줄로 센다(판정 8회차 H8-2)."""
     설 = 정렬설정()[0]
     묶기(줄, os.path.dirname(os.path.abspath(낼)), 설, _읽기(가정경로) if 가정경로 else None)
+    # 판정 12회차 H12-1. 옛 글 표는 이번에 읽는 장부로만 채운다. `--사유` 가 먼저 읽은 장부의 「다시 열림」 이
+    # 남아 있으면 사람이 방금 다시 단 사유를 또 다시 열림으로 돌려 그 줄을 영영 닫지 못한다
+    _사유옛글.clear()
     사유붙이기(줄, _사유표(옛), 옛키표=_사유표(옛, True))       # 판정 9회차 K9-2. 무게를 단 뒤 사유를 잰다
     미결 = [x for x in 줄 if x["상태"] == "미결" and not x.get("사유")]
     차례 = 묶음차례(미결)
@@ -1092,7 +1255,15 @@ def _사유상태(줄):
     for x in 줄:
         if x.get("상태") == "미결" and x.get("사유"):
             x["상태"] = "사유로 닫힘"
+        elif x.get("상태") == "미결" and x.get("다시열림"):           # 판정 11회차 H11-4. 미결로 센다
+            x["상태"] = "다시 열림(근거 약 표지 새로 붙음)"
     return 줄
+
+
+def 미결상태(x):
+    """장부 파일의 줄이 미결인가(「미결」 이고 사유 없음, 또는 판정 11회차 H11-4 「다시 열림(…)」)."""
+    상 = "%s" % (x.get("상태") or "")
+    return (상 == "미결" and not x.get("사유")) or 상.startswith("다시 열림")
 
 
 def 장부쓰기(줄, 낼, 가정경로):
@@ -1238,6 +1409,7 @@ def _손잡이무게(폴더, 가정=None, 설=None):
         if m and "A:%d" % int(m.group(1)) not in 무:
             무["A:%d" % int(m.group(1))] = (abs(w), "㊴ 엔진 자 범위 단독 변화 A-%03d" % int(m.group(1)))
     바 = _읽기(os.path.join(폴더, "거친바퀴.json"))
+    바퀴제외 = set()
     for r in ((바 or {}).get("표") or []) if isinstance(바, dict) else []:
         if not isinstance(r, dict):
             continue
@@ -1255,7 +1427,9 @@ def _손잡이무게(폴더, 가정=None, 설=None):
             if _수(엔.get("최대변화")):
                 무[t] = (abs(엔["최대변화"]), "거친 바퀴 엔진 자 범위 단독 변화 %s" % _뿌리글(t))
             elif _수(r.get("최대변화")) and 제외:
-                약.setdefault(t, (abs(r["최대변화"]), _이름다듬기(r.get("이름")) or _뿌리글(t), "순위 내림: %s" % 내림.strip()[:60], 0.0))
+                # 판정 11회차 S11-4. 거친 바퀴가 기저 모름으로 내린 줄은 결합의 「손잡이 없음」 보다 이 까닭이 먼저(결합이 먼저 넣었어도 덮는다)
+                약[t] = (abs(r["최대변화"]), (약.get(t) or (0, None))[1] or _이름다듬기(r.get("이름")) or _뿌리글(t), "순위 내림: %s" % 내림.strip()[:60], 0.0)
+                바퀴제외.add(t)
             elif _수(r.get("최대변화")) and (r.get("순위밖") or _약한줄(r) or t.startswith("손:")):
                 약.setdefault(t, (abs(r["최대변화"]), _이름다듬기(r.get("이름")) or _뿌리글(t), r.get("순위밖까닭") or r.get("까닭") or r.get("축아님"),
                                   abs(r["최대변화"])))
@@ -1272,7 +1446,7 @@ def _손잡이무게(폴더, 가정=None, 설=None):
     for t in list(약):
         if t in 무:
             약.pop(t)
-        elif 뺀까닭.get(약[t][1]):                           # 결합이 뺀 까닭을 그대로(「축 아님: … 결과다」 따위)
+        elif t not in 바퀴제외 and 뺀까닭.get(약[t][1]):                           # 결합이 뺀 까닭을 그대로(「축 아님: … 결과다」 따위)
             약[t] = (약[t][0], 약[t][1], 뺀까닭[약[t][1]], 약[t][3])
     return 무, 이름, 쌍, 약, 근약
 
@@ -1290,7 +1464,7 @@ def _줄뿌리(x, 설, 이름표):
     글 = "%s" % (x.get("글") or "")
     # 판정 10회차 D10-3 · O10-1. 회차실행 새 판 신호가 적은 들어갈 자리(`자리`, 「A-214」 · 「13번 21」)가 먼저
     for z in x.get("자리") or []:
-        m = re.match(r"^(A|13번)[- ]0*(\d+)$", "%s" % z)
+        m = re.match(r"^(A|13번|편입)[- ]0*(\d+)$", "%s" % z)
         if m and "%s:%d" % (m.group(1), int(m.group(2))) not in 낸:
             낸.append("%s:%d" % (m.group(1), int(m.group(2))))
     # 판정 10회차 J10-1. 판단값 `출처뿌리`: 글에 번호가 없는 출처(매출 정의 물음)를 손잡이대상의 가정 번호(그 회차 가정에 있는 첫 번호)에 잇는다
@@ -1323,6 +1497,12 @@ def _줄뿌리(x, 설, 이름표):
             if m:
                 자리.append((m.start(), "검증 %s %s:%s" % (출.split()[-1], m.group(1), m.group(2))))
                 break
+        for 꼴 in 설.get("검증같은꼴") or []:              # 판정 11회차 O11-3. 「N1 과 같은 결함」 은 N1 항목과 한 뿌리
+            try:
+                for m in re.finditer(꼴, 글):
+                    자리.append((len(글) + m.start(), "검증 %s %s:%s" % (출.split()[-1], m.group(1), m.group(2))))
+            except (re.error, IndexError):
+                continue
     if 출.startswith("자체검사"):
         for 꼴 in 설.get("값쌍꼴") or []:
             try:
@@ -1418,14 +1598,18 @@ def _사람값(x, 재):
     if 금 == 0:
         return 0.0, "사람 몫. 기준일 금액 0 이라 바닥 아래"
     물 = "%s" % (q.get("물음") or "")
-    if "공급자금융" in 물:                                 # 그 밖의 소비처 물음은 다른 분류와의 차를 몰라 값 영향을 세지 않는다(바닥)
+    if "공급자금융" in 물:
         쌍 = [(m.group(1), float(m.group(2).replace(",", ""))) for m in re.finditer(r"([가-힣A-Za-z][^()·,0-9]*?)\s([\d,]{5,})원", 물)]
         이 = ("%s" % (q.get("이름") or "")).strip()
         맞 = [v for 라, v in 쌍 if 이 and 이 in 라]
         if 맞 or 쌍:
             금 = max(맞) if 맞 else max(v for _l, v in 쌍)
             return 금 / 주, "공급자금융 몫 %s ÷ 주주가치 %s" % (_억글(금), _억글(주))
-    return None
+    # 판정 11회차 S11-2. 기본 분류가 없는 판단 행(어느 계산 시트도 읽지 않는 줄)은 기준일 금액 ÷ 기준 주주가치(분류에 따라 값에 닿는 몫).
+    # 기본 분류가 있는 줄은 다른 분류와의 차를 몰라 값 영향을 세지 않는다(바닥)
+    if q.get("기본"):
+        return None
+    return 금 / 주, "기본 분류 없는 판단 행. 기준일 금액 %s ÷ 주주가치 %s(분류에 따라 닿을 수 있는 최대 몫)" % (_억글(금), _억글(주))
 
 
 def _글머리(x, 갈래):
@@ -1443,6 +1627,16 @@ def _글꼴맞음(글, 꼴들):
         except re.error:
             continue
     return False
+
+
+def _정의물음(x, 글, 갈래):
+    """판정 11회차 O11-1. 사람이 정할 정의 물음 줄인가(판단값 `넘긴몫정렬.머리.정의물음` {종류, 출처종류 [[출처, 종류]], 글꼴})."""
+    갈래 = 갈래 if isinstance(갈래, dict) else {}
+    if x.get("종류") in set(갈래.get("종류") or []):
+        return True
+    if any(isinstance(p, list) and len(p) == 2 and x.get("출처") == p[0] and x.get("종류") == p[1] for p in (갈래.get("출처종류") or [])):
+        return True
+    return _글꼴맞음(글, 갈래.get("글꼴"))
 
 
 def 묶기(줄, 폴더, 설=None, 가정=None):
@@ -1511,15 +1705,54 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
         r, 이름 = _줄뿌리(x, 설, 이름표)
         if 원뿌리 and _글머리(x, 원설.get("줄")):            # H10-1(c). 원가 줄 정의 줄 · ㉔ 원가합빠짐 줄은 그 원가 줄을 담는 가정 번호가 뿌리
             r = r + [t for t in 원뿌리 if t not in r]
+        for 짝 in 설.get("뿌리짝") or []:                    # 판정 11회차 D11-1. 함께 정하는 칸(214 세후 차액과 217 세효과율)
+            if isinstance(짝, dict) and set(짝.get("뿌리") or []) & set(r) and _글꼴맞음("%s" % (x.get("글") or ""), [짝.get("글꼴") or ""]):
+                r = r + [t for t in (짝.get("더할") or []) if t not in r]
         뿌리들.append((r, 이름))
         for t in r + 이름:
             찾(t)
         if 1 < len(r) <= K:
             for t in r[1:]:
                 잇(r[0], t)
+    # 판정 11회차 J11-2. 뿌리가 없는 줄이 (1) 매출 정의 물음의 지표 낱말(「영업총이익」)을 적으면 매출 정의 뿌리, (2) 확인 불가 칸 이름이
+    # 근거 모름 줄 글(빈칸 뺀)에 있으면 그 줄 뿌리를 단다
+    지표 = []
+    for (r, _n), x in zip(뿌리들, 줄):
+        if r and x.get("출처") == "매출 정의":
+            for m in re.finditer(r"「([^」]{2,20})」\((?:ifrs|dart|[A-Za-z-]+_)", "%s" % (x.get("글") or "")):
+                지표.append((m.group(1), r[0]))
+    근모 = [(re.sub(r"\s+", "", "%s" % (x.get("글") or "")), r[0]) for (r, _n), x in zip(뿌리들, 줄) if r and x.get("종류") == "근거 모름"]
+    for i, ((r, 이름), x) in enumerate(zip(뿌리들, 줄)):
+        if r:
+            continue
+        글 = "%s" % (x.get("글") or "")
+        본 = 글.split(":")[0] if x.get("종류") in set(list(설.get("칸단위묶음") or []) + ["미배선 축"]) else 글   # 축 · 칸 줄은 이름만 본다
+        t = next((t for w, t in 지표 if w in 본), None)
+        항 = re.sub(r"\s+", "", "%s" % (x.get("번호") or ""))
+        if t is None and x.get("종류") == "확인 불가" and len(항) >= 2 and not 항.isdigit():
+            t = next((t for g, t in 근모 if 항 in g), None)
+        if t:
+            뿌리들[i] = ([t], 이름)
+    # 판정 11회차 S11-2. critical 줄(닿는 행이 많아 묶음최대뿌리를 넘는다)은 같은 13번 줄을 짚는 원천 물음 줄과 가정 번호 뿌리를 한 묶음으로 잇는다
+    물음뿌리 = {r[0] for (r, _n), x in zip(뿌리들, 줄) if r and x.get("종류") == "원천 물음" and x.get("출처") == "원천 조립"}
+    for (r, _n), x in zip(뿌리들, 줄):
+        if x.get("종류") == "critical" and len(r) > K:
+            잇는 = [t for t in r if t in 물음뿌리] + [t for t in r if t.startswith("A:")][:K]
+            for t in 잇는:
+                잇(잇는[0], t)
     모둠 = {}
     for t in list(부모):
         모둠.setdefault(찾(t), set()).add(t)
+    # 판정 11회차 S11-2 짝. 자리(새 판 신호)에 뿌리가 묶음최대뿌리보다 많으면 첫 자리가 아니라 다른 줄과 겹치는 자리의 묶음 하나에 선다
+    # (겹치는 줄이 가장 많은 묶음. 같으면 앞 자리). 겹치는 자리가 없으면 첫 자리
+    닻 = [찾((r or 이름)[0]) if (r or 이름) else None for r, 이름 in 뿌리들]
+    for i, x in enumerate(줄):
+        r, 이름 = 뿌리들[i]
+        if x.get("자리") and len(r) > K:
+            셈 = [(sum(1 for j, a in enumerate(닻) if j != i and a == 찾(t)), -k, t) for k, t in enumerate(r)]
+            n, _k, t = max(셈)
+            if n:
+                뿌리들[i] = ([t] + [u for u in r if u != t], 이름)
     for i, x in enumerate(줄):
         번뿌리, 이름 = 뿌리들[i]
         무뿌리 = 번뿌리 + 이름                               # 무게는 둘 다 본다
@@ -1535,9 +1768,12 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
             elif t:
                 (w, 까), 준 = 무[t], t
         gw, 조, 글뿌리 = _값글무게(글, 설, 이름표)
+        글사값 = None
         if gw > w:
             if 글뿌리 and 글뿌리 in 근약 and not 처방:
                 약걸림 = 약걸림 or (글뿌리, gw, "글에 적힌 값")
+            elif not 약걸림 and _글꼴맞음(조 or "", 설.get("사람값글꼴")):
+                글사값 = (gw, "글: %s" % 조)                  # 판정 11회차 D11-1. 주주가치 몫 값 영향은 새 판 신호와 같은 사람 몫 무게 규칙
             elif not 약걸림:
                 w, 까, 준 = gw, "글: %s" % 조, 글뿌리
         if 준 and 준 not in 무뿌리:
@@ -1552,13 +1788,21 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
             묶 = "%s · %s" % (x.get("출처"), x["키"])
         else:
             번 = "%s" % (x.get("번호") or "")
-            묶 = "%s · %s" % (x.get("출처"), 번 if re.match(r"^R-\d+$", 번) else x.get("종류"))
+            # 판정 11회차 J11-2. 칸마다 다른 뿌리라 칸(번호 · 축 이름) 단위로 묶는다.
+            # 판정 12회차 N12-1: 종류는 이 줄에서 읽는다. 종전에는 아래에서 정하는 `종` 을 먼저 읽어 첫 줄에서 UnboundLocalError(관문 집계 실패),
+            # 그 뒤로는 앞 줄의 종류를 물려 써 뿌리 없는 줄이 「확인 불가」 줄 뒤에 오면 칸 단위로 잘못 묶였다
+            if x.get("종류") in set(설.get("칸단위묶음") or []):
+                묶 = "%s · %s · %s" % (x.get("출처"), x.get("종류"), 번 or 글.split(":")[0].strip()[:40])
+            else:
+                묶 = "%s · %s" % (x.get("출처"), 번 if re.match(r"^R-\d+$", 번) else x.get("종류"))
         종 = x.get("종류")
         층 = ("위" if 종 in (층설.get("위") or []) else "사람" if 종 in (층설.get("사람") or []) else
              "아래" if (종 in (층설.get("아래") or []) or any(글.startswith(낱) for 낱 in (설.get("아래낱말") or []))) else "보통")
         if x.get("층") == "기록":                            # 판정 10회차 D10-3. 글만 다른 새 판 신호(기록 층)
             층 = "기록"
         사값 = _사람값(x, 재) if 층 == "사람" and not w else None
+        if 사값 is None and 글사값 and not w and 층 != "아래":
+            사값 = 글사값
         if 사값 is None and not w and not 약걸림 and 층 != "아래":
             사값 = _금액글값(글, 설, 재, 배, 단)            # 판정 10회차 D10-1. 글에 적힌 금액 차의 주주가치 몫
         b = 바닥.get(층) if 층 != "보통" or 사값 is None else 바닥.get("사람")
@@ -1591,13 +1835,22 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
                 t = max(약뿌, key=lambda z: 약[z][0])
                 ㄲ = ("%s" % (약[t][2] or "")).strip()
                 w, 까 = float(사바닥), ("사람 몫(%s: %s 단독 변화 %.1f%% 는 무게로 쓰지 않음) 바닥"
-                                       % (("결합이 뺀 까닭 「%s」" % _말자르기(ㄲ, 80)) if ㄲ else "근거 약 · 다른 자 표지", 약[t][1], 약[t][0] * 100))
-                x["차례값"] = round(약[t][3], 4)
+                                       % ((("거친 바퀴 「%s」" if ㄲ.startswith("순위 내림") else "결합이 뺀 까닭 「%s」") % _말자르기(ㄲ, 80)) if ㄲ
+                                          else "근거 약 · 다른 자 표지", 약[t][1], 약[t][0] * 100))
+                # 판정 11회차 K11-0. 결합이 기저 오류로 뺀 · 기저 모름 단독 변화는 차례 재료로 쓰지 않고(0), 0.1% 미만은 뒤로(-1)
+                차 = 약[t][3] or 0.0
+                if any(w in ("%s %s" % (ㄲ, 약[t][2] or "")) for w in (설.get("차례제외까닭") or []) if isinstance(w, str) and w):
+                    차 = 0.0
+                elif 0 < 차 < 0.001:
+                    차 = -1.0
+                x["차례값"] = round(차, 4)
         # 판정 10회차 J10-1 · K10-1. 묶음 안 머리 차례: 사람이 정할 줄(근거.n · 기준 자리 · 원천 물음) 먼저, 진실발견이 끝낸 웹조사 줄은 뒤
         머 = 1
         근약바닥 = bool(약걸림) and "범위 근거 약" in ("%s" % (까 or ""))
         if 근약바닥:
             pass                                            # 범위 근거 약 뿌리의 무게를 쓰지 않은 줄은 처방 줄보다 앞에 서지 않는다(H10-1)
+        elif 층 == "위" or _정의물음(x, 글, 머설.get("정의물음")):
+            머 = -1                                         # 판정 11회차 O11-1. 사람이 정할 정의 물음은 결합 기준 자리보다 앞(critical 은 늘 머리, S11-2)
         elif 종 in set(머설.get("먼저종류") or []) or _글꼴맞음(글, 머설.get("먼저글꼴")):
             머 = 0
         else:
@@ -1693,6 +1946,13 @@ def _말자르기(t, 길):
     return t[:끝].rstrip()
 
 
+def _열림말(x):
+    """판정 11회차 H11-4. 다시 연 줄은 글 앞에 지난 사유를 짧게 보인다."""
+    if not x.get("다시열림"):
+        return ""
+    return "[다시 열림: %s 새로 붙음. 지난 사유 「%s」] " % (x["다시열림"], _말자르기(((x.get("사유못닫음") or {}).get("사유") or ""), 40))
+
+
 def 먼저볼것(차례, 설):
     """「먼저 볼 것」: 묶음마다 머리 줄 하나(무게는 묶음의 무게 줄). 무게가 문턱 이상인 묶음을 최대 수까지, 모자라면 최소 수까지 다음 묶음으로 채운다(판단값 `먼저볼것`).
     판정 10회차 S10-2. 같은 출처 · 종류 거르기는 사람 몫 바닥 동률 묶음에만 건다(값 영향으로 선 묶음은 거르지 않는다)."""
@@ -1737,7 +1997,7 @@ def 로그글(장부, 낼, 보기, 설):
     줄 수가 판단값 `로그줄상한` 을 넘으면 무게가 낮은 줄부터 빼고 「외 N줄(종류별)」 을 적는다. 층 위 · 사람 줄은 빼지 않는다.
     줄 글은 판단값 `로그글자` 에서 자르고 「…」 를 단다(전문은 장부 JSON)."""
     요 = 장부["요약"]
-    보일 = [x for x in 장부["줄"] if x["상태"] == "미결" and not x.get("사유")]
+    보일 = [x for x in 장부["줄"] if 미결상태(x)]
     차례 = 묶음차례(보일)
     길 = 설.get("로그글자") if isinstance(설.get("로그글자"), int) else 160
     상한 = 설.get("로그줄상한") if isinstance(설.get("로그줄상한"), int) else 10 ** 6
@@ -1793,10 +2053,11 @@ def 로그글(장부, 낼, 보기, 설):
             L.append("  [묶음 %s] %d줄%s · %s%s%s" % (묶, len(원), (" (여기 %d줄)" % len(xs)) if len(xs) < len(원) else "", _무게글(_무게줄(원)),
                                                   모름글, 닿음(묶)))
             for x in xs:
-                L.append("      [%s] %s · %s: %s" % (x["키"], x["출처"], x["종류"], 자름(x["글"])))
+                L.append("      [%s] %s · %s: %s%s" % (x["키"], x["출처"], x["종류"], _열림말(x), 자름(x["글"])))
         else:
             x = xs[0]
-            L.append("  [%s] %s%s · %s: %s%s" % (x["키"], ("%s · " % _무게글(x)) if x.get("무게") else "", x["출처"], x["종류"], 자름(x["글"]), 닿음(묶)))
+            L.append("  [%s] %s%s · %s: %s%s%s" % (x["키"], ("%s · " % _무게글(x)) if x.get("무게") else "", x["출처"], x["종류"], _열림말(x), 자름(x["글"]),
+                                               닿음(묶)))
     if 뺀:
         종 = {}
         for x in 뺀:
@@ -1836,6 +2097,7 @@ def main():
                                      % (k, x.get("종류"), _무게글(x), 까))
                     sys.exit(입력오류)
                 x["사유"] = "%s (%s)" % (글, datetime.date.today().isoformat())
+        _사유옛글.clear()                                # 판정 12회차 H12-1
         사유붙이기(줄, _사유표(옛), 건너뛸키=k, 옛키표=_사유표(옛, True))
         io.open(낼, "w", encoding="utf-8").write(json.dumps({"줄": 줄}, ensure_ascii=False))
     if a.보기:                                       # S10R1-N3 — 보기도 장부의 사유를 읽어 닫힌 줄을 미결로 세지 않는다
