@@ -588,6 +588,55 @@ def 표본부족옮김(결, 설):
             and (h.get("범위약") or any(t in "%s" % (h.get("출처") or "") for t in 표지))]
 
 
+def 결합쏠림(결):
+    """12차 한섬 Q2. 결합민감도가 기준 자리 경보에서 적은 `쏠림손잡이`(분포를 한쪽으로 민 손잡이). 대상은 손잡이 표에서 이름으로 찾는다. 없으면 []."""
+    if not isinstance(결, dict):
+        return []
+    대상 = {h.get("이름"): h.get("대상") for h in (결.get("손잡이") or []) if isinstance(h, dict)}
+    return [dict(h, 대상=h.get("대상") or 대상.get(h.get("이름"))) for h in (결.get("쏠림손잡이") or []) if isinstance(h, dict) and h.get("이름")]
+
+
+def _글이름(말):
+    """12차. 결합 손잡이 이름을 글에 실을 꼴로 다듬는다: 긴 줄표(U+2014)는 쉼표로, 끝의 「(판단 칸 …)」 표지는 뺀다(14번 시트가 원래 이름을 싣는다)."""
+    t = re.sub(r"\s*\u2014\s*", ", ", "%s" % (말 or ""))
+    return re.sub(r"\s*\(판단 칸 [^()]*\)\s*$", "", t).strip() or None
+
+
+def _번호대상(이름_):
+    """「A-080 경비 1」 꼴 이름의 가정 번호(영어판 대체 이름용). 없으면 None."""
+    mo = re.match(r"\s*A-(\d+)", "%s" % (이름_ or ""))
+    return [mo.group(1)] if mo else None
+
+
+def 결합단서문(m, 결, 쏠=()):
+    """12차 코웨이 Q19 · M5. 결합 분포를 「근거 범위 안에서 함께 움직인 계산」 으로 적을 때, 함께 움직인 손잡이 가운데 지금 값이 범위 밖이거나
+    (`범위밖`) 범위 근거가 약한(`범위약`) 것이 있으면 이름과 함께 단서를 붙인다(분포를 민 손잡이로 이미 적은 것은 뺀다). 문장 목록을 낸다.
+    결합에 넣지 않은 손잡이(`뺀손잡이`)는 한계 구획이 적는다(`결합뺀문`)."""
+    낸 = []
+    이미 = {h.get("이름") for h in (쏠 or ())} | {h.get("이름") for h in 표본부족옮김(결, m.설)}
+    단 = [h for h in (결.get("손잡이") or []) if isinstance(h, dict) and (h.get("범위밖") or h.get("범위약")) and h.get("이름") not in 이미]
+    말들 = [x for x in (_글이름(m.이름말(h.get("이름") or "", 기록=False, 대상=h.get("대상"))) for h in 단[:3]) if x]
+    if 말들:
+        t = m.문장(m.채움("갈림.범위단서", 이름=이름(m.이름목록(말들))), "결론.갈림")
+        if t:
+            낸.append(t)
+    return 낸
+
+
+def 결합뺀문(m):
+    """12차 코웨이 M3 · 한섬 Q3. 근거 범위가 있는데 결합 분포에 넣지 않은 손잡이(`_raw/결합민감도.json` 의 `뺀손잡이`)의 수와 이름(앞 셋).
+    까닭은 14번 결합 구획이 싣는다. 결합 분포가 없거나 뺀 손잡이가 없으면 None."""
+    결 = (m.원.get("파일") or {}).get("결합민감도")
+    if not isinstance(결, dict) or not 결합분포있음(결):
+        return None
+    뺀 = [x for x in (결.get("뺀손잡이") or []) if isinstance(x, dict) and x.get("이름")]
+    if not 뺀:
+        return None
+    뺀.sort(key=lambda x: -(장부._n(x.get("최대변화")) or 0))       # 홀로 흔든 주당 변화가 큰 차례(없으면 뒤)
+    말들 = [x for x in (_글이름(m.이름말(x["이름"], 기록=False, 대상=_번호대상(x["이름"]))) for x in 뺀[:2]) if x]
+    return m.채움("한계.결합뺌" if 말들 else "한계.결합뺌수", 수=len(뺀), 이름=이름(m.이름목록(말들)))
+
+
 def 견줌창단절(m):
     """판정 3회차 S1(대한유화). 반기 견줌의 창(전년 같은 기간 시작부터 기준일까지)에 걸린 연결 범위 변동(편입 · 처분 따위)을 이미 있는 산출에서 읽는다.
     읽는 곳: A2 `원천_조립.json` 의 `앵커.구조단절후보`(해 · 종류 · 의심), `넘긴몫.json` 의 「구조 단절」 원천 물음 글,
@@ -651,6 +700,26 @@ def _단절덧(x, 해):
     for y in (x.get("신호") or []):
         if isinstance(y, dict) and isinstance(y.get("기여매출"), (int, float)) and not isinstance(y.get("기여매출"), bool):
             덧["기여매출"] = y["기여매출"]
+            for k in ("기여매출_개월", "기여매출_연환산"):           # 판정 6회차 D6-2. 원천이 취득일을 읽었으면 개월 수와 연환산 값
+                if isinstance(y.get(k), (int, float)) and not isinstance(y.get(k), bool):
+                    덧[k] = y[k]
+            break
+    # 판정 6회차 D6-2. 원천이 사업결합 주석에서 읽은 취득일(`취득일`, 여럿이면 목록)이 글 속 날짜보다 먼저다
+    for y in (x.get("신호") or []):
+        취 = y.get("취득일") if isinstance(y, dict) else None
+        날들 = []
+        for t in (취 if isinstance(취, list) else [취]):
+            mo = _날짜꼴.fullmatch("%s" % (t or "").strip())
+            if mo:
+                try:
+                    d = datetime.date(int(mo.group(1)), int(mo.group(2)), int(mo.group(3)))
+                except ValueError:
+                    continue
+                if d.year == 해:
+                    날들.append(d)
+        if 날들:
+            덧["날짜들"] = sorted(set(날들))
+            덧["날짜"] = 덧["날짜들"][0]
             break
     return 덧
 
@@ -683,13 +752,21 @@ def _범위효과글(m, 단절, 누계말, 잔여말):
     누 = (시작, F, 앞해(시작), 앞해(F))
     잔 = (F + datetime.timedelta(days=1), 끝, 앞해(F) + datetime.timedelta(days=1), 앞해(끝))
     글 = []
+    # 판정 6회차 D6-1. 기여 매출은 원천 통화 단위(원)의 날 숫자다. 넘긴 몫 · 거친 바퀴와 같은 백만 단위로 적는다
+    통 = ("%s" % ((m.가정.get("메타") or {}).get("표시통화") or "KRW")).upper() if isinstance(m.가정.get("메타"), dict) else "KRW"
+    단 = "원" if 통 == "KRW" else " " + 통
     for x in 단절:
-        크 = (", 기여 매출 %s" % format(round(x["기여매출"]), ",")) if x.get("기여매출") is not None else ""
+        크 = (", 기여 매출 %s백만%s" % ("{:,.0f}".format(x["기여매출"] / 1e6), 단)) if x.get("기여매출") is not None else ""
+        if x.get("기여매출") is not None and x.get("기여매출_연환산") is not None:     # 판정 6회차 D6-2. 기여 매출은 취득일 뒤 몫이다
+            크 += "(취득일 뒤%s 몫, 연환산 %s백만%s)" % ((" %g개월" % x["기여매출_개월"]) if x.get("기여매출_개월") is not None else "",
+                                                 "{:,.0f}".format(x["기여매출_연환산"] / 1e6), 단)
         D = x.get("날짜")
-        if isinstance(D, datetime.date):
-            품 = [말 for 말, (a, b, c, d) in ((누계말, 누), (잔여말, 잔)) if abs(몫(D, a, b) - 몫(D, c, d)) > 1e-9]
+        Ds = [d for d in (x.get("날짜들") or [D]) if isinstance(d, datetime.date)]
+        if Ds:
+            # 편입이 여럿이면 어느 하나라도 두 기간의 몫이 다르면 그 증가율이 효과를 품는다
+            품 = [말 for 말, (a, b, c, d) in ((누계말, 누), (잔여말, 잔)) if any(abs(몫(E, a, b) - 몫(E, c, d)) > 1e-9 for E in Ds)]
             유 = [말 for 말 in (누계말, 잔여말) if 말 not in 품]
-            글.append("%d 편입(편입일 %s%s): %s%s" % (x["해"], D.isoformat(), 크,
+            글.append("%d 편입(편입일 %s%s): %s%s" % (x["해"], " · ".join(E.isoformat() for E in Ds), 크,
                      ("%s 증가율이 범위 변동 효과를 품는다" % " · ".join(품)) if 품 else "두 증가율 모두 같은 범위다",
                      (". %s 증가율은 두 기간 모두 편입 회사가 같은 몫으로 들어 유기 증가율이다" % " · ".join(유)) if 품 and 유 else ""))
         elif x["해"] >= F.year:
@@ -898,6 +975,38 @@ def 기간머리검사(m, raw표):
     return 낸
 
 
+def 부분기간자리검사(m, raw표):
+    """12차 한섬 Q14. 저자 글의 자리표시가 부분 기간 열(엔진 기간 속성 개월 < 12, 예: 1H26A)의 값을 펴는데, 그 자리표시가 든 문장에
+    기간 표기가 없으면 경보한다. 「2026년 매출은 {R:기준:2.DCF:11:1H26A|금액}」 은 6개월 값을 연간처럼 싣는다.
+    기간 표기 = 요약글설정 `기간머리.부분표지`(1H26 · 반기 · 1~6월 · first half 따위)와 틀 말 「상반기」 · 「하반기」 의 낱말, 그 열의 표기.
+    돌려주는 것: 경보 글 목록. 기간 속성이 없으면 []."""
+    _열, 속 = _기간(m)
+    부분열 = {c: v for c, v in (속 or {}).items() if isinstance(v, dict) and isinstance(v.get("개월"), (int, float)) and v["개월"] < 12}
+    if not 부분열:
+        return []
+    표지 = [re.compile(x, re.I) for x in (((m.설.get("기간머리") or {}).get("부분표지") or {}).get(m.언어) or [])]
+    낱 = [max(re.sub(r"\[\[[^\]]*\]\]", " ", "%s" % (m.틀["말"].get(k) or "")).split() or [""], key=len) for k in ("상반기", "하반기")]
+    낱 = [x for x in 낱 if x] + ["누계", "개월", "months", "year-to-date"]          # 틀 말의 가장 긴 낱(상반기 · 1H)
+    낸 = []
+    for 자리, 칸 in raw표.items():
+        for k, raw in 칸.items():
+            for 조각 in re.findall("\x04([^\x05]*)\x05", raw or ""):
+                for 문 in re.split(r"(?<=[.。!?])\s+", 조각):
+                    for mo in _자리표.finditer(문):
+                        c = mo.group(1).strip().split(":")[-1]
+                        if c not in 부분열:
+                            continue
+                        밖 = _자리표.sub(" ", 문)
+                        표기 = "%s" % (부분열[c].get("표기") or c)
+                        if any(rx.search(밖) for rx in 표지) or any(x in 밖 for x in 낱) or c in 밖 or 표기 in 밖:
+                            continue
+                        글 = ("부분 기간 자리표시: %s.%s 의 {%s} 는 %s(%d개월) 값인데 그 문장에 기간 표기가 없습니다. 연간 값으로 읽힙니다. "
+                             "문장에 그 기간을 적습니다(예: 1H26 · 2026년 1~6월)" % (자리, k, mo.group(1).strip(), 표기, int(부분열[c]["개월"])))
+                        if 글 not in 낸:
+                            낸.append(글)
+    return 낸
+
+
 def _결론(m):
     줄 = []
     틀림 = (m.가정.get("Narrative") or {}).get("틀림") if isinstance((m.가정.get("Narrative") or {}).get("틀림"), dict) else {}
@@ -1025,7 +1134,7 @@ def _결론(m):
             continue
         후보.append((abs(상 - 하), i, r, 하, 상))
     # 판정 4회차. 할인율(WACC) 민감도 문장은 뒤에 붙는 결합 · 기준 자리 문장에 밀려 빠지지 않게 길이 상한에서 빼지 않는다(긴 결합 문장은 짧은 꼴로 바뀐다)
-    꼭갈림 = []
+    꼭갈림, 할인율먼저 = [], []
     고른 = sorted(후보, key=lambda x: -x[0])[:갈.get("민감도줄", 2)]
     # 판정 5회차 D5-3. 할인율(WACC) 줄이 민감도 상위 줄 밖이어도 설정 `갈림.할인율늘` 이 참이면 뒤에 붙인다(꼭 싣지는 않는다. 칸 길이 안에서만)
     if ((갈.get("할인율늘") or {}).get("값") if isinstance(갈.get("할인율늘"), dict) else 갈.get("할인율늘")) \
@@ -1048,14 +1157,21 @@ def _결론(m):
                               하키="민:표3:%d:%s" % (i, 낮), 상키="민:표3:%d:%s" % (i, 높)), "결론.갈림"))
         if 할인율 and 문[-1] and any(t[1] == i for t in sorted(후보, key=lambda x: -x[0])[:갈.get("민감도줄", 2)]):
             꼭갈림.append(문[-1])
+        elif 할인율 and 문[-1]:
+            # 판정 6회차 D6-4. 상위 줄 밖에서 덧붙인 할인율 문장은 길이 상한에서 빠질 수 있지만, 다른 민감도 문장보다 먼저 빠지지 않게 자리를 먼저 잡는다
+            할인율먼저.append(문[-1])
     결 = (m.원.get("파일") or {}).get("결합민감도") if isinstance((m.원.get("파일") or {}).get("결합민감도"), dict) else None
     먼저갈림, 짧은꼴갈림 = [], []
     if 결:
         n0 = len(문)
         주 = ((결.get("분해") or {}).get("주효과") or [])
+        쏠 = 결합쏠림(결)                                     # 12차 한섬 Q2. 기준 자리 경보에서 분포를 한쪽으로 민 손잡이
+        s_ = None
         for j, r in list(enumerate(주))[:갈.get("결합줄", 2)]:
             if not isinstance(r, dict) or (장부._n(r.get("분산몫")) or 0) < 갈.get("결합분산몫문턱", 0.05):
                 continue
+            if 쏠 and r.get("이름") not in {h.get("이름") for h in 쏠}:
+                break                                          # 폭의 몫이 큰 손잡이를 분포를 민 손잡이로 읽지 않게 몫 문장을 싣지 않는다(짧은 꼴)
             대 = r.get("대상") or next((h.get("대상") for h in (결.get("손잡이") or []) if isinstance(h, dict) and h.get("이름") == r.get("이름")), None)
             말 = None
             if r.get("이름들") and m.언어 != "ko":              # 4차 결함 4 — 짝 무리는 낱 이름의 말을 이어 붙인다(다 있을 때). 없으면 합친 대상으로 대체 이름
@@ -1103,6 +1219,9 @@ def _결론(m):
             옮김 = 표본부족옮김(결, m.설)
             말들 = [x for x in (m.이름말(h.get("이름") or "", 대상=h.get("대상")) for h in 옮김) if x]
             s_ = m.문장(m.채움("갈림.표본부족옮김", 이름=이름(m.이름목록(말들))), "결론.갈림") if 말들 else None
+            if s_ is None and 쏠:                              # 12차 한섬 Q2. 표본 표지가 없어도 분포를 민 손잡이를 이름으로 적는다
+                말들 = [x for x in (_글이름(m.이름말(h.get("이름") or "", 기록=False, 대상=h.get("대상"))) for h in 쏠[:2]) if x]
+                s_ = m.문장(m.채움("갈림.쏠림옮김", 이름=이름(m.이름목록(말들))), "결론.갈림") if 말들 else None
             if r_:
                 먼저갈림 += [x for x in (결합문, r_) if x]
                 문.append(r_)
@@ -1110,9 +1229,14 @@ def _결론(m):
                 if s_:                                         # 분포가 왜 기준 한쪽에 몰렸는지의 까닭이라 기준 자리 문장과 함께 길이 상한에서 빼지 않는다
                     문.append(s_)
                     꼭갈림.append(s_)
+        if 결합분포있음(결):                                   # 12차 코웨이 Q19 · M5 · M3 · 한섬 Q3. 분포가 근거 범위 그대로가 아닌 까닭과 뺀 손잡이
+            for t_ in 결합단서문(m, 결, 쏠):
+                문.append(t_)
+                if not (s_ and s_ in 꼭갈림):                  # 분포를 민 손잡이 문장이 이미 단서를 실었으면 이 문장은 길이 상한에서 뺄 수 있다
+                    꼭갈림.append(t_)
     else:
         m.빠짐.append({"자리": "결론.갈림", "까닭": "결합 민감도 재료 없음(_raw/결합민감도.json). 엔진 민감도만 실었습니다"})
-    글 = m.잇기(문, "결론.갈림", 먼저=먼저갈림, 꼭=꼭갈림, 짧은꼴=짧은꼴갈림)
+    글 = m.잇기(문, "결론.갈림", 먼저=먼저갈림 + 할인율먼저, 꼭=꼭갈림, 짧은꼴=짧은꼴갈림)
     if 글:
         줄.append({"id": "갈림", "글": 글})
     else:
@@ -1338,6 +1462,9 @@ def _한계(m):
             싣("모순", m.채움("한계.모순", 수=미, 등급=이름(등[0]), 큰수=등[1]), "한계.모순")
     else:
         m.빠짐.append({"자리": "한계.모순", "까닭": "_raw/모순장부.json 없음"})
+    뺀글 = 결합뺀문(m)                                        # 12차 코웨이 M3 · 한섬 Q3. 결합에서 뺀 손잡이
+    if 뺀글:
+        싣("결합뺌", 뺀글, "한계.결합뺌")
     # 조사 공백
     공 = [x for x in ((m.가정.get("관측") or {}).get("조사공백") or []) if isinstance(x, dict) and _글(x.get("항목"))] if isinstance(m.가정.get("관측"), dict) else []
     if 공:
@@ -1618,6 +1745,7 @@ def 짓기(가정, 가정경로, 언어, 원, 설, 원고=None):
     if 반:
         m.경보.append(반)
     m.경보.extend(기간머리검사(m, raw표))
+    m.경보.extend(부분기간자리검사(m, raw표))                 # 12차 한섬 Q14
     낸 = {"형식": 형식, "언어": 언어, "만든날": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "가정해시": 가정해시.전체(가정),
          "머리": {"회사": m.메타.get("회사명"), "평가기준일": m.메타.get("평가기준일"), "안내": m.틀.get("안내") or ""},
          "구획": 구획, "빠짐": m.빠짐, "경보": m.경보, "알림": m.알림}

@@ -468,7 +468,35 @@ def _재분류있나(원줄, 뒤줄):
     return bool(다른), 다른, 폭
 
 
-def _뒤해비교(연간, 제외해=(), 되돌릴=()):
+def _이름바뀜(원줄, 뒤줄):
+    """12차 한섬 Q9. 원 보고서 줄과 뒤 해 비교값 줄 가운데 금액이 같고(허용폭 안) 이름이 다른 짝 [(원 이름, 뒤 이름, 금액)].
+    `_재분류있나` 는 금액으로만 지워 이 짝을 같음으로 본다. 이름이 바뀌면 13번 다른 행으로 갈 수 있다(기타채무가 기타유동금융부채로)."""
+    def 주당(it):
+        return "PerShare" in (it.get("account_id") or "") or "주당" in (it.get("account_nm") or "")
+    뒤값 = [(it, _금액(it, "frmtrm_amount")) for it in 뒤줄 if not 주당(it)]
+    원값 = [(it, _금액(it, "thstrm_amount")) for it in 원줄 if not 주당(it)]
+    수 = [abs(v) for _it, v in 뒤값 if v]
+    단위 = next((u for u in (1e6, 1e3) if 수 and all(abs(x / u - round(x / u)) < 1e-9 for x in 수)), 1.0)
+    폭 = 단위 * _반올림배수()
+
+    def 이름(it):
+        return re.sub(r"\s|\(.*?\)", "", (it.get("account_nm") or ""))
+    a = [(이름(it), v) for it, v in 원값 if v is not None and abs(v) > 폭]
+    b = [(이름(it), v) for it, v in 뒤값 if v is not None and abs(v) > 폭]
+    이름들b = {n for n, _v in b}
+    낸 = []
+    for nm, x in sorted(a, key=lambda t: -abs(t[1])):
+        후보 = [i for i, (_n, y) in enumerate(b) if abs(x - y) <= 폭]
+        if not 후보:
+            continue
+        k = next((i for i in 후보 if b[i][0] == nm), 후보[0])
+        if b[k][0] != nm and nm not in 이름들b:
+            낸.append((nm, b[k][0], x))
+        b.pop(k)
+    return 낸, 폭
+
+
+def _뒤해비교(연간, 제외해=(), 되돌릴=(), 이름대조=False):
     """{해: (항목들, {묶음: 출처 글}, {묶음: 다른 줄 목록})}. 뒤 해 사업보고서가 있고 그 비교값이 원 보고서와 반올림 밖에서 다른(재분류 · 재작성) 해만 낸다.
     항목들은 원 보고서의 줄을, 다른 재무제표만 뒤 해 비교값으로 바꾼 목록이다(뒤 해 줄의 사본에 `thstrm_amount` = 그 줄의 `frmtrm_amount`).
     반올림 안에서 같은 재무제표는 원 보고서 값 그대로다(표시 단위가 천원 · 백만원으로 바뀐 회사에서 원 단위 값을 잃지 않게).
@@ -485,6 +513,9 @@ def _뒤해비교(연간, 제외해=(), 되돌릴=()):
             뒤줄 = [it for it in 뒤 if (it.get("sj_div") or "").strip() in sjs]
             원줄 = [it for it in 연간[y] if (it.get("sj_div") or "").strip() in sjs]
             다름, 다른, 폭 = (_재분류있나(원줄, 뒤줄) if any(_금액(it, "frmtrm_amount") is not None for it in 뒤줄) else (False, [], 0.0))
+            if 이름대조 and not 다름 and any(_금액(it, "frmtrm_amount") is not None for it in 뒤줄):
+                짝, 폭 = _이름바뀜(원줄, 뒤줄)                    # 12차 한섬 Q9. 견줌용(값을 바꾸는 판에는 쓰지 않는다)
+                다름, 다른 = bool(짝), ["%s 에서 %s(금액 같음 %s)" % (p, q, "{:,.0f}".format(v)) for p, q, v in 짝]
             if 다름 and (y, 묶) not in 되돌릴:
                 for it in 뒤줄:
                     c = dict(it)
@@ -1600,12 +1631,16 @@ def 구조신호(raw, 해들, 원천=None, 열이름=None):
         길들 = sorted(glob.glob(os.path.join(raw, "사업%d" % y, "[0-9]" * 14 + ".xml")))[-1:] if (G and raw) else []
         길들 += sorted(glob.glob(os.path.join(raw, "사업%d" % y, "[0-9]" * 14 + "_00761.xml"))) if (G and raw) else []
         봤다 = set()
+        취 = {"표": {}, "글": set(), "끝": None, "열값": None, "이름": {}, "편입뒤": []}     # 판정 6회차 D6-2 · J6-2. 사업결합 주석의 취득일 재료
+        편입이름 = set()                                       # 12차 코웨이 Q3. 그해 신규연결 회사 이름(견줌 꼴)
         for 길 in 길들:
             문 = G.읽기(길)
             if not 문:
                 continue
             첨부 = "_" in os.path.basename(길)
             이름 = os.path.basename(길)
+            _취득일모으기(G, 문, 첨부, y, 취)
+            _편입뒤매출모으기(G, 문, 첨부, 취, 이름)
             for 표 in 문["표"]:
                 맥 = G.맥락(표)
                 if not 첨부 and re.search(r"연결대상\s*회사의\s*변동", 맥):
@@ -1615,6 +1650,7 @@ def 구조신호(raw, 해들, 원천=None, 열이름=None):
                             continue
                         구 = G.표준(칸들[0])
                         if "신규" in 구 and _낱말맞음(칸들[-1], 취득):
+                            편입이름.add(_회사이름꼴(칸들[1]))
                             신.append({"종류": "범위편입", "글": "신규연결 %s(%s)" % (칸들[1], 칸들[-1]), "출처": "%s 연결대상회사의 변동내용" % 이름})
                         elif "제외" in 구 and _낱말맞음(칸들[-1], 처분):
                             신.append({"종류": "범위제외", "글": "연결제외 %s(%s)" % (칸들[1], 칸들[-1]), "출처": "%s 연결대상회사의 변동내용" % 이름})
@@ -1648,6 +1684,8 @@ def 구조신호(raw, 해들, 원천=None, 열이름=None):
                             continue
                         v = (수들[-1] if 합계열 else sum(수들)) * 배
                         갈림 = "매출" in 이 or any(m != 이 and m.startswith("취득일이후") and any(w in m for w in 이익낱) for m, _c in 줄)
+                        if 갈림 and not 합계열:                    # 판정 6회차 J6-2. 열(피취득 회사)마다 값. 같은 표의 취득일 줄과 열로 짝짓는다
+                            취["열값"] = (id(표), _열값(G, 표, 이, 배))
                         for x in 신:
                             if x["종류"] == "사업결합":
                                 if 갈림:
@@ -1658,6 +1696,8 @@ def 구조신호(raw, 해들, 원천=None, 열이름=None):
                                     x["글"] += ", 기여매출 후보(이익일 수 있음) %s원" % "{:,.0f}".format(v)
                                 break
                         break
+        _편입뒤매출싣기(신, 취, 편입이름)
+        _취득일싣기(신, 취, y)
         # 13번 잔액 신호(FY 열만 · 전년 열이 있을 때)
         if 원천 and 열이름 and ("FY%d" % y) in 열이름 and ("FY%d" % (y - 1)) in 열이름:
             i, j = 열이름.index("FY%d" % y), 열이름.index("FY%d" % (y - 1))
@@ -1683,6 +1723,191 @@ def 구조신호(raw, 해들, 원천=None, 열이름=None):
     return 낸
 
 
+# ── 사업결합 취득일 (판정 6회차 D6-2 · J6-2) ─────────────────────────────────────────
+# 기여매출은 취득일 뒤 몫이다. 연중 늦은 취득이면 한 해 크기보다 작다. 사업결합 주석에서 취득일을 읽어 사업결합 신호에 `취득일` 로 싣고,
+# 기여매출이 있으면 취득일 뒤 개월 수(`기여매출_개월`, 반달 단위)와 연환산 값(`기여매출_연환산` = 기여매출 × 12 ÷ 개월)을 함께 둔다.
+# 크기 판단은 이 도구가 하지 않는다(판단 재료만). 읽는 곳은 둘이다.
+#   표  사업결합 당기 표의 「취득일」 꼴 줄(줄 이름은 판단값 `취득일줄낱말`). 열마다 날짜이고, 같은 표의 기여매출 줄과 열로 짝짓는다
+#   글  사업결합 주석(연결 · 첨부 감사보고서)의 문단에서 그 해 날짜 가운데 앞 · 뒤 글에 `취득일글낱말` 이 붙은 것
+_취득날짜꼴 = re.compile(r"((?:19|20)\d{2})\s*(?:[-./]|년)\s*(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})\s*일?")
+
+
+def _날짜(y, mo, d):
+    import datetime as _dt                                     # noqa: PLC0415
+    try:
+        return _dt.date(int(y), int(mo), int(d))
+    except ValueError:
+        return None
+
+
+def _취득일모으기(G, 문, 첨부, y, 취):
+    """문서 하나에서 y 해 사업결합의 취득일 재료를 `취` 에 모은다. 표 줄 {표: {열: 날짜}}, 글 날짜 집합, 회계기간 끝, 피취득 회사 이름(열)."""
+    문턱 = _구조단절문턱()
+    줄낱 = [re.sub(r"\s+", "", w) for w in ((문턱.get("취득일줄낱말") or {}).get("값") or [])]
+    이름낱 = [re.sub(r"\s+", "", w) for w in ((문턱.get("피취득자이름줄낱말") or {}).get("값") or [])]
+    글낱 = (문턱.get("취득일글낱말") or {}).get("값") or {}
+    앞낱 = [re.sub(r"\s+", "", w) for w in (글낱.get("앞") or [])] if isinstance(글낱, dict) else []
+    뒤낱 = [re.sub(r"\s+", "", w) for w in (글낱.get("뒤") or [])] if isinstance(글낱, dict) else []
+    문장낱 = [re.sub(r"\s+", "", w) for w in (글낱.get("문장") or [])] if isinstance(글낱, dict) else []
+    기 = 문.get("기간") or {}
+    if 취["끝"] is None and isinstance(기.get("끝"), str):
+        d = _날짜(*기["끝"].split("-")) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", 기["끝"]) else None
+        if d and d.year == y:
+            취["끝"] = d
+    if not 줄낱 and not (앞낱 or 뒤낱):
+        return                                                     # 낱말이 파일에 없으면 읽지 않는다
+    for 표 in 문["표"]:
+        if not ((표["연결"] is True or 첨부) and re.search(r"사업\s*결합", " ".join(표["제목경로"][-1:])) and _당기표인가(표)):
+            continue
+        for r in 표.get("격자") or []:
+            머 = G.표준(r[0] if r else "")
+            if 머 in 줄낱:
+                열 = {}
+                for j, c in enumerate(r[1:], 1):
+                    mo = _취득날짜꼴.fullmatch((c or "").strip())
+                    d = _날짜(*mo.groups()) if mo else None
+                    if d:
+                        열[j] = d
+                if 열:
+                    취["표"].setdefault(id(표), 열)
+            elif 머 in 이름낱:
+                취["이름"].setdefault(id(표), {j: (c or "").strip() for j, c in enumerate(r[1:], 1) if (c or "").strip()})
+    for 경로, 글 in 문.get("글") or []:
+        if not re.search(r"사업\s*결합", " ".join(경로[-1:])) or not (첨부 or G._연결(list(경로)) is True):
+            continue
+        for mo in _취득날짜꼴.finditer(글):
+            d = _날짜(*mo.groups())
+            if not d or d.year != y:
+                continue
+            앞, 뒤 = re.sub(r"\s+", "", 글[max(0, mo.start() - 15):mo.start()]), re.sub(r"\s+", "", 글[mo.end():mo.end() + 12])
+            if any(w in 앞 for w in 앞낱) or any(뒤.startswith(w) or w in 뒤[:8] for w in 뒤낱):
+                취["글"].add(d)
+                continue
+            # 12차 코웨이 Q3 · M9. 날짜로 문장을 열고 같은 문장 안에 편입 · 취득을 적는 꼴(낱말은 판단값 `취득일글낱말.문장`)
+            if 문장낱:
+                머리 = re.sub(r"[\s\-·•]+|\(\d+\)", "", re.split(r"다\.", 글[:mo.start()])[-1])
+                문장 = re.split(r"다\.", 글[mo.end():], maxsplit=1)[0]
+                if not 머리 and not _취득날짜꼴.search(문장) and any(w in re.sub(r"\s+", "", 문장) for w in 문장낱):
+                    취["글"].add(d)
+
+
+def _회사이름꼴(s):
+    """회사 이름 견줌 꼴: 각주 표지 · 빈칸 · 문장부호를 빼고 소문자."""
+    return re.sub(r"[\s.,()㈜·]|주식회사", "", re.sub(r"\(\s*주\s*\d+\s*\)", "", s or "")).lower()
+
+
+def _편입뒤매출모으기(G, 문, 첨부, 취, 출처):
+    """12차 코웨이 Q3. 종속기업 요약 재무 당기 표에서 각주가 「편입 이후」 인 줄의 매출을 `취["편입뒤"]` 에 모은다(낱말은 판단값 `편입뒤매출표`)."""
+    낱 = (_구조단절문턱().get("편입뒤매출표") or {}).get("값") or {}
+    회사머리 = [re.sub(r"\s+", "", w) for w in (낱.get("회사머리") or [])]
+    매출머리 = [re.sub(r"\s+", "", w) for w in (낱.get("매출머리") or [])]
+    각주낱 = [re.sub(r"\s+", "", w) for w in (낱.get("편입뒤각주") or [])]
+    if not (회사머리 and 매출머리 and 각주낱):
+        return                                                     # 낱말이 파일에 없으면 읽지 않는다
+    for 표 in 문["표"]:
+        if not (표["연결"] is True or 첨부) or not _당기표인가(표):
+            continue
+        열 = [G.표준(x) for x in (표.get("열이름") or [])]
+        if not 열 or 열[0] not in 회사머리:
+            continue
+        j = next((k for k, x in enumerate(열) if k and "전기" not in x and any(x.endswith(w) for w in 매출머리)), None)
+        if j is None:
+            continue
+        각주글 = " ".join(str(x) for x in (표.get("뒷글") or []) + (표.get("앞글") or [])[-2:])
+        배 = G.단위배수(표.get("단위")) or 1.0
+        for r in (표.get("격자") or [])[표.get("머리줄수") or 1:]:
+            if not r or len(r) <= j:
+                continue
+            표지 = re.search(r"\(\s*주\s*(\d+)\s*\)", r[0] or "")
+            if not 표지:
+                continue
+            주 = re.search(r"\(\s*주\s*%s\s*\)(.*?)(?=\(\s*주\s*\d+\s*\)|$)" % 표지.group(1), 각주글)
+            if not (주 and any(w in re.sub(r"\s+", "", 주.group(1)) for w in 각주낱)):
+                continue
+            v = G.수(r[j])
+            취["편입뒤"].append({"이름": _회사이름꼴(r[0]), "원이름": re.sub(r"\(\s*주\s*\d+\s*\)", "", r[0]).strip(),
+                              "값": (v or 0.0) * 배, "출처": 출처, "각주": "(주%s) %s" % (표지.group(1), re.split(r"(?<=다\.)", 주.group(1).strip(), maxsplit=1)[0][:60])})
+
+
+def _편입뒤매출싣기(신, 취, 편입이름):
+    """그해 신규연결 회사(편입이름) 줄의 편입 뒤 매출 합을 사업결합 신호의 `기여매출` 로 싣는다. 사업결합 주석의 기여매출이 있으면 건드리지 않는다."""
+    x = next((t for t in 신 if t.get("종류") == "사업결합"), None)
+    if x is None or x.get("기여매출") is not None or not 편입이름:
+        return
+    줄 = {}
+    for z in 취.get("편입뒤") or []:
+        if z["이름"] in 편입이름:
+            줄.setdefault(z["이름"], z)                               # 같은 회사가 본문 · 첨부에 두 번 나오면 하나만
+    if not 줄:
+        return
+    합 = sum(z["값"] for z in 줄.values())
+    출처 = next(iter(줄.values()))["출처"]
+    x["기여매출"] = 합
+    x["기여매출출처"] = "종속기업 요약 재무 당기 표(%s) 편입 뒤 매출, 회사별 단독 값(내부거래 제거 전)" % 출처
+    x["글"] += ", 종속기업 요약 표의 편입 뒤 매출 %s원(%s. %s)" % ("{:,.0f}".format(합), " · ".join("%s %s" % (z["원이름"], "{:,.0f}".format(z["값"])) for z in 줄.values()),
+                                                      next(iter(줄.values()))["각주"])
+
+
+def _열값(G, 표, 이, 배):
+    """기여매출 줄(빈칸을 뺀 이름 이)의 열마다 값 {열: 값}."""
+    for r in 표.get("격자") or []:
+        if r and G.표준(r[0]) == 이:
+            return {j: G.수(c) * 배 for j, c in enumerate(r[1:], 1) if G.수(c) is not None}
+    return {}
+
+
+def _개월(D, 끝):
+    """취득일 D 뒤 회계기간 끝까지 개월 수(반달 단위). 셈 꼴이지 판단값이 아니다."""
+    return round(((끝 - D).days / (365.25 / 12)) * 2) / 2 if (D and 끝 and 끝 >= D) else None
+
+
+def _취득일싣기(신, 취, y):
+    """모은 취득일을 y 해 사업결합 신호에 싣는다. 기여매출이 있으면 개월 수와 연환산 값도 둔다(판단 재료. 크기 판단은 거친 바퀴가 한다)."""
+    x = next((t for t in 신 if t.get("종류") == "사업결합"), None)
+    if x is None:
+        return
+    import datetime as _dt                                     # noqa: PLC0415
+    끝 = 취["끝"] or _dt.date(y, 12, 31)
+    짝 = None
+    if 취["열값"] and 취["열값"][0] in 취["표"]:
+        tid, 값들 = 취["열값"]
+        날 = 취["표"][tid]
+        이름 = 취["이름"].get(tid) or {}
+        if 값들 and set(값들) <= set(날):
+            짝 = [{"이름": 이름.get(j), "취득일": 날[j].isoformat(), "기여매출": 값들[j], "개월": _개월(날[j], 끝)} for j in sorted(값들)]
+    날들 = sorted({d for 열 in 취["표"].values() for d in 열.values() if d.year == y} | 취["글"])
+    if not 날들:
+        return
+    x["취득일"] = 날들[0].isoformat() if len(날들) == 1 else [d.isoformat() for d in 날들]
+    v = x.get("기여매출") if isinstance(x.get("기여매출"), (int, float)) else None
+    덧 = []
+    if 짝:
+        for z in 짝:
+            z["연환산"] = (z["기여매출"] * 12 / z["개월"]) if z["개월"] else None      # 취득일 뒤 0개월(기말 취득)은 한 해 크기를 모른다
+        x["기여매출_명세"] = 짝
+        빠짐 = [z for z in 짝 if z["연환산"] is None]
+        if v is not None and len(빠짐) < len(짝):
+            x["기여매출_연환산"] = sum(z["연환산"] for z in 짝 if z["연환산"] is not None)
+        if 빠짐:
+            x["기여매출_연환산빠짐"] = ["%s(취득일 %s)" % (z["이름"] or "이름 미확인", z["취득일"]) for z in 빠짐]
+        덧.append("취득일 %s" % " · ".join("%s%s %s개월" % ((z["이름"] + " ") if z["이름"] else "", z["취득일"], ("%g" % z["개월"]) if z["개월"] is not None else "?") for z in 짝))
+    elif len(날들) == 1:
+        덧.append("취득일 %s" % 날들[0].isoformat())
+        개 = _개월(날들[0], 끝)
+        if v is not None and 개 is not None:
+            x["기여매출_개월"] = 개
+            if 개 > 0:
+                x["기여매출_연환산"] = v * 12 / 개
+    else:
+        덧.append("취득일 %s(건별 기여매출을 못 짝지어 연환산하지 않음)" % " · ".join(d.isoformat() for d in 날들))
+    if v is not None and x.get("기여매출_연환산") is not None:
+        덧.append("기여매출은 취득일 뒤 몫%s, 연환산 %s원%s" % ((" %g개월" % x["기여매출_개월"]) if x.get("기여매출_개월") is not None else "",
+                                                       "{:,.0f}".format(x["기여매출_연환산"]),
+                                                       ("(%s 은 취득일 뒤 개월이 없어 빠짐. 다음 해에 한 해 몫이 든다)" % " · ".join(x["기여매출_연환산빠짐"]))
+                                                       if x.get("기여매출_연환산빠짐") else ""))
+    x["글"] += ", " + ". ".join(덧)
+
+
 def _신호단절(줄, 단절, 원문신호):
     """신호가 최소신호수 이상인 해를 `단절`(구조단절후보)에 더하고 앵커 `줄` 에 「구조표지」 를 단다. 매출 배수로 이미 짚은 해는 그 항목에 신호를 붙인다."""
     최소 = int((_구조단절문턱().get("최소신호수") or {}).get("값") or 2)
@@ -1693,7 +1918,9 @@ def _신호단절(줄, 단절, 원문신호):
             continue
         제외 = any(x["종류"] == "범위제외" or x.get("방향") == "제외" for x in 신) and not any(x["종류"] in ("범위편입", "사업결합") for x in 신)
         뜻 = "제외" if 제외 else "편입"
-        글 = "연결 범위 변동(%s 전후) 신호 %d(%s): %s" % (뜻, len(신), " · ".join(dict.fromkeys(x["종류"] for x in 신)), 신[0]["글"])   # 신호 낱낱은 「신호」 에
+        # 판정 6회차 J6-4. 첫 신호와 같은 종류(범위편입 따위)가 여럿이면 편입 회사가 여럿이다. 모두 이름을 적는다
+        글 = "연결 범위 변동(%s 전후) 신호 %d(%s): %s" % (뜻, len(신), " · ".join(dict.fromkeys(x["종류"] for x in 신)),
+                                                 " · ".join(x["글"] for x in 신 if x["종류"] == 신[0]["종류"]))   # 신호 낱낱은 「신호」 에
         해글 = _단절해글(y - 1, y)
         있던 = next((x for x in 단절 if x.get("해") == 해글), None)
         if 있던:
@@ -2275,6 +2502,90 @@ def _공급자금융언급(길들):
     return 낸
 
 
+def _영업활동설비(문서들):
+    """현금흐름 주석 당기 표에서 판단값 `영업활동설비` 낱말 줄(증가 · 감소 · 취득)의 {값(부호 그대로, 원), 줄, 표}. 못 찾으면 None."""
+    import 공시표 as G                                           # noqa: PLC0415
+    낱 = [re.sub(r"\s+", "", w) for w in (_판단값("영업활동설비").get("값") or [])]
+    if not 낱:
+        return None
+    for 문, 표들 in 문서들:
+        for 표 in 표들:
+            if not re.search(_주석현금표, G.맥락(표)) or not _당기표인가(표):
+                continue
+            배, j = G.단위배수(표.get("단위")), _값열(표)
+            if 배 is None or j is None:
+                continue
+            for 이름, _칸, i in G.줄들(표):
+                n = G.표준(이름)
+                if any(w in n for w in 낱) and re.search(r"증가|감소|취득", n) and not re.search(r"처분|상각|손상|대체", n):
+                    v = G.칸수(표, i, j, 복사포함=True)
+                    if v is not None:
+                        return {"값": v * 배, "줄": 이름, "표": _표이름(표, 문["경로"])}
+    return None
+
+
+def _금융자산영업성(문서들):
+    """12차 한섬 Q5. 주석 당기 표에서 「기타(유동 · 비유동) 금융자산」 아래 구성 줄 가운데 판단값 낱말(미수금 · 보증금 따위) 줄을 모은다. 반환 꼴은 {"유동": [(이름, 값)], "비유동": [...], "표": 글}."""
+    import 공시표 as G                                           # noqa: PLC0415
+    낱 = [re.sub(r"\s+", "", w) for w in ((_판단값("기타금융자산영업성").get("낱말") or {}).get("값") or [])]
+    if not 낱:
+        return None
+    for 문, 표들 in 문서들:
+        for 표 in 표들:
+            if not _당기표인가(표):
+                continue
+            배, j = G.단위배수(표.get("단위")), _값열(표)
+            if 배 is None or j is None:
+                continue
+            낸 = {"유동": [], "비유동": []}
+            for 이름, _칸, i in G.줄들(표):
+                n = G.표준(이름)
+                m = re.match(r"기타(비?유동)?금융자산(.+)", n)
+                if not m or not any(w in m.group(2) for w in 낱):
+                    continue
+                v = G.칸수(표, i, j, 복사포함=True)
+                if v:
+                    낸["비유동" if (m.group(1) == "비유동" or re.search(r"장기", m.group(2))) else "유동"].append((m.group(2), v * 배))
+            if 낸["유동"] or 낸["비유동"]:
+                낸["표"] = _표이름(표, 문["경로"])
+                return 낸
+    return None
+
+
+def _투자부동산공정가치(문서들):
+    """12차 한섬 Q1. 투자부동산 공정가치 공시 당기 표의 합계(없으면 「투자부동산」 한 줄) {값(원), 장부(원 · 있으면), 줄, 표}. 못 찾으면 None.
+    값 열은 머리에 「공정가치」 가 있고 「전기」 가 없는 열, 없으면 당기 값 열. 줄 이름에 토지 · 건물 · 투자부동산이 있는 표만 본다."""
+    import 공시표 as G                                           # noqa: PLC0415
+    for 문, 표들 in 문서들:
+        for 표 in 표들:
+            맥 = G.맥락(표)
+            if not (re.search(r"투자\s*부동산", 맥) and re.search(r"공정\s*가치", 맥)) or not _당기표인가(표):
+                continue
+            배 = G.단위배수(표.get("단위"))
+            if 배 is None:
+                continue
+            이름들 = [(G.표준(n), i) for n, _c, i in G.줄들(표)]
+            if not any(re.search(r"토지|건물|투자부동산", n) for n, _i in 이름들):
+                continue
+            열 = [G.표준(x) for x in 표["열이름"]]
+            j = next((k for k, x in enumerate(열) if k and "공정가치" in x and not re.search(r"전기|전반기|전분기", x)), None)
+            if j is None:
+                j = _값열(표)
+            if j is None:
+                continue
+            장j = next((k for k, x in enumerate(열) if k and "장부" in x and not re.search(r"전기|전반기|전분기", x)), None)
+            줄 = next(((n, i) for n, i in 이름들 if re.fullmatch(r"(투자부동산)?(합계|계|총계)", n)), None) \
+                or next(((n, i) for n, i in 이름들 if n == "투자부동산"), None)
+            if 줄 is None:
+                continue
+            v = G.칸수(표, 줄[1], j, 복사포함=True)
+            if v is None or v <= 0:
+                continue
+            장 = G.칸수(표, 줄[1], 장j, 복사포함=True) if 장j is not None else None
+            return {"값": v * 배, "장부": (장 * 배) if 장 is not None else None, "줄": 줄[0], "표": _표이름(표, 문["경로"])}
+    return None
+
+
 def 주석보충(원천, 태그, 열이름, raw, 기준일, 별도=False, 더=None):
     """주석 표로 39 · 47 · 75 · 77 · 78 빈칸을 채우고 37 · 46 을 38 · 45 와 가른다(원천 · 태그를 그 자리에서 고친다).
     반환: (원천근거 {행: [출처, 기준일, 확인상태]}, 주의 [글], 채운 행 set). `더` (dict)를 주면 공급자금융약정 공시를 `더["공급자금융약정"]` 에 적는다."""
@@ -2389,6 +2700,22 @@ def 주석보충(원천, 태그, 열이름, raw, 기준일, 별도=False, 더=No
             언 = _공급자금융언급([길 for 길 in 원문.get(열) or []])
             언["열"], 언["표"] = 열, bool(공)
             더.setdefault("공급자금융탐지", []).append(언)
+        # 12차 한섬 Q5. 기타금융자산 묶음 안의 미수금 · 보증금(기준일 열만). 소비처 물음 재료
+        if 더 is not None and i == 열수 - 1:
+            금 = _금융자산영업성(문서들)
+            if 금:
+                금["열"] = 열
+                더["금융자산영업성"] = 금
+        # 12차 한섬 Q1. 투자부동산 공정가치 공시. 값은 원천에 넣지 않고 신호로만 싣는다(반영은 사람 · 자체검사 ⑤ 가 214 = 0 에 근거를 묻는다)
+        if 더 is not None:
+            투 = _투자부동산공정가치(문서들)
+            if 투:
+                더.setdefault("투자부동산공정가치", {})[열] = 투
+        # 12차 코웨이 Q6. 영업활동 안의 설비(렌탈자산 따위) 증감. 80 은 투자활동 줄만이라 이 취득이 빠진다. 값은 원천에 넣지 않고 물음 재료로만 적는다
+        if 더 is not None:
+            설 = _영업활동설비(문서들)
+            if 설:
+                더.setdefault("영업활동설비", {})[열] = 설
         # 39 · 47 — 둘 다 빈 열만
         if (원천.get("39") or [None] * 열수)[i] is not None or (원천.get("47") or [None] * 열수)[i] is not None:
             continue
@@ -2531,6 +2858,27 @@ def 소비처와물음(out):
                       "물음": "자동으로 흐르는 분류가 없는 판단 행입니다%s. %s를 정합니다(%s). %s" % (
                           "" if x else "(기준일 0, 실적 열 %s)" % " · ".join("%s %s" % (c, "{:,.0f}".format(v)) for c, v in 앞),
                           "분류", " · ".join(분류낱말들), ("비워 두면 " + _빈칸뜻[r]) if r in _빈칸뜻 else "비워 두면 어느 계산 시트도 읽지 않아 자체검사 ㉑ 보존이 막습니다")})
+    for z in out.get("줄이름바뀜") or []:
+        물.append({"번호": None, "종류": "줄이름바뀜", "이름": "%s %d 대 %d" % (z["열"], z["지금행"], z["뒤해행"]),
+                  "물음": "%s 「%s」 %s원이 지금 13번 %d(%s)에 있습니다. 뒤 해 보고서는 같은 금액을 「%s」 로 실어 %d(%s)에 갑니다. 해마다 같은 행에 두어야 "
+                          "범위 · 회전일수가 이어집니다. 어느 행으로 둘지 정하고 원천 값을 고칩니다" % (
+                              z["열"], z["원이름"], "{:,.0f}".format(z["금액"]), z["지금행"], 행이름.get(z["지금행"], ""), z["뒤이름"], z["뒤해행"], 행이름.get(z["뒤해행"], ""))})
+    # 12차 한섬 Q5. 13 · 29 기타금융자산 묶음 안의 미수금 · 보증금. 기본(비영업자산)대로 두면 주주가치에 더해진다. 분류는 사람이 정한다
+    금 = out.get("금융자산영업성") or {}
+    몫 = float(((_판단값("기타금융자산영업성").get("최소몫") or {}).get("값")) or 0.0)
+    for 구, r in (("유동", 13), ("비유동", 29)):
+        줄 = 금.get(구) or []
+        합 = sum(v for _n, v in 줄)
+        if not 줄 or not 끝값(r) or 합 < 몫 * abs(끝값(r)):
+            continue
+        글 = ("%s 묶음에 영업 성격일 수 있는 줄이 있습니다(%s %s: %s, 합 %s원, 그 행의 %.0f%%). 기본(%s)대로 두면 이 몫이 주주가치에 더해집니다. "
+              "운전자본으로 볼지 기본대로 둘지 정합니다" % (행이름.get(r, ""), 금.get("열"), 금.get("표"), " · ".join("「%s」 %s" % (n, "{:,.0f}".format(v)) for n, v in 줄),
+                                              "{:,.0f}".format(합), 합 / abs(끝값(r)) * 100, 기본.get(r)))
+        옛 = next((q for q in 물 if q["번호"] == r and q["종류"] == "소비처"), None)
+        if 옛:
+            옛["물음"] = 옛["물음"] + " 또한 " + 글
+        else:
+            물.append({"번호": r, "종류": "소비처", "이름": 행이름.get(r, ""), "금액": 끝값(r), "기본": 기본.get(r), "물음": 글})
     if out.get("섞인30") and 끝값(30):
         물.append({"번호": 30, "종류": "소비처", "이름": 행이름[30], "금액": 끝값(30), "기본": 기본.get(30),
                   "물음": "비유동 매출채권(%s)이 합쳐져 있습니다. 운전자본(매출채권 회전)으로 볼지 기본(%s)대로 둘지 정합니다" % (" · ".join(out["섞인30"]), 기본.get(30))})
@@ -2548,6 +2896,12 @@ def 소비처와물음(out):
     elif (out.get("공급자금융탐지") or {}).get("상태") == "본문 언급만(표 못 읽음)":
         물.append({"번호": 34, "종류": "공급자금융", "이름": "공급자금융약정", "금액": None, "기본": None,
                   "물음": "원문 본문에 공급자금융약정 언급이 있으나 약정 표(장부금액 · 지급기일)를 못 읽었습니다. 원문으로 금액을 확인하고 이자부부채로 볼지 운전자본에 둘지 정합니다"})
+    설 = (out.get("영업활동설비") or {}).get("열") or {}
+    if any((x.get("값") or 0) < 0 for x in 설.values()):
+        물.append({"번호": None, "종류": "CAPEX정의", "이름": "영업활동 안의 설비 취득",
+                  "물음": "현금흐름 주석의 영업활동 줄에 설비 취득이 있습니다(%s). 13번 80(유형자산 취득)은 투자활동 줄만이라 이 몫이 빠져 실적 CAPEX/D&A 가 낮게 보입니다. "
+                          "유지 CAPEX 근거와 80 실적을 볼 때 이 몫을 더할지 정합니다"
+                          % " · ".join("%s 「%s」 %s원" % (c, x["줄"], "{:,.0f}".format(x["값"])) for c, x in 설.items())})
     if 끝값(42) and "42" in (out.get("태그") or {}):
         pass                                                # 42 는 기본이 없어 위에서 이미 물음으로 올렸다
     for x in ((out.get("앵커") or {}).get("구조단절후보") or []):   # 7차 회차 8번: 신호로 잡은 연결 범위 변동. 번호가 없어 넘긴몫 관문에는 세지 않는다
@@ -2956,6 +3310,49 @@ def 대시빼기(x):
     return x
 
 
+def _판단값(묶음):
+    """`dart_원천문턱.json` 의 최상위 묶음 하나(판단값). 못 읽으면 {}."""
+    try:
+        d = json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dart_원천문턱.json"), encoding="utf-8"))
+        return d.get(묶음) or {}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
+def _부문연결견줌(out, 부, 물):
+    """12차 코웨이 Q5. 부문 검산은 같은 표 소계와만 맞춘다. 보고부문 합을 같은 열 13번 62(연결 매출)와도 견주고, 차가 문턱보다 크면 물음을 올린다."""
+    몫 = (_판단값("부문검산").get("연결매출차몫") or {}).get("값")
+    열이름 = out.get("열이름") or []
+    매 = (out.get("원천") or {}).get("62") or []
+    if 몫 is None or not 열이름:
+        return
+    틀 = []
+    for z in 부.get("검산") or []:
+        c = z.get("기간id")
+        if c not in 열이름 or 열이름.index(c) >= len(매):
+            continue
+        v = 매[열이름.index(c)]
+        if not isinstance(v, (int, float)) or v <= 0:
+            continue
+        합 = z.get("보고부문합")
+        if "부문간" in ("%s" % z.get("개념")):
+            if z.get("조정") is None:
+                continue
+            합 = (합 or 0.0) + z["조정"]
+        if not isinstance(합, (int, float)) or abs(합 - v) <= float(몫) * v:
+            continue
+        z["연결매출"], z["연결차"], z["연결판정"] = v, 합 - v, "어긋남"
+        틀.append(z)
+    if not 틀:
+        return
+    글 = " · ".join("%s %s 합 %s원 대 연결 매출(62) %s원(차 %s원, %.1f%%)" % (z["기간id"], z.get("개념"), "{:,.0f}".format(z["보고부문합"]), "{:,.0f}".format(z["연결매출"]),
+                                                            "{:,.0f}".format(z["연결차"]), z["연결차"] / z["연결매출"] * 100) for z in 틀)
+    물.append({"번호": None, "종류": "부문검산", "이름": "부문 매출 합 대 연결 매출",
+              "물음": "부문 매출 표의 합이 연결 매출과 다릅니다(%s). 표 소계끼리는 맞아 검산이 「맞음」 이었습니다. 빠진 매출(리스매출 · 부문 밖 매출 따위)이 있는지 "
+                      "보고, 이 표를 매출 구분(_부문멤버)에 쓸지 정합니다" % 글})
+    out.setdefault("주의", []).append("부문 매출 합이 연결 매출(62)과 다릅니다: %s" % 글)
+
+
 def 원천덧(out, raw, 기준일, 별도=False):
     """폴더조립 끝에서 부른다. 소비처 · 물음 · 태그 줄 원천근거 · 주식 · 부문매출을 out 에 더한다."""
     구분 = "별도" if 별도 else "연결"
@@ -2982,6 +3379,7 @@ def 원천덧(out, raw, 기준일, 별도=False):
         out["주의"].append("부문별 매출 표를 읽지 못했습니다(%s)" % type(e).__name__)
     if 부:
         out["부문매출"] = 부
+        _부문연결견줌(out, 부, 물)
     out["물음"] = 물
     return out
 
@@ -3044,9 +3442,10 @@ def 폴더조립(raw, 기준일, 별도=False, 입력=None, 단일표시=단일�
     # 원 보고서(물류원가 별도 표시)를 읽어 판관비가 941억 작았고 66 이 항등식으로 2,811억(공시 1,870억)이 됐다
     비교 = _뒤해비교(연간)
 
-    def 열원천짓기(뒤해):
+    def 열원천짓기(뒤해, 비=None):
         def 목(y):
-            return 비교[y][0] if (뒤해 and y in 비교) else 연간.get(y)
+            쓸 = 비교 if 비 is None else 비
+            return 쓸[y][0] if (뒤해 and y in 쓸) else 연간.get(y)
         return [([(목(y), "thstrm_amount")], (목(y), "thstrm_amount", None)) for y in 앞해들] + [
             # (잔액 원천들, 흐름 원천) — 잔액은 앞에서부터 본다, 흐름은 (항목들, 칸, 폴백칸)
             # **반기보고서의 BS 에는 전전기말이 없다**(bfefrmtrm 이 빈다) — 첫 열의
@@ -3105,6 +3504,21 @@ def 폴더조립(raw, 기준일, 별도=False, 입력=None, 단일표시=단일�
             out["주의"].append("공급자금융약정 탐지: %s(본 원문 %s). 약정 표가 없어 35 · 37 은 그대로 두었습니다%s"
                               % (상태, " · ".join("%s %s" % (x["열"], "/".join(x["원문"]) or "원문 없음") for x in 탐),
                                  ". 본문 언급 보기: %s" % " / ".join(sum((x["보기"] for x in 탐), [])[:2]) if 본문 else ""))
+    if 더.get("금융자산영업성"):
+        out["금융자산영업성"] = dict(더["금융자산영업성"], 뜻="기준일 열 주석의 기타금융자산 구성 가운데 영업 성격일 수 있는 줄(판단값 `기타금융자산영업성`). 분류는 사람이 정한다")
+    # 12차 한섬 Q1. 투자부동산 공정가치(갈래 사이 산출 키 `투자부동산공정가치` {값, 단위, 근거}). 값은 열 차례로 가장 늦은 열
+    if 더.get("투자부동산공정가치"):
+        투 = 더["투자부동산공정가치"]
+        끝 = [c for c in (out.get("열이름") or []) if c in 투][-1:] or sorted(투)[-1:]
+        x = 투[끝[0]]
+        out["투자부동산공정가치"] = {"값": x["값"], "단위": "원", "열": 끝[0],
+                              "근거": "%s %s 「%s」 %s원%s. 공시만 된 공정가치(재무상태표는 원가)" % (끝[0], x["표"], x["줄"], "{:,.0f}".format(x["값"]),
+                                                                       (", 같은 표 장부 %s원" % "{:,.0f}".format(x["장부"])) if x.get("장부") is not None else ""),
+                              "장부": x.get("장부"), "열별": {c: {"값": v["값"], "장부": v.get("장부"), "표": v["표"]} for c, v in 투.items()}}
+    # 12차 코웨이 Q6. 영업활동 안의 설비 증감(렌탈자산 따위). 80 은 투자활동 줄만이다. 값은 그대로 두고 물음 재료로 적는다(소비처와물음이 올린다)
+    if 더.get("영업활동설비"):
+        out["영업활동설비"] = {"열": 더["영업활동설비"],
+                          "뜻": "현금흐름 주석의 영업활동 자산부채 변동 줄 가운데 설비 성격(판단값 `영업활동설비`). 13번 80(유형자산 취득, 투자활동)에 들지 않는다. 음수가 취득(현금 유출)이다"}
     for k, v in (out.get("원천근거") or {}).items():               # 「줄 없음」 근거의 기준일 칸, 재무기준일(주석 보충 근거와 같다)
         if isinstance(v, list) and len(v) > 1 and v[1] is None:
             v[1] = 기준일
@@ -3131,6 +3545,39 @@ def 폴더조립(raw, 기준일, 별도=False, 입력=None, 단일표시=단일�
                 묶 = _행묶음(k)
                 재분류.append({"번호": k, "열": "FY%d" % y, "원보고서값": a, "쓴값": b, "쓴보고서": 비교[y][1].get(묶)})
     out["재분류"] = 재분류
+    # 12차 한섬 Q9. 금액이 같고 이름만 바뀐 줄이 13번 다른 행으로 가는지 본다. 값은 바꾸지 않고(쓴 보고서 그대로) 물음만 올린다.
+    #   이름 대조로 바꾼 판(견줌용)을 한 번 더 조립해, 한 행에서 빠진 금액이 다른 행에 같은 금액으로 들어간 짝만 적는다
+    try:
+        이름비교 = _뒤해비교(연간, 이름대조=True)
+        이름해 = [y for y in 연해 if y in 이름비교 and (y not in 비교 or 이름비교[y][2] != 비교[y][2])]
+        바뀜 = []
+        if 이름해:
+            원판 = 조립(열원천, 단일표시, 열이름, 줄없음채움=False)["원천"]
+            새판 = 조립(열원천짓기(True, 이름비교), 단일표시, 열이름, 줄없음채움=False)["원천"]
+            for y in 이름해:
+                i = 연해.index(y)
+                for 묶, 글들 in 이름비교[y][2].items():
+                    폭 = 이름비교[y][3].get(묶) or 1.0
+                    for 글 in 글들:
+                        m = re.match(r"(.+) 에서 (.+)\(금액 같음 ([\d,.-]+)\)$", 글)
+                        if not m:
+                            continue
+                        x = float(m.group(3).replace(",", ""))
+                        def _차(k):
+                            return ((새판.get(k) or [None] * len(열이름))[i] or 0.0) - ((원판.get(k) or [None] * len(열이름))[i] or 0.0)
+                        행들 = [k for k in set(원판) | set(새판) if _행묶음(k) == 묶 and k.isdigit()]
+                        빠 = [k for k in 행들 if abs(_차(k) + x) <= 폭]
+                        듦 = [k for k in 행들 if abs(_차(k) - x) <= 폭]
+                        if 빠 and 듦 and 빠[0] != 듦[0]:
+                            바뀜.append({"열": "FY%d" % y, "원이름": m.group(1), "뒤이름": m.group(2), "금액": x, "지금행": int(빠[0]), "뒤해행": int(듦[0]),
+                                       "뒤해보고서": 이름비교[y][1].get(묶)})
+        if 바뀜:
+            out["줄이름바뀜"] = 바뀜
+            글 = " · ".join("%s 「%s」 %s원: 지금 %d, 뒤 해 보고서 「%s」 이면 %d" % (z["열"], z["원이름"], "{:,.0f}".format(z["금액"]), z["지금행"], z["뒤이름"], z["뒤해행"])
+                           for z in 바뀜[:6])
+            out["주의"].append("**금액은 같고 줄 이름이 바뀌어 13번 행이 갈리는 칸이 있습니다**: %s. 값은 원 보고서대로 두었습니다" % 글)
+    except Exception as e:                                     # noqa: BLE001
+        out["주의"].append("줄 이름 대조를 하지 못했습니다(%s)" % type(e).__name__)
     out["재분류줄"] = {"FY%d" % y: 비교[y][2] for y in 연해 if y in 비교}     # 원 보고서와 뒤 해 비교값이 반올림 밖에서 다른 공시 줄(재무제표별)
     if 재분류:
         out["주의"].append(

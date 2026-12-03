@@ -193,6 +193,39 @@ def _편입크기글(q, 폴더):
         t = _크기말(v)
         if t:
             return " (편입 회사 크기: %s)" % t
+    t = _작은편입글(바, 해들)
+    return (" (편입 회사 크기: %s)" % t) if t else ""
+
+
+작은편입머리 = "작은 편입, 뺌 안 함"      # 거친바퀴.작은편입머리 와 같은 글이어야 한다(그쪽을 바꾸면 여기도 바꾼다)
+
+
+def _작은편입글(바, 해들):
+    """판정 6회차 J6-4. 거친 바퀴 머리 `편입크기` 는 범위에서 뺀 해만 싣는다. 편입 크기가 판단값 `거친범위.편입크기문턱` 아래라 빼지 않은 해는
+    범위 출처 글에만 「작은 편입, 뺌 안 함 YYYY(…)」 로 남는다. 그 괄호 안 글을 찾아 「그 해를 범위에서 빼지 않음」 과 함께 돌려준다. 없으면 빈 글."""
+    글들 = []
+
+    def 훑기(o):
+        if isinstance(o, str):
+            if 작은편입머리 in o:
+                글들.append(o)
+        elif isinstance(o, dict):
+            for v in o.values():
+                훑기(v)
+        elif isinstance(o, list):
+            for v in o:
+                훑기(v)
+    훑기(바)
+    for 글 in 글들:
+        for mo in re.finditer(re.escape(작은편입머리) + r"\s*(\d{4})\(", 글):
+            if mo.group(1) not in 해들:
+                continue
+            i, 깊이 = mo.end(), 1
+            while i < len(글) and 깊이:
+                깊이 += {"(": 1, ")": -1}.get(글[i], 0)
+                i += 1
+            if not 깊이:
+                return "%s. 거친 바퀴가 이 해를 매출 증가율 범위에서 빼지 않았다(%s)" % (글[mo.end():i - 1], 작은편입머리)
     return ""
 
 
@@ -320,6 +353,30 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
                 확 = x.get("성격확정") if isinstance(x.get("성격확정"), dict) else {}
                 넣기("동인 지도", "성격 확정 대기", "%s — 성격(변동 · 고정 · 준변동) 판정을 사람이 확정하지 않았다" % x.get("노드"),
                     x.get("노드"), ("%s(%s)" % (확.get("방식"), 확.get("시각"))) if 확.get("누가") == "사람" else None)
+
+    # ── 다른 갈래가 남긴 「모름」 표지(12차 gate-20). 키가 없는 회차는 건너뛴다.
+    #    ① 동인진단 판단 칸의 기저 「다른자」: 그 범위는 엔진이 읽는 자와 다른 자로 잰 것이다. 근거 글이 「다른 자」 를 짚으면 닫힌다
+    for x in ((진단 or {}).get("항목") or []) if isinstance(진단, dict) else []:
+        판 = (x.get("판정") if isinstance(x, dict) and isinstance(x.get("판정"), dict) else {}) or {}
+        for 칸 in 판.get("판단칸") or []:
+            if not (isinstance(칸, dict) and 칸.get("기저") == "다른자" and 칸.get("번호") is not None):
+                continue
+            번 = "%s" % 칸["번호"]
+            근 = json.dumps((가정.get("근거") or {}).get(번) or "", ensure_ascii=False)
+            닫 = "근거.%s 가 다른 자를 짚음" % 번 if re.search(r"다른\s?자", 근) else None
+            넣기("동인 진단", "다른 자 범위", "%s %s: 동인진단이 낸 범위는 엔진이 읽는 자와 다른 자로 잰 것입니다(%s). 이 범위로 값을 고르지 않거나, "
+                "그 자를 쓴 까닭을 근거.%s 에 「다른 자」 로 적습니다" % (번, 칸.get("이름") or "", ("%s" % (칸.get("기저근거") or "기저근거 없음"))[:160], 번),
+                번, 닫, 칸=("근거", 번), 길=400)
+    #    ② 거친 바퀴 편입크기 행의 「크기모름」: 편입 의심 해의 크기를 셈하지 못했다. 사람이 `관측.구조블록시작연도` 를 적으면 닫힌다
+    바퀴 = _읽기(os.path.join(폴더, "거친바퀴.json"))
+    본해 = set()
+    for x in (바퀴.get("편입크기") or []) if isinstance(바퀴, dict) and isinstance(바퀴.get("편입크기"), list) else []:
+        if not (isinstance(x, dict) and x.get("크기모름") is True) or x.get("해") in 본해:
+            continue
+        본해.add(x.get("해"))
+        블 = (가정.get("관측") or {}).get("구조블록시작연도") if isinstance(가정.get("관측"), dict) else None
+        닫 = ("관측.구조블록시작연도 %s" % 블) if (isinstance(블, (int, float)) and not isinstance(블, bool)) else None
+        넣기("거친 바퀴", "편입 크기 모름", "%s 편입 크기 모름: %s" % (x.get("해"), _크기말(x) or "글 없음"), None, 닫, 길=600)
 
     # ── 원천 물음(넥센 6차 결함 2). 조립 도구(dart_원천)가 소비처 칸 대신 올린 판단 행 · 사람이 가를 물음. 분류(가정 `소비처`)를 정하면 닫힌다.
     #    기본 분류가 있는 줄(30 · 35 따위)은 기본과 다른 분류를 적거나 `--사유` 로 기본을 확인한다. 98 같은 원천 칸은 가정 원천에 값과 근거가 서면 닫힌다

@@ -761,7 +761,13 @@ def 대상차입확정(t고유, 연도=None, 보고서=None):
         rp = m.group(3) if m else (보고서 or "11011")
         v = _fsa.뽑기(j, "CFS" if (m and m.group(1) == "연결") else "OFS", rp)
         if v.get("차입금_확인필요"):
-            return None, "대상 공시 %s — %s" % (os.path.basename(q), v["차입금_확인필요"] if isinstance(v["차입금_확인필요"], str) else "차입금 0(이름을 못 찾았을 수 있다)"), None
+            # 한섬 12차 H7: 이 글은 재무상태표 계정 이름과 크기만 보고 선다. 「기타금융부채에 차입」 으로 읽히지 않게 근거 태그를 붙인다
+            _글 = v["차입금_확인필요"] if isinstance(v["차입금_확인필요"], str) else "차입금 0(이름을 못 찾았을 수 있다)"
+            _태그 = "[근거: 재무상태표 계정 이름과 크기만. 주석 구성 미확인] "
+            if "기타금융부채" in _글:
+                _글 += (" · 기타금융부채에는 미지급금 · 미지급비용 · 예수보증금 같은 비이자부 항목도 든다. 주석 구성에 차입 · 사채가 없으면 "
+                       "D 는 잡힌 차입금(리스부채) 그대로다")
+            return None, "대상 공시 %s: %s%s" % (os.path.basename(q), _태그, _글), None
         행 = {"고유번호": str(t고유).zfill(8), "연도": m.group(2) if m else 연도, "보고서": rp, "쓴구분": "CFS" if (m and m.group(1) == "연결") else "OFS",
              "자산총계": v.get("자산총계"), "부채총계": v.get("부채총계"), "자본총계": v.get("자본총계"),
              "현금및현금성자산": v.get("현금및현금성자산"), "단기투자": v.get("단기투자"), "영업이익": v.get("영업이익"),
@@ -771,6 +777,37 @@ def 대상차입확정(t고유, 연도=None, 보고서=None):
         행["재무기준"] = "%s %s" % (행["연도"], rp)
         return v["차입금합계"], "대상 공시 재무상태표 %s(%s)" % (os.path.basename(q), 행["차입금항목"][:120] or "차입 계정 없음"), 행
     return None, "대상 공시 재무제표 원천(`_raw/dart_재무_*`)이 없다", None
+
+
+def 근_창(zt):
+    """대상 현금비중_본 이 창 평균에서 왔는가(βU본값.평균점 의 근거 글)."""
+    return "창" in ("%s" % (zt.get("현금비중_근거") or ""))
+
+
+def 대상현금제외(r, zt):
+    """한섬 12차 Q11: 대상 자체 βU 의 현금 보정에서 뺀 「단기투자 제외후보」(당기손익-공정가치 · 기타유동금융자산 등)를 드러낸다.
+    값은 바꾸지 않는다. 기준일 한 점의 제외후보를 창 평균 현금비중에 더했을 때의 βU 를 견줌 값으로 싣는다. 없으면 None."""
+    경 = "%s" % (r.get("현금보정_경보") or "")
+    m = re.search(r"단기투자 제외후보\(합산 안 함\): (.*?)(?: · |$)", 경)
+    if not m:
+        return None
+    항목 = m.group(1).strip()
+    합 = sum(float(v) for v in re.findall(r"=(-?\d+(?:\.\d+)?)", 항목))
+    기 = r.get("기업가치")
+    비, bu = zt.get("현금비중_본"), zt.get("βU_본")
+    if not 합 or not 기:
+        return None
+    더비, 근 = ((비 + 합 / 기) if 비 is not None else None), "기준일 한 점 근사"
+    점 = [x for x in (r.get("창점") or []) if x.get("현금비중") is not None and x.get("E") and x.get("D") is not None]
+    if 점 and 근_창(zt):
+        더비 = sum(x["현금비중"] + (x.get("제외후보합") or 0) / (x["E"] + x["D"]) for x in 점) / len(점)
+        근 = "창 기말 %d점 평균" % len(점)
+    견 = (bu * (1 - 비) / (1 - 더비)) if (bu is not None and 비 is not None and 더비 is not None and 더비 < 1) else None
+    return {"제외후보": 항목, "합계": 합, "기업가치": 기, "현금비중_본": 비, "넣으면_현금비중": 더비, "βU_본": bu, "넣으면_βU": 견, "근사": 근,
+            "글": ("대상 자체 βU 의 현금 보정에서 %s(합 %.0f억, 기준일)를 뺐다. 넣으면 현금비중 %s 에서 %s, βU %s 에서 %s(%s). "
+                  "현금성으로 볼지는 사람이 정한다" % (항목[:160], 합 / 1e8,
+                                             ("%.3f" % 비) if 비 is not None else "-", ("%.3f" % 더비) if 더비 is not None else "-",
+                                             ("%.3f" % bu) if bu is not None else "-", ("%.3f" % 견) if 견 is not None else "-", 근))}
 
 
 def 공용C1뿌리():
@@ -825,6 +862,66 @@ def 이자비용(fr, 고유):
         return _fsa.이자비용뽑기(j, str(fr.get("보고서") or "11011"))
     except Exception as e:                                   # noqa: BLE001
         return None, "이자비용 읽기 실패(%s)" % type(e).__name__
+
+
+_리스채권계정 = re.compile(r"리스채권|리스순투자")
+
+
+def 리스채권(고유, fr):
+    """코웨이 12차 Q17. 재무 행 기간의 fs 캐시 원문 재무상태표에서 금융리스채권(대여자 채권) 합을 (합, 항목 글)로 낸다. 원문이 없으면 (None, 까닭)."""
+    j = _fs캐시(고유, fr.get("연도"), fr.get("보고서"), fr.get("쓴구분")) if fr else None
+    if not j:
+        return None, "fs 캐시 원문 없음"
+    합, 항 = 0.0, []
+    for x in j.get("list") or []:
+        if x.get("sj_div") not in ("BS", None):
+            continue
+        이름, 아이디 = "%s" % (x.get("account_nm") or ""), "%s" % (x.get("account_id") or "")
+        if not ("FinanceLeaseReceivable" in 아이디 or _리스채권계정.search(이름)):
+            continue
+        v = _n(x.get("thstrm_amount"))
+        if v:
+            합 += v
+            항.append("%s=%.0f" % (이름.strip(), v))
+    return 합, "; ".join(항)
+
+
+def 대여자채권설정(키="대여자채권"):
+    """`갭해석설정.json` 의 판단값(기본 「대여자채권」). 없으면 None."""
+    try:
+        v = (읽자(os.path.join(os.path.dirname(os.path.abspath(__file__)), "갭해석설정.json")).get(키) or {}).get("값")
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, (int, float)) else None
+
+
+def 리스채권물음(out, t고유):
+    """대상이나 동종 어느 한 곳이라도 금융리스채권이 기업가치의 문턱 이상이면 물음(dict). 현금 보정 · D/E 는 리스채권을 상계하지 않는다.
+    상계할지, 대상과 동종을 같은 자로 둘지는 사람이 정한다. 값은 바꾸지 않는다."""
+    문 = 대여자채권설정()
+    if 문 is None:
+        return None
+    줄, 큰 = [], []
+    for r in out:
+        비 = r.get("리스채권비중")
+        이름 = "%s" % (r.get("회사명") or r.get("종목코드"))
+        줄.append({"회사": 이름, "리스채권": r.get("리스채권"), "기업가치": r.get("기업가치"), "비중": 비, "항목": r.get("리스채권항목")})
+        if 비 is not None and 비 >= 문:
+            큰.append("%s %.0f%%" % (이름, 비 * 100))
+    if not 큰:
+        return None
+    대 = next((r for r in out if r.get("고유번호") == t고유), None)
+    견 = ""
+    if 대 and 대.get("리스채권비중") is not None and 대.get("현금비중") is not None and 대.get("βU_현금보정") is not None:
+        더 = 대["현금비중"] + 대["리스채권비중"]
+        if 더 < 1:
+            견 = (" 대상 기준일 한 점으로 리스채권을 현금 쪽에 상계하면 현금비중 %.3f 에서 %.3f, 보정 βU %.3f 에서 %.3f 다(근사)."
+                 % (대["현금비중"], 더, 대["βU_현금보정"], 대["βU"] / (1 - 더)))
+    없는 = [x["회사"] for x in 줄 if x["비중"] is not None and x["비중"] < 문]
+    return {"질문": ("금융리스채권이 기업가치의 %.0f%% 이상인 곳: %s. 현금 보정과 D/E 는 리스채권을 상계하지 않았다. "
+                   "이자부 자산으로 보고 상계할지, 대상과 동종을 같은 자로 둘지 사람이 정한다(리스채권이 문턱 아래인 곳: %s).%s"
+                   % (문 * 100, ", ".join(큰), ", ".join(없는) or "없음", 견)),
+            "문턱": 문, "표": 줄, "누가": "사람"}
 
 
 _지분계정 = re.compile(r"(관계기업|공동기업|관계회사|지분법적용|기타포괄손익.{0,8}공정가치)")
@@ -1107,6 +1204,25 @@ def main():
             (" · 기간 달라 적기만 %s" % " / ".join(_큐기간다름)) if _큐기간다름 else ""))
         머리["차입금주석큐"] = {"큐": {g: q["판정"] for g, q in _큐.items()}, "본값제외표시": _큐적용, "기간다름": _큐기간다름,
                           "푸는법": "주석으로 이자부만 가려 C2_차입금_확정.json 에 적으면 확정이 덮는다"}
+    else:
+        # 한섬 12차 Q11: 새 `--표본` 이름이면 그 이름의 판정 파일이 없어 주석 큐가 말없이 비었다(본값 0.542 가 0.397). 다른 표본 판정이 이 표본
+        #   회사를 덮으면 경보한다. 값은 그대로다(다른 표본 판정을 빌려 쓸지는 사람이 정한다)
+        _겹 = []
+        for _p in sorted(glob.glob(os.path.join(PEER, "c2", "차입금판정_*.json"))):
+            try:
+                _d = 읽자(_p)
+            except (OSError, ValueError):
+                continue
+            _gs = {str(x.get("고유번호")).zfill(8) for x in (_d if isinstance(_d, list) else []) if isinstance(x, dict) and x.get("고유번호")
+                   and not x.get("자동통과")}
+            _같 = sorted(g for g in _gs if g in 재무 and g != str(t고유).zfill(8))
+            if _같:
+                _겹.append("%s(이 표본 회사 %d곳)" % (os.path.basename(_p), len(_같)))
+        if _겹:
+            _글 = ("이 표본(%s)의 차입금 판정 파일 c2/차입금판정_%s.json 이 없어 주석 큐를 읽지 않았다. 다른 표본 판정이 이 표본 회사를 다룬다: %s. "
+                  "같은 회사 판정이면 `peer_차입금판정_국내.py` 를 이 표본으로 다시 돌리거나 `--표본` 이름을 맞춘다" % (표본, 표본, ", ".join(_겹)))
+            print("[차입금 주석 큐] 경보: " + _글)
+            머리["차입금주석큐_없음"] = _글
     # 2026-10-25 FX4-P — 대상의 D 는 대상 공시로 세운다(유사기업 주석 큐 잣대로 대상 자체 βU 를 빼지 않는다 — C2 다시 셈 3-3)
     _t8 = str(t고유).zfill(8)
     _tr = 재무.get(_t8)
@@ -1286,7 +1402,8 @@ def main():
                 현t = _n(fr.get("현금및현금성자산"))
                 점들.append({"날짜": d8, "D": Dt, "E": Et, "DE": Dt / Et if Et else None,
                            "현금비중": ((현t + (_n(fr.get("단기투자")) or 0)) / (Et + Dt)) if (현t is not None and Et + Dt) else None,
-                           "재무기준": "%s %s" % (fr.get("연도"), fr.get("보고서"))})
+                           "재무기준": "%s %s" % (fr.get("연도"), fr.get("보고서")),
+                           "제외후보합": sum(float(x) for x in re.findall(r"=(-?\d+(?:\.\d+)?)", fr.get("단기투자_제외후보") or ""))})
         row["창점"] = 점들
         # 회사별 세율(S7-06) — 직전 사업연도 영업이익을 과세표준 근사로 법령 세율표 구간 세율
         row["세율"], row["세율근거"] = a.세율, "--세율(공통)"
@@ -1351,6 +1468,9 @@ def main():
         row.update({"단기투자": 단기, "현금·단기투자": 합계, "기업가치": (E + D) if (E and D is not None) else None,
                     "현금비중": 비중, "βU_현금보정": 보정(row["βU"], 비중),
                     "현금보정_경보": " · ".join(현금경보), "현금보정_확인불가": 불가})
+        # 코웨이 12차 Q17: 금융리스채권(대여자 채권)은 현금 보정 · D/E 어디에도 안 든다. 크기만 싣고 물음은 리스채권물음 이 세운다
+        row["리스채권"], row["리스채권항목"] = 리스채권(corp, f)
+        row["리스채권비중"] = (row["리스채권"] / row["기업가치"]) if (row["리스채권"] is not None and row.get("기업가치")) else None
 
         for y in 연도들:
             r = 주요[y].get(str(corp).zfill(8), 주요[y].get(corp, {}))
@@ -1586,6 +1706,12 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
                                             "시가총액", "부채베타", "부채베타_근거", "정지구간")}
             대상자체["본값규칙이면_제외사유"] = zt.get("본값제외") or []
             대상자체["쓰임"] = "점검값 — 유사기업 본값 중앙값에 넣지 않는다(대형 · 고유동 상장 대상의 자기 회귀는 동종 표본이 얇을 때 견줌 값)"
+            대상자체["현금보정_제외"] = 대상현금제외(r, zt)
+            _제 = 대상자체["현금보정_제외"]
+            _문제 = 대여자채권설정("대상현금제외")
+            if _제 and _제.get("넣으면_βU") is not None and _제.get("βU_본") and \
+                    abs(_제["넣으면_βU"] / _제["βU_본"] - 1) >= (_문제 if _문제 is not None else 0.0):
+                print("[대상 현금 보정] %s" % 대상자체["현금보정_제외"]["글"])
     # 2026-10-25 FX3-b — 대상 자체 βU 판정(지주형 · 연결 지주 · 캡티브 · 본값 제외 사유) · 부문 가중의 큰 슬롯 약함
     대상시총 = next((r.get("시가총액") for r in out if r["고유번호"] == t고유), None)
     try:
@@ -1596,6 +1722,10 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
     판정 = 본.대상자체판정(대상자체, 신호) if 대상자체 else None
     if 대상자체 is not None:
         대상자체["판정"], 대상자체["신호"] = 판정, 신호
+    _리물 = 리스채권물음(out, t고유)
+    if _리물:
+        머리["리스채권물음"] = _리물
+        print("★ 물음(사람): " + _리물["질문"])
     부문 = 본.부문가중(핵, 슬롯비중, 대상시총=대상시총)
     _본b = 요약["핵심"]["본값규칙"].get("본값") or {}
     # 2026-10-25 FX3-b — ② 도 본값 규칙의 최소 표본(셋)을 따른다 — 한두 회사 중앙값을 세 겹 기본값으로 넘기지 않는다(현대차 회차 실측 n=1)

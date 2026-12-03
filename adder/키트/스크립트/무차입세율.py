@@ -14,6 +14,8 @@
 대조
     · 사람이 `--세율` 을 주었는데 이 출처와 0.5%p 넘게 다르면 경보 문장을 낸다(값은 사람이 준 것을 쓰되 산출 머리에 남긴다)
     · 국내는 다모다란 캐시 값과 법령 값이 다르면 참고 문장(다모다란 표가 개정을 늦게 반영한다 — 2026년 26.4% 대 27.5%)
+    · `--해외몫`(해외 이익 또는 매출 몫)이 `한계세율표_KR.json` 「점검문턱.해외몫」 이상이면 경보(코웨이 12차 Q18. 국내 구간 27.5% 대
+      지역 가중 25.79%). 값은 국내 법령 그대로 두고, 지역 가중을 쓸지는 사람이 정한다
 """
 from __future__ import annotations
 
@@ -100,6 +102,17 @@ def 회사세율(국가, 기준일, 영업이익=None):
     return {"값": r["값"], "출처": r["출처"]}
 
 
+def 해외몫경보(국가, 몫, 세율):
+    """국내(KR) 세율에 해외 몫이 크면 경보 글 목록(문턱은 `한계세율표_KR.json` 「점검문턱.해외몫」, 판단값)."""
+    if ("%s" % 국가).upper() != "KR" or not isinstance(몫, (int, float)):
+        return []
+    try:
+        import 한계세율 as _h                       # noqa: PLC0415
+        return _h.해외몫경보(몫, 세율)
+    except Exception:                                # noqa: BLE001
+        return []
+
+
 def 대조(준값, 국가, 기준일):
     """사람이 준 세율과 단일 출처를 맞댄다 → (쓸 값, 경보 글 또는 None, 출처 글)."""
     r = 공통세율(국가, 기준일)
@@ -116,9 +129,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="무차입 세율 단일 출처 조회", allow_abbrev=False)
     ap.add_argument("--국가", required=True)
     ap.add_argument("--기준일", "--평가기준일", dest="기준일", required=True, help="평가기준일 T(분석일 · 시장 쪽 — 종가 · 시가총액 · 주식수 · 베타 창 끝 · 환율 · 법령 시행일) YYYY-MM-DD")
-    ap.add_argument("--영업이익", type=float, default=None)
+    ap.add_argument("--영업이익", type=float, default=None, help="원")
+    ap.add_argument("--해외몫", type=float, default=None, help="해외 이익(또는 매출) 몫 0~1. 크면 경보")
     a = ap.parse_args(argv)
     r = 회사세율(a.국가, a.기준일, a.영업이익) if a.영업이익 is not None else 공통세율(a.국가, a.기준일)
+    경 = 해외몫경보(a.국가, a.해외몫, r.get("값"))
+    if 경:
+        r["경보"] = 경
     print(json.dumps(r, ensure_ascii=False))
     return 0 if r.get("값") is not None else 2
 

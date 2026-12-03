@@ -362,6 +362,16 @@ def 숫자대조(원, 열=None):
     if 유형 is not None:
         낸["유형자산대매출"] = 유형 / 연매
         토지 = _종류별순장부(원, r"^토지", 열)
+        토지열 = 열
+        if 토지 is None:
+            # 12차 한섬 H4. 그 해 종류별 표가 비면(A3 자산군 빔) 토지가 든 채로 재어 설비 집약으로 읽혔다. 토지는 상각 · 증설이 없어
+            # 직전 해 순장부를 쓴다(그 해 값이 아님을 근거 글에 적는다). 건설중은 해마다 바뀌어 같은 해 값만 쓴다
+            for 앞 in sorted((c for c in ((유.get("종류별") or {}).get("토지") or {}).get("순장부") or {} if c < 열 and c[:2] == 열[:2]), reverse=True) \
+                    if isinstance((유.get("종류별") or {}).get("토지"), dict) else []:
+                토지 = _종류별순장부(원, r"^토지", 앞)
+                if 토지 is not None:
+                    토지열 = 앞
+                    break
         건설 = (_열수(유.get("건설중인자산")) if isinstance(유.get("건설중인자산"), dict) else {}).get(열)
         if 건설 is None:
             건설 = _종류별순장부(원, r"건설중", 열)
@@ -371,6 +381,9 @@ def 숫자대조(원, 열=None):
                 낸["뺀까닭"].append("토지 · 건설중을 뺀 값이 음수거나 유형자산보다 크다(종류별 표와 단위 · 범위가 다름) — 뺀 판을 쓰지 않았다")
             else:
                 낸["토지건설중제외"] = 남 / 연매
+                if 토지열 != 열 and 토지:
+                    낸["뺀까닭"].append("%s 유형자산 종류별 표가 비어 토지는 %s 순장부 %s 를 뺐다(토지는 상각 · 증설이 없다고 봄. 그 해 처분 · 취득은 사람 확인)"
+                                    % (열, 토지열, "{:,.0f}".format(토지)))
     if capex is not None:
         낸["CAPEX대매출"] = capex / 매
         낸["CAPEX유무형대매출"] = (capex + 무형) / 매
@@ -507,6 +520,10 @@ def 가동률판정(원):
         elif v >= 가동률문턱["예"]:
             y["판정"] = "예"
             y["근거"] = "가동률 %.1f%%(%s)%s" % (v * 100, 끝, " — 100%% 를 넘는다: 정규시간 능력이라 상한이 단단하지 않다(흔들림)" if v > 1.0 else "")
+            자 = _자기비교글(원, 이름)
+            if 자:
+                y["자기비교"] = 자
+                y["근거"] += ". 자기 비교: 산출근거가 능력 일부를 실적과 같다고 적었다(「%s」). 실적끼리 견준 가동률이라 높게 나온다(흔들림 · 사람 확인)" % 자
             if 기준 == "시간":
                 # 2026-12-03 오뚜기 11차 Q10: 가동시간 기준 가동률(실제 가동시간 ÷ 가능 시간)은 설비가 돈 시간이다. 물량 능력 대비 실적이 아니라
                 # 높아도 판매 상한이 단단하지 않다(오뚜기 시간 기준 99% 대 물량 기준 약 79%). 판정은 두고 흔들림으로 올린다
@@ -789,6 +806,7 @@ def 상한판정(원, 원천들=None):
     if 수["있음"]:
         순서.append({"단계": "수주", "결과": "잔고소화 후보", "근거": 수["근거"]})
     가 = 가동률판정(원)
+    자기물음 = []                                               # 12차 코웨이 Q14. 자기 비교 가동률로 선 상한 물음
     숫 = 숫자대조(원)
     문 = 문장신호(원, 원천들)
     결과, 종류, 흔 = None, "", False
@@ -842,6 +860,14 @@ def 상한판정(원, 원천들=None):
         흔 = bool(예줄) and all(y["값"] > 1.0 or y.get("시간기준") for y in 예줄)
         # 8차 10번: 회계연도로 판정한 줄의 기준일 누계가 다른 띠면 흔들림
         흔 = 흔 or any((y.get("누계") or {}).get("갈림") for y in 가["줄"] if y["판정"] == 결과 and not y.get("남의줄"))
+        # 12차 코웨이 Q14. 「예」 줄이 실적 역산(자기 비교) 능력에서 나왔으면 흔들림과 물음
+        자기 = [y for y in 예줄 if y.get("자기비교") and not y.get("남의줄")]
+        if 결과 == "예" and 자기:
+            흔 = True
+            자기물음.append({"항목": "능력매출상한(자기 비교)", "물음": "능력이 매출 상한이라는 판정이 실적에서 역산한 능력의 가동률(%s)에 기대고 있다. 산출근거 「%s」. "
+                                                         "실적 ÷ 실적이라 가동률이 높게 나온다. 물리 능력으로 상한을 세울지 정한다(사람)"
+                                                         % (" · ".join("%s %.1f%%" % (y["이름"][:12], y["값"] * 100) for y in 자기[:3]), 자기[0]["자기비교"]),
+                       "후보": ["상한 예(물리 능력 확인)", "상한 해당 없음(수요가 정함)"]})
         근거.append("공시 가동률 — " + _줄글(("예", 해당없음)))
         순서.append({"단계": "가동률", "결과": 결과, "근거": 근거[-1]})
     elif 가["줄"]:
@@ -901,7 +927,7 @@ def 상한판정(원, 원천들=None):
         근거.append("외주 · OEM 낱말 문장은 약하다(고객 OEM · 수탁 · 부품 조달 문맥 — 「%s」) — 판정에 쓰지 않았다" % 문["외주"][0][:40])
     # ④-2 능력 단위 없는 묶음(2026-12-03 에스원 9차 결함 5). A3 유형이 모두 서비스 묶음이고 가동률 · 수주 공시가 없으면 설비 능력이 매출을 묶지 않는다.
     #   숫자 대조만으로 「예」 가 났어도(고객 자리 장비를 자본화한 회사) 그 설비는 투자 동인이다. CAPEX 동인을 따로 세우라는 물음을 올린다
-    물음 = []
+    물음 = list(자기물음)
     if (판 and 능력없는유형 and all(x in 능력없는유형 for x in 판) and not 가.get("줄") and not 수["있음"]
             and (결과 is None or (결과 == "예" and 종류 in ("", "설비")))):
         전 = 결과
@@ -1302,7 +1328,7 @@ def CAPEX비율짓기(원, 원천들, 상, 주의, 확인불가, 가정=None):
 
 
 # ── 약정 ─────────────────────────────────────────────────────────────────────
-_성격규칙 = (("보조금조건", r"보조금|subsid|grant"), ("보증", r"보증|guarant"), ("매출측능력배정", r"capacity (?:access|reservation)|능력\s*배정|선구매권"),
+_성격규칙 = (("보조금조건", r"보조금|subsid|grant"), ("보증", r"보증|guarant|공제\s*조합"), ("매출측능력배정", r"capacity (?:access|reservation)|능력\s*배정|선구매권"),
           ("지분", r"지분|출자|equity|capital call|펀드|타법인"), ("사용권", r"리스|사용권|lease"),
           ("비용", r"비용|클라우드|cloud|서비스|service|라이선스|licen|전력|energy|power|take-or-pay"),
           ("재고공급", r"원재료|재고|공급(?!자\s*금융)|wafer|inventory|purchase obligation|구매\s*의무|manufacturing purchase|공급사|매입약정"),
@@ -1312,6 +1338,49 @@ _성격규칙 = (("보조금조건", r"보조금|subsid|grant"), ("보증", r"�
 # 2026-12-03 오뚜기 11차 Q11 · 제일기획 11차 9번: 공급자금융약정 채무를 「공급」 낱말로 재고공급, 원천 성격후보로 금융에 자동으로 넣었다.
 # 이자부부채로 볼지 운전자본에 둘지는 사람이 정한다. 성격은 「미분류」 로 두고 물음을 올린다. 기준서 용어 꼴이고 판단값이 아니다
 공급자금융꼴 = re.compile(r"공급자\s*금융|supplier\s*financ|reverse\s*factoring", re.I)
+
+
+def _공급자금융낱말():
+    """12차 한섬 Q20. 판단값 `dart_원천문턱.json` 「공급자금융이름낱말」(외담대 · 팩토링 · 상생결제 따위)을 기준서 꼴에 더한 정규식. 파일이 없으면 기준서 꼴만."""
+    try:
+        d = json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dart_원천문턱.json"), encoding="utf-8"))
+        낱 = [w for w in ((d.get("공급자금융이름낱말") or {}).get("값") or []) if isinstance(w, str) and w.strip()]
+    except Exception:                                          # noqa: BLE001
+        낱 = []
+    if not 낱:
+        return 공급자금융꼴
+    return re.compile("|".join([공급자금융꼴.pattern] + [r"\s*".join(re.escape(c) for c in re.sub(r"\s+", "", w)) for w in 낱]), re.I)
+
+
+공급자금융꼴 = _공급자금융낱말()
+
+
+def _실적역산낱말():
+    """12차 코웨이 Q14. 판단값 `dart_원천문턱.json` 「실적역산능력낱말」. 없으면 빈 목록(표지를 달지 않는다)."""
+    try:
+        d = json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dart_원천문턱.json"), encoding="utf-8"))
+        return [re.sub(r"\s+", "", w) for w in ((d.get("실적역산능력낱말") or {}).get("값") or []) if isinstance(w, str) and w.strip()]
+    except Exception:                                          # noqa: BLE001
+        return []
+
+
+def _자기비교글(원, 이름):
+    """가동률 줄 이름과 짝인 생산능력표 줄(없으면 표 전체)의 주석글에 실적역산 낱말이 있으면 그 글 조각, 없으면 None."""
+    낱 = _실적역산낱말()
+    표 = [t for t in (원.get("생산능력표") or []) if isinstance(t, dict)] if isinstance(원.get("생산능력표"), list) else []
+    if not (낱 and 표):
+        return None
+    짝 = [t for t in 표 if _같은이름(이름, [t.get("품목") or ""]) or ("%s" % (t.get("품목") or "")).startswith("%s" % 이름)]
+    for t in 짝 or 표:
+        글 = "%s" % (t.get("주석글") or "")
+        빈 = re.sub(r"\s+", "", 글)
+        for w in 낱:
+            k = 빈.find(w)
+            if k >= 0:
+                시작 = max(빈.rfind("-", 0, k), 빈.rfind(".", 0, k), 빈.rfind(")", 0, k), k - 30) + 1
+                끝 = min([j for j in (빈.find("-", k), 빈.find(".", k)) if j > k] or [k + len(w) + 10])
+                return 빈[시작:끝]
+    return None
 # 약정 이름의 XBRL 통화 표지(「약정 금액, VND [VND, 천]」). 원천 통화 칸이 KRW 여도 이름의 통화를 믿는다(VND · NZD 줄이 KRW 로 찍혔다)
 _이름통화re = re.compile(r"\b([A-Z]{3})\s*[\[［]\s*\1\b\s*(?:[,，]\s*([^\]］]{0,6}))?")
 _약정합계re = re.compile(r"(?:^|[\s\u2014])(?:합\s*계|소\s*계|총\s*계)(?=$|[\s\u2014])")      # \u2014 는 A3 이름의 마디 가름 글자
