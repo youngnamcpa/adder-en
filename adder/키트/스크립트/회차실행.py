@@ -400,6 +400,13 @@ class 판:
         if not 옵션.get("언어") and 기록.get("언어") in ("ko", "en", "둘다"):  # 판정 9회차 S9-4 · H9-2. 지난 실행의 --언어 를 잇는다
             옵션["언어"] = 기록["언어"]
             self.기록에서.append("언어 %s" % 기록["언어"])
+        self.언어고름 = None
+        if not 옵션.get("언어") and 기록.get("언어") is None:          # 판정 10회차 O10-3. 언어 기록이 없으면(키트 갱신 뒤 첫 실행) 지난 영어판 산출로 고른다
+            영 = self.자리("en")
+            있는 = [p for p in (영["마감"], 영["워크북"]) if self.있나(p)]
+            if 있는:
+                옵션["언어"] = "둘다"
+                self.언어고름 = "언어 둘다(진행판에 언어 기록이 없어 지난 영어판 산출 %s 이 있는 것으로 고름. 한국어판만이면 --언어 ko)" % " · ".join(있는)
         self.옵션 = 옵션
 
     def 상(self, p):
@@ -922,13 +929,17 @@ def _옛판(판, s, rec, 명령, h, 막):
 
 # ── 판정 9회차 D9-1 · J9-2. 보호된 판단 산출이 옛 판일 때 새 판 도구를 덮지 않는 이름으로 시험해 새 신호를 본다
 시험곳 = os.path.join(작업곳, "시험")
-새신호파일 = os.path.join(작업곳, "새신호.json")     # [{단계, 칸, 요약, 값영향}]. hand 갈래(넘긴몫)가 사람 몫 줄로 싣는다
+새신호파일 = os.path.join(작업곳, "새신호.json")     # [{단계, 칸, 요약, 값영향, 자리, 층, 크기?}]. hand 갈래(넘긴몫)가 사람 몫 줄로 싣는다(층 「글」 은 기록 층)
 _출력깃발 = ("--출력", "-o", "--json")
 # 시험 실행이 밖으로 나가려 했다는 표지(도구 출력 글). 외부 호출이 필요하면 시험은 「못 함」 이다
 _외부꼴 = re.compile(r"API_KEY 없음|호출 실패|URLError|ProxyError|ConnectionRefused|Connection refused|Tunnel connection failed|Max retries exceeded")
 # 새 칸의 값 영향을 셀 수 있는 칸: {칸: 가정 원천 줄(장부)}. 자체검사 R-165(투자부동산 공정가치 · 13번 21)와 같은 대응
 새신호장부줄 = {"투자부동산공정가치": "21"}
 _단위배 = {"원": 1.0, "천원": 1e3, "백만원": 1e6, "억원": 1e8, "십억원": 1e9, "달러": 1.0, "천달러": 1e3, "백만달러": 1e6}
+# 판정 10회차 D10-3 · O10-1 · S10-5 · K10-2. 새신호 줄 꼴 {단계, 칸, 요약, 값영향, 자리, 층, 크기}. 자리 · 세율 자리 · 견줄 줄은 판단값(설정 파일)
+설정파일 = "회차실행설정.json"
+_없음 = object()
+_화살 = "\u2192"            # 원천 글에 든 화살표(앵커 「해」 칸). 새신호 요약에는 「-」 로 옮겨 적는다(S10-6)
 
 
 def _표지뺌(d):
@@ -939,18 +950,262 @@ def _수(v):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+def _설정(판, 키, 기본):
+    """`스크립트/회차실행설정.json` 의 판단값(그 칸의 「값」). 파일이나 칸이 없으면 기본."""
+    d = _읽기(os.path.join(판.도구, 설정파일)) or _읽기(os.path.join(os.path.dirname(os.path.abspath(__file__)), 설정파일)) or {}
+    x = d.get(키) if isinstance(d, dict) else None
+    return x["값"] if isinstance(x, dict) and "값" in x else 기본
+
+
+def _자름(s, n):
+    """글을 n 자 안팎에서 끊는다. 숫자 가운데서는 끊지 않는다(O10-1). 끊었으면 「(줄임)」 을 붙인다."""
+    s = ("%s" % s).replace(_화살, "-")
+    if len(s) <= n:
+        return s
+    i = n
+    수꼴 = lambda c: c.isdigit() or c in ",."                          # noqa: E731
+    while i < len(s) and 수꼴(s[i - 1]) and 수꼴(s[i]):
+        i += 1
+    return s[:i].rstrip(" ,.·/") + " (줄임)"
+
+
+def _수글(x):
+    return "{:,.0f}".format(x) if abs(x) >= 1000 or x == int(x) else ("%.4f" % x).rstrip("0").rstrip(".")
+
+
+_항목칸 = ("종류", "이름", "열", "줄", "원이름", "뒤이름", "금액", "값", "단위")
+
+
+def _값글(v, 길이=60):
+    """잎 값 하나를 사람 글로. 원시 dict 를 찍지 않는다."""
+    if v is _없음 or v is None:
+        return "없음"
+    if isinstance(v, bool):
+        return "%s" % v
+    if _수(v) is not None:
+        return _수글(_수(v))
+    if isinstance(v, str):
+        return "「%s」" % _자름(v, 길이)
+    if isinstance(v, list):
+        if all(not isinstance(x, (list, dict)) for x in v):
+            return _자름(" ".join(_값글(x, 30) for x in v), 길이 + 20) if v else "빈 목록"
+        return "목록 %d개(첫 항목 %s)" % (len(v), _항목글(v[0], 길이))
+    return _항목글(v, 길이)
+
+
+def _항목글(d, 길이=80):
+    """dict 하나를 사람 글로: {열: {값, 줄}} 꼴이면 열마다 값, 아니면 이름 칸(종류 · 이름 · 열 · 금액 …), 그것도 없으면 앞 칸 셋."""
+    if not isinstance(d, dict):
+        return _값글(d, 길이)
+    열 = d.get("열")
+    if isinstance(열, dict) and 열 and all(isinstance(x, dict) for x in 열.values()):
+        return _자름(" · ".join("%s%s %s" % (c, (" %s" % _자름(x["줄"], 30)) if x.get("줄") else "", _값글(x.get("값")))
+                                for c, x in 열.items()), 길이 + 80)
+    고른 = [k for k in _항목칸 if k in d and not isinstance(d[k], (list, dict)) and d[k] not in (None, "")]
+    if len(고른) < 3:                                                   # 이름 칸이 적으면 남은 칸을 앞에서부터 더한다(「열 당기」 만 남지 않게)
+        고른 += [k for k in d if k not in 고른 and not _빈값(d[k])][:3 - len(고른)]
+    if not 고른:
+        return "빈 칸"
+    return _자름(" · ".join("%s %s" % (k, _자름(d[k], 40) if isinstance(d[k], str) else _값글(d[k], 50)) for k in 고른), 길이 + 60)
+
+
 def _신호요약(v):
-    """새 칸 값의 짧은 요약 글."""
+    """새 칸 값의 짧은 요약 글(원시 dict 를 찍지 않고 숫자 중간에서 자르지 않는다)."""
     if isinstance(v, dict) and _수(v.get("값")) is not None:
         return "값 %s%s%s%s" % ("{:,.0f}".format(v["값"]), (" %s" % v["단위"]) if v.get("단위") else "", (" (%s 열)" % v["열"]) if v.get("열") else "",
-                                (". 근거 %s" % ("%s" % v["근거"])[:100]) if v.get("근거") else "")
-    if isinstance(v, (list, dict)):
-        return "%s %d개: %s" % ("목록" if isinstance(v, list) else "칸", len(v), json.dumps(v, ensure_ascii=False, default=str)[:120])
-    return ("%s" % v)[:160]
+                                (". 근거 %s" % _자름(v["근거"], 100)) if v.get("근거") else "")
+    if isinstance(v, list):
+        return "목록 %d개: %s%s" % (len(v), " / ".join(_항목글(x, 60) for x in v[:2]), (" 외 %d" % (len(v) - 2)) if len(v) > 2 else "")
+    if isinstance(v, dict):
+        return "칸 %d개: %s" % (len(v), _항목글(v, 100))
+    return _자름(v, 160)
+
+
+def _항목이름(x, i):
+    """목록 항목의 이름(열 · 종류 · 이름 · 해 · 번호). 없으면 n번째."""
+    if isinstance(x, dict):
+        for k in ("열", "종류", "이름", "해", "번호"):
+            if isinstance(x.get(k), (str, int)) and not isinstance(x.get(k), bool) and ("%s" % x[k]).strip():
+                return ("%s" % x[k]).replace(_화살, "-")
+    return "%d번째" % (i + 1)
+
+
+def _덤프(x):
+    return json.dumps(x, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _잎차(옛, 새, 길=()):
+    """옛과 새를 잎 단위로 맞댄다. 낸다: [(길, 옛값, 새값)]. 없는 쪽은 _없음. 길은 (꼴, 이름)의 튜플: 칸 · 열(「열」 칸으로 짝지은 항목) ·
+    항목(같은 길이 목록의 같은 자리) · 새항목 · 빠진항목(길이가 다른 목록에서 같은 항목이 없는 것, 통째로 낸다)."""
+    if 옛 is not _없음 and 새 is not _없음 and 옛 == 새:
+        return []
+    if isinstance(옛, dict) and isinstance(새, dict):
+        낸 = []
+        for k in list(옛) + [k for k in 새 if k not in 옛]:
+            낸 += _잎차(옛.get(k, _없음), 새.get(k, _없음), 길 + (("칸", k),))
+        return 낸
+    if isinstance(옛, list) and isinstance(새, list):
+        열옛 = [x.get("열") if isinstance(x, dict) else None for x in 옛]
+        열새 = [x.get("열") if isinstance(x, dict) else None for x in 새]
+        if 옛 and 새 and all(isinstance(c, str) for c in 열옛 + 열새) and len(set(열옛)) == len(옛) and len(set(열새)) == len(새):
+            낸 = []
+            for x, c in zip(새, 열새):
+                낸 += _잎차(옛[열옛.index(c)] if c in 열옛 else _없음, x, 길 + (("열", c),))
+            for y, c in zip(옛, 열옛):
+                if c not in 열새:
+                    낸 += _잎차(y, _없음, 길 + (("열", c),))
+            return 낸
+        if len(옛) == len(새):
+            낸 = []
+            for i, (y, x) in enumerate(zip(옛, 새)):
+                낸 += _잎차(y, x, 길 + (("항목", _항목이름(x, i)),))
+            return 낸
+        옛글, 새글 = {_덤프(x) for x in 옛}, {_덤프(x) for x in 새}
+        return ([(길 + (("새항목", _항목이름(x, i)),), _없음, x) for i, x in enumerate(새) if _덤프(x) not in 옛글]
+                + [(길 + (("빠진항목", _항목이름(y, i)),), y, _없음) for i, y in enumerate(옛) if _덤프(y) not in 새글])
+    return [(길, 옛, 새)]
+
+
+def _글잎(잎, 글칸=(), 글길이=20):
+    """글만 다른 잎인가(원천근거 문장 · 메모 · 출처 글). 두 쪽 모두 글이거나 없고, 목록에 항목이 늘거나 준 것이 아니며, 그 칸 이름이
+    글칸(설정 `새신호글칸`)이거나 글이 문장 길이(설정 `새신호글길이` 자 이상)다. 짧은 글(「비영업자산」 같은 분류 · 「어긋남」 같은 판정 ·
+    날짜)은 값이다(D10-3. 소비처 분류가 바뀐 것을 「글」 로 내리지 않는다)."""
+    길, 옛, 새 = 잎
+    if 길 and 길[-1][0] in ("새항목", "빠진항목"):
+        return False
+    빈 = lambda x: x is _없음 or x is None                             # noqa: E731
+    if not (all(빈(x) or isinstance(x, str) for x in (옛, 새)) and not (빈(옛) and 빈(새))):
+        return False
+    이름 = [("%s" % n) for 꼴, n in 길 if 꼴 == "칸"]
+    return bool(이름 and 이름[-1] in 글칸) or all(len(x) >= 글길이 for x in (옛, 새) if isinstance(x, str))
+
+
+def _키꼴(k):
+    return re.sub(r"\s+", "", "%s" % k)
+
+
+def _꼴맞춤(x):
+    """키의 빈칸을 뺀 꼴(도구가 「금융기관차입금(사채제외)」, 사람이 「금융기관 차입금(사채 제외)」 로 적은 것을 같게 본다)."""
+    if isinstance(x, dict):
+        return {_키꼴(k): _꼴맞춤(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_꼴맞춤(v) for v in x]
+    return x
+
+
+def _보정따라(보, 길):
+    """보정본에서 길을 따라간다. 낸다: (닿은 값 또는 _없음, 가장 깊이 닿은 노드, 그 깊이)."""
+    노드, 깊은, 깊이 = 보, 보, 0
+    for 꼴, 이름 in 길:
+        다음 = _없음
+        if 꼴 == "칸" and isinstance(노드, dict):
+            맞 = [노드[이름]] if 이름 in 노드 else [v for k, v in 노드.items() if _키꼴(k) == _키꼴(이름)]
+            다음 = 맞[0] if len(맞) == 1 else _없음
+        elif 꼴 in ("열", "항목") and isinstance(노드, list):
+            if 꼴 == "열":
+                맞 = [x for x in 노드 if isinstance(x, dict) and x.get("열") == 이름]
+            else:
+                맞 = [x for i, x in enumerate(노드) if _항목이름(x, i) == 이름]
+            다음 = 맞[0] if len(맞) == 1 else _없음
+        if 다음 is _없음:
+            return _없음, 깊은, 깊이
+        노드 = 깊은 = 다음
+        깊이 += 1
+    return 노드, 깊은, 깊이
+
+
+def _수들(x):
+    if _수(x) is not None:
+        return [_수(x)]
+    if isinstance(x, dict):
+        return [n for v in x.values() for n in _수들(v)]
+    if isinstance(x, list):
+        return [n for v in x for n in _수들(v)]
+    return []
+
+
+def _보정에있나(보, 잎):
+    """잎(도구원본과 새 판 시험의 차)이 A2 보정본에 이미 들었나(O10-1). 같은 자리 같은 값, 둘 다 없음, 또는 새 수가 모두 보정본의
+    같은 항목 안에 있음(사람이 다른 이름으로 옮겨 적은 것: 오뚜기 공급자수령과 「공급자가이미받은부분」)."""
+    길, 옛, 새 = 잎
+    if 길 and 길[-1][0] in ("새항목", "빠진항목"):
+        목록, _d, _n = _보정따라(보, 길[:-1])
+        if not isinstance(목록, list):
+            return False
+        있음 = _덤프(_꼴맞춤(새 if 새 is not _없음 else 옛)) in {_덤프(_꼴맞춤(x)) for x in 목록}
+        return 있음 if 길[-1][0] == "새항목" else not 있음
+    닿음, 깊은, 깊이 = _보정따라(보, 길)
+    if 새 is _없음:
+        return 닿음 is _없음
+    if 닿음 is not _없음:
+        return _꼴맞춤(닿음) == _꼴맞춤(새)
+    수, 보수 = _수들(새), _수들(깊은)
+    return bool(수) and 깊이 >= 2 and all(any(abs(a - b) <= 0.5 for b in 보수) for a in 수)
+
+
+def _길글(길):
+    낸 = []
+    for 꼴, 이름 in 길:
+        낸.append(("새 항목 %s" if 꼴 == "새항목" else "빠진 항목 %s" if 꼴 == "빠진항목" else "%s") % ("%s" % 이름).replace(_화살, "-"))
+    return " ".join(낸)
+
+
+def _잎글(잎):
+    """잎 하나의 사람 글: 무엇이 얼마에서 얼마로 바뀌었는지."""
+    길, 옛, 새 = 잎
+    곳 = _길글(길[1:]) or "칸 전체"
+    if 길 and 길[-1][0] == "새항목":
+        return "%s: %s" % (곳, _항목글(새, 60))
+    if 길 and 길[-1][0] == "빠진항목":
+        return 곳
+    if 옛 is _없음:
+        return "%s 새로 %s" % (곳, _값글(새))
+    if 새 is _없음:
+        return "%s 빠짐(전 %s)" % (곳, _값글(옛))
+    if isinstance(옛, str) and isinstance(새, str) and 새.startswith(옛) and len(새) > len(옛):
+        return "%s 뒤에 덧붙음 %s" % (곳, _값글(새[len(옛):].lstrip(" /·")))
+    return "%s %s 에서 %s 로" % (곳, _값글(옛), _값글(새))
+
+
+def _줄요약(종류, 잎들, 새값, 개수, 글칸=(), 글길이=20):
+    """새신호 한 줄의 (층, 요약). 층: 새 칸 · 빠진 칸 · 값이 다른 잎이 있으면 「값」, 글만 다르면 「글」."""
+    if 종류 == "새 칸":
+        return "값", "새 칸. %s" % _신호요약(새값)
+    if 종류 == "빠진 칸":
+        return "값", "빠진 칸. 새 판 산출에 없다"
+    글들 = [e for e in 잎들 if _글잎(e, 글칸, 글길이)]
+    값잎 = sorted([e for e in 잎들 if e not in 글들], key=lambda e: 0 if _수(e[2]) is not None else 1)
+    글잎 = 글들
+    고른 = (값잎 + 글잎)[:개수]
+    남 = len(잎들) - len(고른)
+    글 = "%s. %s%s" % ("값 다름" if 값잎 else "글만 다름", " / ".join(_잎글(e) for e in 고른), (" 외 %d곳" % 남) if 남 > 0 else "")
+    if 값잎 and 글잎:
+        글 += ". 글만 다른 곳 %d" % len(글잎)
+    return ("값" if 값잎 else "글"), 글
+
+
+def _열장부(판, 원, 열):
+    """가정 원천 줄 원({기간 ID: 값})에서 열(FY2025 · 당기)과 같은 시점 칸. 낸다: (값, ID, 같은 시점인가). 같은 시점이 없으면 마지막 칸."""
+    try:
+        from 기간축 import 기간축 as _축                                       # noqa: PLC0415
+        ids = _축(판.가정자료).ID
+    except Exception:                                                      # noqa: BLE001
+        ids = list(원)
+    있는 = [(i, _수(원.get(i))) for i in ids if _수(원.get(i)) is not None]
+    if not 있는:
+        return None, None, False
+    if 열:
+        같 = [(i, v) for i, v in 있는 if i == 열 or re.sub(r"[AEF]$", "", i) == 열]
+        if not 같 and 열 == "당기" and not 있는[-1][0].startswith("FY"):
+            같 = [있는[-1]]
+        if 같:
+            return 같[0][1], 같[0][0], True
+    return 있는[-1][1], 있는[-1][0], False
 
 
 def _값영향(판, 칸, v):
-    """새신호장부줄에 있는 칸이면 「값 − 가정 원천 장부(마지막 칸)」 과 엔진 기준 주주가치 대비 비중(세전). 모르면 None."""
+    """새신호장부줄에 있는 칸이면 「값 - 같은 시점 가정 원천 장부」 와 엔진 기준 주주가치 대비 비중(세전). 모르면 None.
+    판정 10회차 D10-2: 공정가치 열(FY2025)과 같은 시점 장부로 뺀다. 같은 시점 칸이 없으면 마지막 칸으로 빼고 「시점 다름」 을 적는다."""
     줄 = 새신호장부줄.get(칸)
     값 = _수(v.get("값")) if isinstance(v, dict) else _수(v)
     if not 줄 or 값 is None:
@@ -958,21 +1213,43 @@ def _값영향(판, 칸, v):
     단 = 판.금액단위
     배값, 배모 = _단위배.get((v.get("단위") if isinstance(v, dict) else None) or "원"), _단위배.get(단 or "")
     원 = (판.가정자료.get("원천") or {}).get(줄) if isinstance(판.가정자료.get("원천"), dict) else None
-    장부 = None
-    if isinstance(원, dict):
-        try:
-            from 기간축 import 기간축 as _축                                   # noqa: PLC0415
-            ids = _축(판.가정자료).ID
-            있는 = [_수(원.get(i)) for i in ids if _수(원.get(i)) is not None]
-        except Exception:                                                  # noqa: BLE001
-            있는 = [_수(x) for x in 원.values() if _수(x) is not None]
-        장부 = 있는[-1] if 있는 else None
+    열 = ("%s" % v["열"]) if isinstance(v, dict) and v.get("열") else None
+    장부, 장id, 같은 = _열장부(판, 원, 열) if isinstance(원, dict) else (None, None, False)
     if not (배값 and 배모) or 장부 is None:
         return "장부(가정 원천 %s)나 단위를 몰라 값 영향을 세지 못했다" % 줄
     차 = 값 * 배값 / 배모 - 장부
     주 = _수((((_읽기(판.상("_raw/엔진_결과.json")) or {}).get("기준") or {}).get("주주가치")))
-    return "값 - 장부(가정 원천 %s 마지막 칸 %s) = %s %s(세전)%s" % (
-        줄, "{:,.0f}".format(장부), "{:+,.0f}".format(차), 단, ". 기준 주주가치 %s 의 %+.2f%%" % ("{:,.0f}".format(주), 차 / 주 * 100) if 주 else "")
+    이름 = "공정가치" if "공정가치" in 칸 else "값"
+    시점 = "" if 같은 else ". 시점 다름: %s %s 말, 장부 %s" % (이름, 열 or "열 모름", re.sub(r"A$", "", 장id))
+    세율 = (_설정(판, "새신호세율자리", {}) or {}).get(칸)
+    return "값 - 장부(가정 원천 %s %s 칸 %s) = %s %s%s%s. 세전%s" % (
+        줄, re.sub(r"A$", "", 장id), "{:,.0f}".format(장부), "{:+,.0f}".format(차), 단,
+        ". 기준 주주가치 %s 의 %+.2f%%" % ("{:,.0f}".format(주), 차 / 주 * 100) if 주 else "", 시점,
+        (". %s 세율을 함께 정한다" % 세율) if 세율 else "")
+
+
+def _크기(판, 칸, v):
+    """판정 10회차 K10-2. 값영향을 셀 수 없는 새 칸의 금액을 같은 해 가정 원천 줄과 견준 글(설정 `새신호견줄`). 모르면 None. 값영향이 아니다."""
+    견 = (_설정(판, "새신호견줄", {}) or {}).get(칸)
+    열들 = v.get("열") if isinstance(v, dict) else None
+    if not (isinstance(견, dict) and 견.get("줄") and isinstance(열들, dict)):
+        return None
+    원 = (판.가정자료.get("원천") or {}).get(견["줄"]) if isinstance(판.가정자료.get("원천"), dict) else None
+    배값, 배모 = _단위배.get(v.get("단위") or "원"), _단위배.get(판.금액단위 or "")
+    if not (isinstance(원, dict) and 배값 and 배모):
+        return None
+    for c in [c for c in reversed(list(열들)) if c != "당기"] + (["당기"] if "당기" in 열들 else []):
+        x = 열들.get(c)
+        값 = _수(x.get("값")) if isinstance(x, dict) else None
+        if 값 is None:
+            continue
+        장부, 장id, 같은 = _열장부(판, 원, c)
+        if 장부 and 같은:
+            금 = 값 * 배값 / 배모
+            return "%s %s %s %s, %s %s 칸 %s 의 %.0f%%" % (
+                ("%s" % (x.get("줄") or 칸)).replace(_화살, "-"), c, _수글(금), 판.금액단위, 견.get("이름") or "13번 %s" % 견["줄"],
+                re.sub(r"A$", "", 장id), _수글(장부), abs(금) / abs(장부) * 100)
+    return None
 
 
 def 새신호싣기(판, 단계이름, 줄들):
@@ -985,27 +1262,32 @@ def 새신호싣기(판, 단계이름, 줄들):
         _쓰기(p, 새)
 
 
-def _신호비교(새, 기준, 새칸만):
-    """새 판 시험 산출과 기준을 맞댄다. 낸다: [(칸, 종류, 요약 앞글)]. 종류: 새 칸 · 값 다름 · 빠진 칸."""
-    낸 = []
-    for k, v in 새.items():
-        if k not in 기준:
-            if not _빈값(v):
-                낸.append((k, "새 칸", v))
-        elif not 새칸만 and 기준[k] != v:
-            if isinstance(v, dict) and isinstance(기준[k], dict):
-                다 = [x for x in v if 기준[k].get(x, object()) != v[x]] + [x for x in 기준[k] if x not in v]
-                낸.append((k, "값 다름", "하위 칸 %d 다름: %s" % (len(다), " · ".join("%s" % x for x in 다[:8]))))
-            elif isinstance(v, list) and isinstance(기준[k], list):
-                옛글 = {json.dumps(x, ensure_ascii=False, sort_keys=True, default=str) for x in 기준[k]}
-                새것 = [x for x in v if json.dumps(x, ensure_ascii=False, sort_keys=True, default=str) not in 옛글]
-                낸.append((k, "값 다름", "목록 %d개(기준 %d개). 새 판에만 있는 항목 %d%s" % (
-                    len(v), len(기준[k]), len(새것), (": %s" % ("%s" % 새것[0])[:100]) if 새것 else "")))
-            else:
-                낸.append((k, "값 다름", "값이 다르다"))
-    if not 새칸만:
-        낸 += [(k, "빠진 칸", "새 판 산출에 없다") for k, v in 기준.items() if k not in 새 and not _빈값(v)]
-    return sorted(낸, key=lambda x: ("새 칸", "값 다름", "빠진 칸").index(x[1]))        # 새 칸을 먼저
+def _신호비교(새, 기준, 새칸만, 보=None):
+    """새 판 시험 산출과 기준을 맞댄다. 낸다: ([{칸, 종류, 잎}], 사람이 이미 고친 칸). 종류: 새 칸 · 값 다름 · 빠진 칸.
+    보(A2 보정본)가 있으면 보정본에 이미 든 잎은 뺀다. 남는 잎이 없는 칸은 「사람이 이미 고침」 이다(O10-1)."""
+    낸, 고침 = [], []
+    for k in list(새) + [k for k in 기준 if k not in 새]:
+        if k in 새 and k in 기준:
+            if 새칸만 or 기준[k] == 새[k]:
+                continue
+            종류 = "값 다름"
+        elif k in 새:
+            if _빈값(새[k]):
+                continue
+            종류 = "새 칸"
+        else:
+            if 새칸만 or _빈값(기준[k]):
+                continue
+            종류 = "빠진 칸"
+        잎들 = _잎차(기준.get(k, _없음), 새.get(k, _없음), (("칸", k),))
+        if 보 is not None:
+            남은 = [e for e in 잎들 if not _보정에있나(보, e)]
+            if not 남은:
+                고침.append(k)
+                continue
+            잎들 = 남은
+        낸.append({"칸": k, "종류": 종류, "잎": 잎들})
+    return sorted(낸, key=lambda x: ("새 칸", "값 다름", "빠진 칸").index(x["종류"])), 고침        # 새 칸을 먼저
 
 
 def 새판시험(판, s, 명령, h):
@@ -1018,7 +1300,7 @@ def 새판시험(판, s, 명령, h):
     낸 = {"결과": "못함", "산출": None, "기준": None, "신호": []}
     def 못(까닭):
         낸["글"] = "시험 못 함(%s). 옛 판 산출의 새 신호를 모른다" % 까닭
-        새신호싣기(판, s.이름, [{"단계": s.이름, "칸": None, "요약": 낸["글"], "값영향": None}])
+        새신호싣기(판, s.이름, [{"단계": s.이름, "칸": None, "요약": 낸["글"], "값영향": None, "자리": [], "층": "값"}])
         return 낸
     if len(보) != 1 or not 명령:
         return 못("보호 산출이 하나가 아니거나 도구 명령이 없다")
@@ -1033,36 +1315,34 @@ def 새판시험(판, s, 명령, h):
     보해, 원해 = 파일해시(판.상(p)), 파일해시(판.상(원본))
     기록곳 = 판.상(os.path.join(곳, "시험.json"))
     옛기록 = _읽기(기록곳)
-    if (isinstance(옛기록, dict) and 옛기록.get("입력해시") == h and 옛기록.get("보호해시") == 보해 and 옛기록.get("원본해시") == 원해
-            and 판.있나(낼) and 옛기록.get("시험해시") == 파일해시(판.상(낼)) and 옛기록.get("낸")):
-        r = dict(옛기록["낸"])
-        새신호싣기(판, s.이름, r.get("신호줄") if r.get("결과") != "같음" else None)
-        r["글"] = r["글"] + " (같은 입력, 지난 시험을 씀)"
-        return r
-    os.makedirs(판.상(곳), exist_ok=True)
-    if 판.있나(낼):
-        os.remove(판.상(낼))
-    시명 = list(명령)
-    시명[깃[0] + 1] = 낼
-    막망 = "http://127.0.0.1:9"                                              # 닿지 않는 프록시. 시험이 밖으로 나가지 못하게
-    더 = {"OPENDART_API_KEY": "", "HTTP_PROXY": 막망, "HTTPS_PROXY": 막망, "http_proxy": 막망, "https_proxy": 막망, "NO_PROXY": "", "no_proxy": ""}
-    앞목록 = _raw목록(판)
-    로그 = 판.상(os.path.join(곳, "시험.txt"))
-    io.open(로그, "w", encoding="utf-8").write("# %s 새 판 시험 · %s · %s\n" % (s.이름, _지금(), " ".join(시명)))
-    r = 바깥돌기(판, [sys.executable, "-X", "utf8", os.path.join(판.도구, 시명[0])] + 시명[1:], 로그=로그, 더환경=더)
-    _해시기억.clear()
-    바뀐 = sorted(k for k, v in _raw목록(판).items() if 앞목록.get(k) != v)
-    if 바뀐:
-        io.open(로그, "a", encoding="utf-8").write("\n경보: 시험이 _raw 맨 위 파일을 고쳤다: %s\n" % " · ".join(바뀐))
-    if 파일해시(판.상(p)) != 보해:                                            # 보호 산출은 절대 덮지 않는다. 바뀌었으면 크게 알린다
-        return 못("시험 뒤 보호 산출 %s 의 해시가 바뀌었다. 보존본이나 도구원본에서 되살린다" % p)
-    m = _외부꼴.search(r["글"] or "")
-    if m:
-        return 못("외부 호출이 필요했다: %s. 로그 %s" % (m.group(0), os.path.relpath(로그, 판.폴더)))
-    새 = _읽기(판.상(낼))
-    if not isinstance(새, dict):
-        return 못("시험 산출이 없다(rc %s · %s). 로그 %s" % (r["rc"], 끝줄(r["글"] or "")[:80], os.path.relpath(로그, 판.폴더)))
-    새 = _표지뺌(새)
+    # 같은 입력이면 도구는 다시 돌리지 않고 지난 시험 산출을 쓴다. 맞대기(줄 꼴 · 보정본 견주기)는 늘 이번 판 코드로 다시 한다
+    같은입력 = (isinstance(옛기록, dict) and 옛기록.get("입력해시") == h and 옛기록.get("보호해시") == 보해 and 옛기록.get("원본해시") == 원해
+              and 판.있나(낼) and 옛기록.get("시험해시") == 파일해시(판.상(낼)))
+    if not 같은입력:
+        os.makedirs(판.상(곳), exist_ok=True)
+        if 판.있나(낼):
+            os.remove(판.상(낼))
+        시명 = list(명령)
+        시명[깃[0] + 1] = 낼
+        막망 = "http://127.0.0.1:9"                                          # 닿지 않는 프록시. 시험이 밖으로 나가지 못하게
+        더 = {"OPENDART_API_KEY": "", "HTTP_PROXY": 막망, "HTTPS_PROXY": 막망, "http_proxy": 막망, "https_proxy": 막망, "NO_PROXY": "", "no_proxy": ""}
+        앞목록 = _raw목록(판)
+        로그 = 판.상(os.path.join(곳, "시험.txt"))
+        io.open(로그, "w", encoding="utf-8").write("# %s 새 판 시험 · %s · %s\n" % (s.이름, _지금(), " ".join(시명)))
+        r = 바깥돌기(판, [sys.executable, "-X", "utf8", os.path.join(판.도구, 시명[0])] + 시명[1:], 로그=로그, 더환경=더)
+        _해시기억.clear()
+        바뀐 = sorted(k for k, v in _raw목록(판).items() if 앞목록.get(k) != v)
+        if 바뀐:
+            io.open(로그, "a", encoding="utf-8").write("\n경보: 시험이 _raw 맨 위 파일을 고쳤다: %s\n" % " · ".join(바뀐))
+        if 파일해시(판.상(p)) != 보해:                                        # 보호 산출은 절대 덮지 않는다. 바뀌었으면 크게 알린다
+            return 못("시험 뒤 보호 산출 %s 의 해시가 바뀌었다. 보존본이나 도구원본에서 되살린다" % p)
+        m = _외부꼴.search(r["글"] or "")
+        if m:
+            return 못("외부 호출이 필요했다: %s. 로그 %s" % (m.group(0), os.path.relpath(로그, 판.폴더)))
+        새 = _읽기(판.상(낼))
+        if not isinstance(새, dict):
+            return 못("시험 산출이 없다(rc %s · %s). 로그 %s" % (r["rc"], 끝줄(r["글"] or "")[:80], os.path.relpath(로그, 판.폴더)))
+    새 = _표지뺌(_읽기(판.상(낼)))
     보d, 원d = _표지뺌(_읽기(판.상(p))), _표지뺌(_읽기(판.상(원본)))
     사람 = isinstance(보d, dict) and any(k in 보d for k in A2사람칸)
     if not 사람 and isinstance(보d, dict):
@@ -1071,26 +1351,48 @@ def 새판시험(판, s, 명령, h):
         기준, 기이름, 새칸만 = 원d, 원본, False
     else:
         기준, 기이름, 새칸만 = (보d if isinstance(보d, dict) else {}), p, True
-    낸["기준"] = 기이름 + (" (새 칸만 맞댐)" if 새칸만 else "")
-    if 새 == 기준 or (isinstance(원d, dict) and 새 == 원d):
+    # 판정 10회차 O10-1. 기준이 도구원본이면 A2 보정본과도 맞대어, 보정본에 이미 든 몫(사람이 이미 고침)은 신호에서 뺀다
+    보정 = 보d if (사람 and isinstance(보d, dict) and 기이름 == 원본) else None
+    낸["기준"] = 기이름 + (" (새 칸만 맞댐)" if 새칸만 else "") + (" · 보정본 %s 과도 맞댐" % p if 보정 is not None else "")
+    차들, 고침 = ([], []) if 새 == 기준 else _신호비교(새, 기준, 새칸만, 보정)
+    고침글 = (". 보정본에 이미 든 칸 %d(사람이 이미 고침, 신호에서 뺌): %s" % (len(고침), " · ".join(고침))) if 고침 else ""
+    if 새 == 기준 or (isinstance(원d, dict) and 새 == 원d) or not 차들 and 고침:
         낸["결과"] = "같음"
-        낸["글"] = "같음. 이번 판 도구 산출(%s)이 판 표지 말고 %s 와 같다. 보호는 그대로, 옛 판 경보는 내지 않는다" % (낼, 기이름 if 새 == 기준 else 원본)
+        낸["글"] = ("같음. 이번 판 도구 산출(%s)이 판 표지 말고 %s 와 같다. 보호는 그대로, 옛 판 경보는 내지 않는다" % (낼, 기이름 if 새 == 기준 else 원본)
+                   if not 고침 else "같음. 이번 판 도구 산출(%s)이 %s 와 다른 몫은 모두 보정본 %s 에 이미 들었다. 보호는 그대로, 옛 판 경보는 내지 않는다" % (
+                       낼, 기이름, p)) + 고침글
         새신호싣기(판, s.이름, None)
     else:
-        차들 = _신호비교(새, 기준, 새칸만)
+        개수 = int(_설정(판, "새신호요약항목수", 6) or 6)
+        자리표 = _설정(판, "새신호자리", {}) or {}
+        물음견줄 = _설정(판, "새신호물음견줄", {}) or {}
         줄들 = []
-        for k, 종류, v in 차들:
-            줄들.append({"단계": s.이름, "칸": k, "요약": "%s. %s" % (종류, _신호요약(v) if 종류 == "새 칸" else v),
-                       "값영향": _값영향(판, k, v) if 종류 == "새 칸" else None})
+        for x in 차들:
+            k = x["칸"]
+            층, 요약 = _줄요약(x["종류"], x["잎"], 새.get(k), 개수, tuple(_설정(판, "새신호글칸", []) or []), int(_설정(판, "새신호글길이", 20) or 20))
+            영 = _값영향(판, k, 새.get(k)) if x["종류"] == "새 칸" else None
+            줄 = {"단계": s.이름, "칸": k, "요약": 요약, "값영향": 영, "자리": list(자리표.get(k) or []), "층": 층}
+            if not 영 and 층 == "값":
+                크 = _크기(판, k, 새.get(k))
+                if not 크 and isinstance(새.get(k), list):                  # 새 물음 종류는 대응하는 새 칸의 크기를 빌린다(K10-2)
+                    종들 = {"%s" % e[2].get("종류") for e in x["잎"] if isinstance(e[2], dict) and e[2].get("종류")}
+                    크 = " · ".join("물음 %s: %s" % (종, c) for 종 in sorted(종들) if 물음견줄.get(종)
+                                   for c in [_크기(판, 물음견줄[종], 새.get(물음견줄[종]))] if c) or None
+                if 크:
+                    줄["크기"] = 크
+            줄들.append(줄)
         낸["결과"] = "다름"
         낸["신호"] = 줄들
-        낸["글"] = ("다름. 이번 판 도구 산출 %s 를 %s 와 맞대니 새 산출에만 있거나 값이 다른 칸 %d: %s. 사람이 옮길지 정한다(목록 %s)" % (
-            낼, 기이름, len(줄들), " · ".join("%s(%s)" % (x["칸"], x["요약"].split(".")[0]) for x in 줄들[:8]) or "없음", 새신호파일)
-            if 줄들 else "다름. 이번 판 도구 산출 %s 가 %s 와 다르나 새 칸은 없다(보정본과는 새 칸만 맞댔다)" % (낼, 기이름))
+        낸["글"] = ("다름. 이번 판 도구 산출 %s 를 %s 와 맞대니 새 산출에만 있거나 값이 다른 칸 %d(글만 다른 칸 %d): %s. 사람이 옮길지 정한다(목록 %s)" % (
+            낼, 기이름, len(줄들), sum(1 for x in 줄들 if x["층"] == "글"),
+            " · ".join("%s(%s)" % (x["칸"], x["요약"].split(".")[0]) for x in 줄들[:8]) or "없음", 새신호파일)
+            if 줄들 else "다름. 이번 판 도구 산출 %s 가 %s 와 다르나 새 칸은 없다(보정본과는 새 칸만 맞댔다)" % (낼, 기이름)) + 고침글
         for x in 줄들:
             if x.get("값영향"):
                 낸["글"] += ". %s: %s" % (x["칸"], x["값영향"])
         새신호싣기(판, s.이름, 줄들)
+    if 같은입력:
+        낸["글"] += " (같은 입력, 지난 시험 산출을 씀)"
     _쓰기(기록곳, {"때": _지금(), "입력해시": h, "보호해시": 보해, "원본해시": 원해, "시험해시": 파일해시(판.상(낼)),
                  "낸": dict(낸, 신호줄=낸["신호"])})
     return 낸
@@ -1164,8 +1466,18 @@ def 옮길칸(판, 보존, 원래):
         return []
     # 판정 9회차 K9-4 · S9-5. 사람 칸만, 비지 않은 것만. 도구가 다시 내는 칸(`*_도구`: 주의_도구 · 소계대조_도구 · 소비처_도구)과
     # 빈 칸(「확인불가 0」 · 「보정 0」)은 옮길 것이 없다
-    return [{"키": k, "개수": len(v) if isinstance(v, (list, dict)) else 1} for k, v in 옛.items()
-            if k not in 새 and k != 판표지키 and not k.endswith(도구칸꼬리) and not _빈값(v)]
+    낸 = [{"키": k, "개수": len(v) if isinstance(v, (list, dict)) else 1, "까닭": "보존본에만 있다"} for k, v in 옛.items()
+          if k not in 새 and k != 판표지키 and not k.endswith(도구칸꼬리) and not _빈값(v)]
+    # 판정 10회차 O10-1. 새 산출에도 있는 칸이라도 사람이 고친 칸(도구원본과 보존본이 다르다)이 새 산출과 다르면 싣는다.
+    # 값 칸이 아닌 글 · 목록 칸(공급자금융 지급기일)도 싣는다. 도구원본이 없으면 사람이 고친 칸을 가리지 못해 종전대로 둔다
+    원 = _읽기(판.상(os.path.join(os.path.dirname(원래), "도구원본", os.path.basename(원래))))
+    if isinstance(원, dict):
+        for k, v in 옛.items():
+            if (k in 새 and k in 원 and k != 판표지키 and not k.endswith(도구칸꼬리) and not _빈값(v)
+                    and 원[k] != v and 새[k] != v):
+                낸.append({"키": k, "개수": len(v) if isinstance(v, (list, dict)) else 1,
+                          "까닭": "사람이 고친 칸(도구원본과 보존본이 다르다)이 새 산출과 다르다"})
+    return 낸
 
 
 도구칸꼬리 = "_도구"        # 판정 9회차 K9-4. 갈래가 도구 산출 칸을 옮겨 둔 이름(주의_도구 · 소계대조_도구 · 소비처_도구). 사람 칸이 아니다
@@ -2174,8 +2486,11 @@ def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, �
             x["옮길칸"] = 칸
             옮길칸싣기(판, x["보존"], 칸)
             if 칸:
-                말 = ("보존본 %s 에만 있고 새 산출 %s 에 없는 칸 %d개: %s. 도구는 옮기지 않는다. 사람이 보존본에서 새 산출로 옮기거나 옮기지 않을 까닭을 적는다"
-                      "(목록 %s/%s 의 옮길칸)" % (x["보존"], x["원래"], len(칸), " · ".join("%s %d" % (c["키"], c["개수"]) for c in 칸), 작업곳, 보존목록))
+                고친 = [c for c in 칸 if c.get("까닭") != "보존본에만 있다"]
+                말 = ("보존본 %s 에만 있거나 사람이 고쳤는데 새 산출 %s 에서 도구값으로 돌아간 칸 %d개: %s%s. 도구는 옮기지 않는다. "
+                      "사람이 보존본에서 새 산출로 옮기거나 옮기지 않을 까닭을 적는다(목록 %s/%s 의 옮길칸)" % (
+                          x["보존"], x["원래"], len(칸), " · ".join("%s %d" % (c["키"], c["개수"]) for c in 칸),
+                          (". 사람이 고친 칸(도구원본과 보존본이 다름): %s" % " · ".join(c["키"] for c in 고친)) if 고친 else "", 작업곳, 보존목록))
                 쓰기(말)
                 알림("%-10s 경보: %s" % (s.이름, 말))
         if 보존들:
@@ -2584,6 +2899,8 @@ def main(argv=None):
         print("진행판 회사 칸에서 읽음(인자 · 가정에 없어서): %s" % " · ".join(p.기록에서))
     if p.역산에서:
         print("지난 역산 명령에서 읽음(인자 · 가정에 없어서): %s" % " · ".join(p.역산에서))
+    if p.언어고름:
+        print(p.언어고름)
     if any(s.이름 in ("원천", "동인원천") for s in 고른):
         for x in _A1안내(p):
             print(x)
