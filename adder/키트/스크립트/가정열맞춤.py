@@ -5,6 +5,11 @@
 열 ID 는 그대로다.
 
   python 스크립트/가정열맞춤.py <가정.json> [--낼 <새 파일>] [--버림]
+  python 스크립트/가정열맞춤.py <가정.json> --평가기준일 YYYY-MM-DD [--재무기준일 YYYY-MM-DD]
+
+템플릿을 복사한 바로 뒤에 둘째 줄을 돌린다(2026-12-03 2차 결함대장 3). 날짜를 메타에 적고 열 ID 를 그 날짜로 함께 다시 단다.
+메타.평가기준일만 손으로 고치면 열 ID 는 템플릿의 보기 날짜(`_열맞춤.평가기준일`)에 남는다. 보기 설비동인형 템플릿을 2026-06-30 회차에
+쓰면 열이 1Q26A · 9M26E 로 남고, 이 도구를 돌려야 1H26A · 2H26E 가 된다. `--견본` 은 메타 날짜 축에 없는 열 키가 남았는지도 알린다.
 
 가정 템플릿은 보기 평가기준일로 열 ID 를 달아 두었다(`_열맞춤` 에 그 평가기준일 · 기간이 있다). 메타.평가기준일 과 기간(결산월 ·
 실적연도수 · 상세추정연수 · 수렴연수)을 회사에 맞게 고친 뒤 이 도구를 돌리면, 열별 값의 키(`가정.<번호>.<시나리오 · 공통>` ·
@@ -405,6 +410,145 @@ def _도장알림(가정경로, g, 바뀐, 도구):
               "열 · 엔진에 기대지 않는 재료면 `가정열맞춤.py <가정> --재료확인 <키 …>`")
 
 
+# 2026-12-03 결함대장 26. 템플릿의 근거 · 원천근거 · 방향선언 견본이 남은 채로 붓기에 가면 13번 시트에 「(출처)」 자리표시가 찍히고
+#   쓰지 않는 줄의 근거 · 방향선언이 붓기 잔여로 남는다. 어떤 키가 견본인지 이름으로 알린다(고치지 않는다)
+견본블록 = ("근거", "원천근거", "방향선언")
+자리표시머리 = ("(출처)", "(어디서)", "(무엇을)", "(비고)", "(기준일 \u2014", "(기준일:", "(도착점짓기가")   # 「(기준일:」 = 대한유화 8차 결함 12 뒤 템플릿 꼴(옛 꼴도 둔다)
+
+
+def _틀꼴(v):
+    """견본 대조용 꼴. 대한유화 8차 결함 12 로 템플릿 글의 줄표 · 화살표를 「: 」 · 「 다음 」 으로 바꿨다. 옛 템플릿으로 세운 가정도 견본으로 알아보게 양쪽을 같은 꼴로 편다."""
+    if isinstance(v, str):
+        return v.replace(" \u2014 예: ", ", 예: ").replace(" \u2014 ", ": ").replace(" \u2192 ", " 다음 ")
+    if isinstance(v, list):
+        return [_틀꼴(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _틀꼴(x) for k, x in v.items()}
+    return v
+
+
+def _템플릿들(곳):
+    """곳(키트 뿌리 · 회차 폴더)의 `가정_템플릿_*.json` 을 {파일 이름: dict} 로 읽는다. 못 읽은 파일은 건너뛴다."""
+    import glob                                               # noqa: PLC0415
+    out = {}
+    for p in sorted(glob.glob(os.path.join(곳, "가정_템플릿_*.json"))):
+        try:
+            with io.open(p, encoding="utf-8") as f:
+                out[os.path.basename(p)] = json.load(f)
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def _줄값있나(g, 키):
+    """그 줄에 이 가정이 값을 넣었나. 가정.<키> · 원천.<키> · 시점가정.<키> 가운데 null 아닌 값이 하나라도 있으면 참."""
+    def 값(v):
+        if isinstance(v, dict):
+            return any(값(x) for x in v.values())
+        if isinstance(v, list):
+            return any(값(x) for x in v)
+        return v is not None
+    return any(값((g.get(b) or {}).get(키)) for b in ("가정", "원천", "시점가정") if isinstance(g.get(b), dict))
+
+
+def 열어긋남(g):
+    """가정 블록의 열 키 가운데 메타 날짜(재무기준일 · 평가기준일)와 기간으로 선 축에 없는 것. 돌려주는 것: (키 목록, 축 ID 목록).
+    메타만 고치고 열을 옮기지 않은 템플릿을 잡는다(2026-12-03 2차 결함대장 3). 날짜를 못 풀면 ([], [])."""
+    import 기준일 as _기준일                                  # noqa: PLC0415
+    try:
+        축 = _축(_기준일.평가기준일(g).isoformat(), g.get("기간") or {}, _기준일.재무기준일(g).isoformat())
+    except (_기준일.기준일오류, 기간축오류, KeyError, TypeError, ValueError):
+        return [], []
+    있는 = set(축.ID) | set((getattr(축, "옛ID", None) or {}).keys())
+    밖 = set()
+    for 벌 in (g.get("가정") or {}).values():
+        if isinstance(벌, dict):
+            for 시, d in 벌.items():
+                if 시 in 시나리오들 and isinstance(d, dict):
+                    밖 |= {k for k in d if k not in 있는}
+    return sorted(밖), list(축.ID)
+
+
+def 미사용값(g):
+    """「미사용」 으로 선언했는데 값이 든 줄(A-nnn · H-nnn)의 선언 글 목록. 템플릿의 미사용 목록은 그 템플릿 구조에 묶여 있다.
+    구조를 바꿔 그 줄을 쓰게 되면 목록에서 지워야 한다(2026-12-03 2차 결함대장 26. 상각방식을 상각률로 바꾸고 A-156 을 남김)."""
+    out = []
+    for x in (g.get("미사용") or []) if isinstance(g, dict) else ():
+        m = re.match(r"^([AH])-(\d{1,4})$", ("%s" % x).strip())
+        if not m:
+            continue
+        n = str(int(m.group(2)))
+        블들 = ("가정", "시점가정", "표") if m.group(1) == "A" else ("원천",)
+        if any(_줄값있나({b: g.get(b)}, n) or _줄값있나({"가정": g.get(b)}, n) for b in 블들):
+            out.append(x)
+    return out
+
+
+def 견본남음(g, 곳=None):
+    """가정 dict 를 받아 [{"블록", "키", "까닭"}] 를 낸다. 견본 = ① 글에 템플릿 자리표시 머리(「(출처)」 등)가 남음
+    ② 근거 · 원천근거가 어느 템플릿의 같은 키와 통째로 같음 ③ 방향선언이 템플릿과 같고 그 줄에 값이 없음(쓰지 않는 줄)."""
+    if not isinstance(g, dict):
+        return []
+    틀들 = _템플릿들(곳 or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    out = []
+    밖, 축 = 열어긋남(g)
+    if 밖:
+        out.append({"블록": "열", "키": " · ".join(밖[:8]) + (" …" if len(밖) > 8 else ""),
+                    "까닭": "메타 날짜 축(%s)에 없는 열. `가정열맞춤.py <가정>` 으로 옮긴다" % " · ".join(축)})
+    for x in 미사용값(g):
+        out.append({"블록": "미사용", "키": x, "까닭": "미사용으로 선언했는데 값이 있다. 구조가 그 줄을 쓰면 목록에서 지운다"})
+    for 블 in 견본블록:
+        d = g.get(블)
+        if not isinstance(d, dict):
+            continue
+        for 키, v in d.items():
+            if 키.startswith("_"):
+                continue
+            글들 = [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
+            표 = [x for x in 글들 if x.strip().startswith(자리표시머리)]
+            같은틀 = [n for n, t in 틀들.items() if isinstance(t.get(블), dict) and 키 in t[블] and _틀꼴(t[블][키]) == _틀꼴(v)]
+            if 표:
+                out.append({"블록": 블, "키": 키, "까닭": "자리표시 「%s」" % 표[0][:24]})
+            elif 같은틀 and 블 == "근거" and isinstance(v, list) and v[:1] == ["미사용"] and not _줄값있나(
+                    {b: g.get(b) for b in ("가정", "시점가정")}, 키):
+                continue      # 대한유화 7차 결함 22. 템플릿의 「미사용」 근거이고 12번 그 줄(가정 · 시점가정)에 값이 없다. 쓰지 않는 줄의 맞는 선언이라 견본이 아니다(원천은 13번 번호라 보지 않는다)
+            elif 같은틀 and 블 != "방향선언":
+                out.append({"블록": 블, "키": 키, "까닭": "%s 의 견본과 같음" % 같은틀[0]})
+            elif 같은틀 and not _줄값있나(g, 키):
+                out.append({"블록": 블, "키": 키, "까닭": "%s 의 견본과 같고 그 줄에 값이 없음" % 같은틀[0]})
+    return out
+
+
+def 견본글(남은):
+    """견본남음 결과를 사람에게 보일 줄들(블록마다 키 이름)."""
+    줄 = []
+    for x in 남은:
+        if x["블록"] in ("열", "미사용"):
+            줄.append("%s %s (%s)" % (x["블록"], x["키"], x["까닭"]))
+    for 블 in 견본블록:
+        키 = [x["키"] for x in 남은 if x["블록"] == 블]
+        if 키:
+            까 = sorted({x["까닭"].split(" 「")[0] if x["까닭"].startswith("자리표시") else x["까닭"] for x in 남은 if x["블록"] == 블})
+            줄.append("%s %d개: %s%s (%s)" % (블, len(키), " · ".join(키[:30]), " …" if len(키) > 30 else "", " / ".join(까)))
+    return 줄
+
+
+def 날짜들(g, 평가기준일=None, 재무기준일=None):
+    """--평가기준일 · --재무기준일 을 메타에 적는다(열맞춤 앞). 꼴이 아니거나 재무기준일이 평가기준일보다 늦으면 ValueError."""
+    import 기준일 as _기준일                                  # noqa: PLC0415
+    m = g.setdefault("메타", {})
+    try:
+        if 평가기준일:
+            m["평가기준일"] = _기준일.날짜(평가기준일).isoformat()
+        if 재무기준일:
+            m["재무기준일"] = _기준일.날짜(재무기준일).isoformat()
+        if _기준일.재무기준일(g) > _기준일.평가기준일(g):
+            raise ValueError("재무기준일 %s 이 평가기준일 %s 보다 늦다" % (_기준일.재무기준일(g), _기준일.평가기준일(g)))
+    except _기준일.기준일오류 as e:
+        raise ValueError("%s" % e)
+    return g
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(allow_abbrev=False, description="가정 파일의 열 ID 를 평가기준일 · 기간에 다시 단다")
@@ -415,7 +559,27 @@ def main():
                     help="52/53주(1.1.9) — 템플릿 틀 없이 1.1.8 축의 소수 개월 열 키만 월말로 선 새 열로 옮긴다")
     ap.add_argument("--재료확인", nargs="+", default=None, metavar="키",
                     help="1.1.20 — 열을 옮긴 뒤 낡음 표시한 재료(「N:자료:<이름>」 · 「파일:<이름>」 · 「모두」)를 닫는다(열은 옮기지 않는다)")
+    ap.add_argument("--평가기준일", default=None, metavar="YYYY-MM-DD",
+                    help="메타.평가기준일 을 이 날로 적고 열을 다시 단다(템플릿을 복사한 바로 뒤)")
+    ap.add_argument("--재무기준일", default=None, metavar="YYYY-MM-DD",
+                    help="메타.재무기준일 을 이 날로 적는다(평가기준일 전에 제출된 마지막 정기보고서의 기간 끝 · 비우면 평가기준일)")
+    ap.add_argument("--견본", action="store_true",
+                    help="열은 옮기지 않고 템플릿 견본이 남은 근거 · 원천근거 · 방향선언 키를 이름으로 알린다(붓기 앞 점검 · 남으면 종료코드 1)")
     a = ap.parse_args()
+    if a.견본:
+        try:
+            g0 = json.load(io.open(a.가정, encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print("가정열맞춤 --견본: 입력오류 %s" % e)
+            return 입력오류
+        남 = 견본남음(g0, os.path.dirname(os.path.abspath(a.가정)))
+        if not 남:
+            print("가정열맞춤 --견본: 템플릿 견본이 남은 키 없음")
+            return 통과
+        print("가정열맞춤 --견본: 템플릿 견본이 남은 키 %d개. 회사 근거로 바꾸거나 쓰지 않는 줄이면 지운다" % len(남))
+        for x in 견본글(남):
+            print("  " + x)
+        return 발견
     if a.재료확인:
         곳 = os.path.dirname(os.path.abspath(a.가정))
         고른, 모름 = 재료확인(곳, a.재료확인)
@@ -433,6 +597,8 @@ def main():
     try:
         with io.open(a.가정, encoding="utf-8") as f:
             g = json.load(f)
+        if a.평가기준일 or a.재무기준일:
+            날짜들(g, a.평가기준일, a.재무기준일)
         옛글 = _열밖글(g)
         g, 남은, 대응 = 옛ID옮기기(g) if a.옛ID else 열맞춤(g, a.버림)
     except (OSError, ValueError, KeyError, 기간축오류) as e:

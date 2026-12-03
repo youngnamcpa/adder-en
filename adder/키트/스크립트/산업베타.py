@@ -27,7 +27,7 @@ Building Materials 469곳에는 **Cement 가 든 회사가 한 곳도 없다**(�
 US 1.0468 로 크게 갈린다. 매핑표의 「Broad Group」 이 지역이다(Emerging Markets → EM · United States → US · Japan → JAPAN ·
 그 밖은 GLOBAL).
 
-**주소를 박지 않는다(S7-18).** 파일 주소는 `market_data.다모다란주소` 가 자료 페이지(datacurrent.html)의 링크에서 고른다 —
+**주소를 박지 않는다(S7-18).** 파일 주소는 `market_data.다모다란주소` 가 자료 페이지(datacurrent.html · 매핑표는 databreakdown.html)의 링크에서 고른다 —
 링크가 안 보이면 받지 않고 멈춘다. 받은 것은 `~/.dcf캐시/` 에 두고(회차마다 다시 받지 않는다 — 파일이 크다),
 곁에 `{파일}.meta.json`(주소 · 받은 날 · Last-Modified)을 남긴다. 산출에는 **파일 안 갱신일(「Date updated」)** 과
 **평가기준일과의 차(일)** 를 싣는다 — 다음 해 평가기준일에도 같은 판을 조용히 쓰지 않게(판이 평가기준일보다 1년 넘게 이르거나
@@ -49,7 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 지역표 = {"GLOBAL": "betaGlobal.xls", "EM": "betaemerg.xls",
         "JAPAN": "betaJapan.xls", "US": "betas.xls"}
 매핑파일 = "indname.xls"
-머리 = {"User-Agent": "Mozilla/5.0 (compatible; DCF-research/1.0)"}
+머리 = {"User-Agent": "DCF-research/1.0"}
 지역이름 = {"emerging markets": "EM", "united states": "US", "japan": "JAPAN"}
 미국거래소 = ("NYSE:", "NasdaqGS:", "NasdaqGM:", "NasdaqCM:", "NYSEAM:", "NYSEArca:", "BATS:")
 대조폭 = 0.30          # 핵심 중앙값이 산업 βU 의 ±30% 밖이면 ★(GLOBAL · 지역 둘 다 밖일 때)
@@ -101,8 +101,10 @@ def 판정보(p, 기준일=None):
                     break
             if out["파일갱신일"]:
                 break
-    except Exception:                                       # noqa: BLE001
-        pass
+    except Exception as e:                                  # noqa: BLE001
+        못읽음 = "%s: %s" % (type(e).__name__, ("%s" % e)[:80])
+    else:
+        못읽음 = None
     m = p + ".meta.json"
     if os.path.exists(m):
         try:
@@ -118,6 +120,10 @@ def 판정보(p, 기준일=None):
             out["경보"] = "판 갱신일 %s 이 평가기준일 %s 뒤 — 기준일 뒤 정보(대조값으로만 쓴다)" % (out["파일갱신일"], 기준일)
         elif 차 < -365:
             out["경보"] = "판 갱신일 %s 이 평가기준일보다 1년 넘게 이르다 — 새 판을 받는다(캐시 파일을 지우고 다시)" % out["파일갱신일"]
+    if 기준일 and not out["파일갱신일"]:
+        # 갱신일을 못 읽으면 판이 평가기준일 뒤인지 · 묵었는지를 가릴 수 없다 — 조용히 넘기지 않는다(xlrd 가 없는 환경에서 경보가 꺼져 있었다)
+        out["경보"] = "판 갱신일을 읽지 못했다(%s) — 판이 평가기준일 뒤인지 · 1년 넘게 묵었는지 확인하지 못했다. requirements.txt 의 xlrd 를 설치한다" % (
+            못읽음 or "Date updated 줄 없음")
     return out
 
 

@@ -6,7 +6,7 @@ import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "_raw")
-H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+H = {"User-Agent": "DCF-research/1.0",
      "Referer": "https://dart.fss.or.kr/dsaf001/main.do"}
 
 
@@ -24,7 +24,7 @@ def 본문받기(접수번호, tag):
         return p
     r = requests.get("https://dart.fss.or.kr/dsaf001/main.do",
                      params={"rcpNo": 접수번호}, timeout=40,
-                     headers={"User-Agent": "Mozilla/5.0"})
+                     headers={"User-Agent": "DCF-research/1.0"})
     r.raise_for_status()
     io.open(p, "w", encoding="utf-8").write(r.text)
     return p

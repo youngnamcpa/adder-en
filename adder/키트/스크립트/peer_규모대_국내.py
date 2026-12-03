@@ -26,6 +26,12 @@
     곳을 올리고, 예비 빈자리는 컷통과 순위에서 다음으로 밴드 안인 곳을 채운다(골라서 올리지 않는다).
     통지 정정 문안을 함께 쓴다. 되돌리는 결정은 사람의 것이다.
 
+매출 정의 (11차 판정 3회차 N2, 제일기획)
+    C1 의 매출 규모대와 운영지표 비교는 대상과 동종의 매출을 같은 정의로 본다. 대상이 영업수익 총액과 함께 순액 지표(영업총이익 따위)를
+    손익계산서에 따로 적고 동종은 그 줄이 없으면(또는 그 반대면) 총액과 순액을 섞었을 수 있다. 캐시(`_raw/peers/fs/`, `_raw/dart_재무_*.json`)의
+    손익계산서 계정 이름에 판단값 `거친범위.순액지표낱말`(정합설정.json)이 있는지로 가르고, 다르면 경보를 낸다. 표와 시가총액 판정은 바꾸지 않는다.
+    줄이 있고 없음은 정의가 다르다는 신호일 뿐이다. 같은 정의인지는 사람이 원문으로 본다.
+
 사용
     python 스크립트/peer_규모대_국내.py --명단 _raw/peers/핵심표본.json --기준일 20260630 \\
         --대상 263750 --대상주식수 60983910 --대상주식수출처 "_raw/A2b_주석.json 반기 유통주식수"
@@ -49,6 +55,98 @@ def _f(v):
         return float(s) if s not in ("", "None", "-") else None
     except (TypeError, ValueError):
         return None
+
+
+def 순액지표낱말():
+    """판단값 `거친범위.순액지표낱말`(정합설정.json). 없으면 빈 목록(매출 정의 견줌을 하지 않는다)."""
+    try:
+        d = json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "정합설정.json"), encoding="utf-8"))
+        v = ((d.get("거친범위") or {}).get("순액지표낱말") or {}).get("값") or []
+    except (OSError, ValueError, AttributeError):
+        v = []
+    return [w for w in v if isinstance(w, str) and w.strip()]
+
+
+def 매출정의(파일들, 낱말):
+    """OpenDART 전체 재무 파일들 가운데 가장 늦은 것의 손익계산서(IS · CIS) 계정 이름에서 순액 지표 낱말이 든 이름을 찾는다.
+    낸다: {"순액지표": [계정 이름], "순액지표태그": [태그], "총이익태그": 참거짓, "파일": 이름} 또는 None(읽을 파일이 없다)."""
+    for p in sorted(파일들, reverse=True):
+        try:
+            d = json.load(io.open(p, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        줄 = [r for r in ((d.get("list") or []) if isinstance(d, dict) else []) if isinstance(r, dict) and r.get("sj_div") in ("IS", "CIS")]
+        if not 줄:
+            continue
+        맞 = [r for r in 줄 if any(w.lower() in ("%s" % (r.get("account_nm") or "")).lower() for w in 낱말)]
+        이름 = sorted({("%s" % (r.get("account_nm") or "")).strip() for r in 맞} - {""})
+        return {"순액지표": 이름, "순액지표태그": sorted({"%s" % r.get("account_id") for r in 맞 if r.get("account_id")}),
+                "총이익태그": any(r.get("account_id") == "ifrs-full_GrossProfit" for r in 줄), "파일": os.path.basename(p)}
+    return None
+
+
+def 매출정의견줌(폴더, 행들, 대상고유, 낱말):
+    """11차 판정 3회차 N2. 대상과 동종 행마다 손익계산서에 순액 지표 줄이 있는지 견준다. 행에 `매출정의` 를 달고 요약을 낸다."""
+    import glob
+    fs = os.path.join(폴더, "_raw", "peers", "fs")
+
+    def 파일(고유):
+        if not 고유:
+            return []
+        연 = sorted(glob.glob(os.path.join(fs, "%s_*_11011_CFS.json" % 고유))) or sorted(glob.glob(os.path.join(fs, "%s_*_11011_OFS.json" % 고유)))
+        return 연 or sorted(glob.glob(os.path.join(fs, "%s_*.json" % 고유)))
+    대상 = 매출정의(파일(대상고유), 낱말) or 매출정의(glob.glob(os.path.join(폴더, "_raw", "dart_재무_연결_*.json")), 낱말) \
+        or 매출정의(glob.glob(os.path.join(폴더, "_raw", "dart_재무_*.json")), 낱말)
+    요 = {"낱말": 낱말, "판단값": "정합설정.json 거친범위.순액지표낱말", "대상": 대상, "다름": [], "확인불가": [], "경보": None}
+    for r in 행들:
+        if 대상 is None:
+            r["매출정의"] = "확인 불가"
+            continue
+        x = 매출정의(파일(r.get("고유번호")), 낱말)
+        r["매출정의_순액지표"] = (x or {}).get("순액지표")
+        if x is None:
+            r["매출정의"] = "확인 불가"
+            if r["구분"] in ("핵심", "예비"):
+                요["확인불가"].append(r["회사명"])
+        elif bool(x["순액지표"]) != bool(대상["순액지표"]):
+            r["매출정의"] = "다름"
+            r["비고"] = " · ".join(t for t in (r.get("비고"), "매출 정의 다를 수 있음") if t)
+            if r["구분"] in ("핵심", "예비"):
+                # 대상 순액 지표와 동종 매출총이익이 같은 태그(ifrs-full_GrossProfit)면 같은 꼴(총액 매출 위의 총이익)일 수 있다. 판정은 사람
+                같은태그 = bool(대상["순액지표"]) and "ifrs-full_GrossProfit" in 대상.get("순액지표태그", []) and x.get("총이익태그")
+                요["다름"].append({"회사명": r["회사명"], "구분": r["구분"], "순액지표": x["순액지표"], "파일": x["파일"],
+                                 "총이익같은태그": bool(같은태그)})
+        else:
+            r["매출정의"] = "같은 꼴"
+    if 대상 is None:
+        요["경보"] = "알림. 대상 손익계산서 캐시가 없어 매출 정의(총액 대 순액)를 견주지 못했다"
+    elif 요["다름"]:
+        if 대상["순액지표"]:
+            꼴 = "대상은 손익계산서에 총액 매출과 함께 「%s」 줄을 따로 적는다(%s). 다음 동종은 그 줄이 없다" % (" · ".join(대상["순액지표"]), 대상["파일"])
+        else:
+            꼴 = "대상은 손익계산서에 순액 지표 줄이 없다(%s). 다음 동종은 「%s」 줄을 따로 적는다" % (
+                대상["파일"], " · ".join(sorted({n for x in 요["다름"] for n in x["순액지표"]})))
+        같은 = [x["회사명"] for x in 요["다름"] if x.get("총이익같은태그")]
+        if 같은:
+            꼴 += ". 그 가운데 매출총이익을 대상 지표와 같은 태그(ifrs-full_GrossProfit)로 적는 회사(%s)는 총액 매출 위의 같은 꼴일 수 있다" % " · ".join(같은)
+        요["경보"] = ("경보. 매출 정의가 대상과 다를 수 있는 동종 %d곳(%s). %s. C1 매출 규모대와 운영지표 비교는 총액 매출과 순액 매출을 섞었을 수 있다. "
+                    "이 표의 시가총액 판정과 βU 에는 닿지 않는다. 줄이 없는 회사도 총액 매출일 수 있다. 같은 정의인지는 사람이 원문(수익 인식 주석)으로 본다"
+                    "(판단값 `거친범위.순액지표낱말`)" % (len(요["다름"]), " · ".join("%s(%s)" % (x["회사명"], x["구분"]) for x in 요["다름"]), 꼴))
+    return 요
+
+
+def KIND지도(폴더, peer):
+    """종목코드에서 고유번호로(KIND 명부 · 싼 층 캐시)."""
+    import glob
+    지도 = {}
+    for p in ([os.path.join(폴더, "_dartcache", "상장명부_KIND.csv")]
+              + sorted(glob.glob(os.path.join(peer, "싼층_*.csv")))
+              + sorted(glob.glob(os.path.join(폴더, "상장사_주요계정_*.csv")))):
+        if os.path.exists(p):
+            for r in csv.DictReader(io.open(p, encoding="utf-8-sig")):
+                if r.get("고유번호") and r.get("종목코드"):
+                    지도.setdefault(r["종목코드"].zfill(6), r["고유번호"].zfill(8))
+    return 지도
 
 
 def 명단읽기(p):
@@ -175,15 +273,7 @@ def main():
     # 고유번호가 빈 명단(회차 손 JSON 실측)은 KIND 명부·싼 층 캐시로 채운다 — 비면 주식수를 못 찾아 전원이 확인 불가로 떨어진다
     빈 = [x for x in 명단 if not x["고유번호"]]
     if 빈:
-        import glob
-        지도 = {}
-        for p in ([os.path.join(폴더, "_dartcache", "상장명부_KIND.csv")]
-                  + sorted(glob.glob(os.path.join(peer, "싼층_*.csv")))
-                  + sorted(glob.glob(os.path.join(폴더, "상장사_주요계정_*.csv")))):
-            if os.path.exists(p):
-                for r in csv.DictReader(io.open(p, encoding="utf-8-sig")):
-                    if r.get("고유번호") and r.get("종목코드"):
-                        지도.setdefault(r["종목코드"].zfill(6), r["고유번호"].zfill(8))
+        지도 = KIND지도(폴더, peer)
         for x in 빈:
             x["고유번호"] = 지도.get(x["종목코드"], "")
     주식p = os.path.join(폴더, "주식수.csv")
@@ -210,6 +300,9 @@ def main():
     대상시총 = 종가[T] * 대상주식
     행들 = 판정(명단, 주식, 종가, 대상시총, a.배수, a.참고배수, a.경계폭)
     뒤집힘, 안 = 교체안(행들)
+    # 11차 판정 3회차 N2: 대상과 동종의 매출 정의(총액 · 순액)가 다르면 경보. 판정과 교체안은 바꾸지 않는다
+    낱말 = 순액지표낱말()
+    정의 = 매출정의견줌(폴더, 행들, a.대상고유번호 or KIND지도(폴더, peer).get(T), 낱말) if 낱말 else None
     확인불가 = [r["회사명"] for r in 행들 if r["대상대비배"] is None]
     통지 = None
     if 뒤집힘:
@@ -234,6 +327,7 @@ def main():
            "참고밴드_밖_핵심예비": [r["회사명"] for r in 행들 if r["구분"] in ("핵심", "예비") and r["참고밴드밖"]],
            "같은사업_밴드밖_남김": [{"회사명": r["회사명"], "구분": r["구분"], "대상대비배": r["대상대비배"]} for r in 행들 if r.get("같은사업남김")],
            "표불변": "핵심표본.json 은 고치지 않는다(워밍 창 불변식) — 교체는 사람의 답 뒤에",
+           "매출정의": 정의,
            "행": 행들}
     p = a.출력 or os.path.join(peer, "C2_CP1_규모대.json")
     if not os.path.isabs(p):
@@ -249,6 +343,8 @@ def main():
         print(통지)
     if 확인불가:
         print("확인 불가(판정 안 함):", 확인불가)
+    if 정의 and 정의.get("경보"):
+        print(정의["경보"])
     return 0
 
 

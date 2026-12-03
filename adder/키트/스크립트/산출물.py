@@ -52,7 +52,7 @@ def 회차():
 
 
 def _안전한이름(s):
-    for ch in '\/:*?"<>|':
+    for ch in '\\/:*?"<>|':
         s = s.replace(ch, "_")
     return s.strip() or "기본"
 

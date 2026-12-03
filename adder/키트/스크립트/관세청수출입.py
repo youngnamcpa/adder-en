@@ -44,7 +44,7 @@ if 여기 not in sys.path:
 from 종료코드 import 통과, 입력오류  # noqa: E402
 
 주소 = "https://tradedata.go.kr/cts/hmpg/retrieveTrade.do"
-머리H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128", "Referer": "https://tradedata.go.kr/cts/index.do",
+머리H = {"User-Agent": "DCF-research/1.0", "Referer": "https://tradedata.go.kr/cts/index.do",
        "X-Requested-With": "XMLHttpRequest", "isAjax": "true", "Accept": "application/json, text/javascript, */*; q=0.01"}
 
 

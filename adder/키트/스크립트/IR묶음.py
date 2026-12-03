@@ -12,11 +12,22 @@
     python 스크립트/IR묶음.py 해당없음 --가정 가정.json --까닭 "…" [--분기 이번]                    # 콜이 없는 회사(까닭 10자 이상)
     python 스크립트/IR묶음.py 읽음 --가정 가정.json --누가 본선|B1 --메모 "…"                        # 묶음 · 전사를 처음부터 끝까지 읽었다
     python 스크립트/IR묶음.py 점검 --가정 가정.json                                                    # 종료 0 = 갖춤 · 1 = 모자람(목록)
+    python 스크립트/IR묶음.py 웹받기 --가정 가정.json --주소 <회사 IR 페이지 또는 PDF 주소> [--분기 이번|직전]   # 국내 실적 발표자료 · 콜 자료(공개 IR 페이지)
 
 산출: `_raw/IR묶음.json`(「IR묶음/1」) · 첨부 글은 `_raw/IR/<재무기준일>/`. 콜 전사는 도구가 웹에서 받지 않는다 — 전사 게시처가 자동 요청을
 막거나(403) 요약 도구가 전문을 돌려주지 않기 때문이다 — 차단을 우회하는 자동 받기(헤드리스 브라우저 따위)는 쓰지 않는다. 게시처가 일반 받기를
 허용하면 글 파일로(`--파일`), 아니면 본선이 브라우저로 전문을 끝까지 읽고 그 자리에서 잰 값으로(`--글자수 · --화자수 · --질의응답`) 넣는다 —
 제3자 전사의 사본을 손으로 옮겨 두지 않는다.
+
+웹받기(2026-12-03 넥센타이어 6차 14번: 국내는 DART 공시 목록만 받고 발표자료 PDF 는 B1 이 손으로 받았다). 회사가 자기 IR 페이지에 로그인 없이
+거는 실적 발표자료 · 콜 자료 PDF 를 받는다. 주소는 사람이나 갈래가 준다(도구가 검색하지 않는다). 받기 전에 그 호스트의 robots.txt 를 읽어
+이 도구의 사용자 에이전트에 금지면 받지 않고, robots 를 읽지 못해도(망 오류) 받지 않는다. 키트가 쓰지 않는 곳(네이버 · 야후 · DART 뷰어 ·
+한경컨센서스)은 robots 와 무관하게 받지 않는다. 파일 하나 상한 `웹받기상한MB`, 페이지 하나에서 받는 PDF 상한 `웹받기최대`. 첫 바이트가 `%PDF`
+가 아니면 버린다. PDF 주소면 그 파일을, HTML 페이지면 그 페이지의 PDF 고리 가운데 재무기준일 분기 표지(예: 2Q26 · 2026년 2분기)가 이름이나
+고리 글에 든 것만 받는다. 표지 든 고리가 없으면 고리 목록만 찍고 받지 않는다. 받은 자료는 `웹자료[]`(출처 · robots 판정 · 해시)로 남고
+`받기` 를 다시 돌려도 지워지지 않는다.
+주소와 고리는 표준 방식으로 인코딩해 연다(한글 · 빈칸 · 대괄호 · 따옴표). 넘김(3xx)은 같은 호스트(하위 이름 포함, 포트 무관) 안에서만
+따라가고 넘긴 곳마다 쓰지 않는 곳 · robots 를 다시 본다. 다른 호스트로 넘기면 받지 않고 그 주소를 직접 주게 한다(2026-12-03 에스원 9차 12번).
 """
 from __future__ import annotations
 
@@ -36,6 +47,10 @@ sys.path.insert(0, 여기)
 
 형식 = "IR묶음/1"
 전문최소글자 = 12000          # 한 시간 남짓한 실적 콜의 전사는 3만 자 안팎 — 1만 2천 자 밑은 요약이나 발췌로 본다
+사용자에이전트 = "DCF-research/1.0 (ADDER kit; IR material fetch)"
+웹받기상한MB = 20            # 파일 하나 상한(키트 규칙: 큰 파일을 내려받지 않는다)
+웹받기최대 = 3               # IR 페이지 하나에서 받는 PDF 수 상한
+안쓰는곳 = ("naver.com", "naver.net", "yahoo.com", "dart.fss.or.kr", "consensus.hankyung.com", "nasdaq.com")   # 키트가 쓰지 않는 곳(리포트출처.md 「쓰지 않는 곳」 · 공통 규칙)
 질의표지 = (r"\bOperator\b", r"question[- ]and[- ]answer", r"\bQ&A\b", r"\bAnalyst\b", r"질의응답", r"애널리스트", r"질문")
 
 
@@ -199,28 +214,45 @@ def 국내받기(회차, F, T, 판):
         판["경보"].append("dart_기업개황.json 의 고유번호가 없다 — dart_fetch.py 를 먼저 돌린다")
         return
     import dart_fetch as DF                                    # noqa: PLC0415
-    시작 = (datetime.date.fromisoformat(F) - datetime.timedelta(days=100)).strftime("%Y%m%d")
+    # 결함 36(다). 조회 창은 재무기준일 100일 앞과 평가기준일 1년 앞 가운데 이른 날부터. 1년에 기업설명회 · 잠정실적 공시가 0건이면
+    #   그 자체가 「IR 행사 없음」 의 공시 근거다(KIND 공정공시 「기업설명회(IR)개최」 · 「영업(잠정)실적(공정공시)」 은 OpenDART 거래소공시 I 로 온다)
+    시작일 = min(datetime.date.fromisoformat(F) - datetime.timedelta(days=100), datetime.date.fromisoformat(T) - datetime.timedelta(days=365))
+    시작 = 시작일.strftime("%Y%m%d")
     끝 = datetime.date.fromisoformat(T).strftime("%Y%m%d")
     줄 = []
+    조회 = {"시작": 시작일.isoformat(), "끝": T, "종류": ["I", "E"], "실패": [], "건수": 0, "출처": "OpenDART list.json"}
     for 종류 in ("I", "E"):
         try:
             j = DF._get("list.json", corp_code=고유, bgn_de=시작, end_de=끝, pblntf_ty=종류, page_no=1, page_count=100).json()
         except Exception as e:                                # noqa: BLE001
             판["경보"].append("DART list.json(%s) 실패 — %s" % (종류, e))
+            조회["실패"].append(종류)
             continue
+        if ("%s" % j.get("status", "000")) not in ("000", "013"):     # 013 = 조회된 자료 없음
+            조회["실패"].append(종류)
+            판["경보"].append("DART list.json(%s) 상태 %s %s" % (종류, j.get("status"), j.get("message", "")))
+            continue
+        if int(j.get("total_page") or 1) > 1:
+            조회["실패"].append(종류)                          # 첫 쪽만 봤다. 0건 확인으로 쓰지 않는다
         for it in j.get("list") or []:
             nm = it.get("report_nm") or ""
             if re.search(r"잠정\)?실적|기업설명회|IR\)?\s*개최|실적발표", nm):
                 줄.append({"보고서": nm.strip(), "접수일": it.get("rcept_dt"), "접수번호": it.get("rcept_no"),
                           "주소": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%s" % it.get("rcept_no")})
+    조회["건수"] = len(줄)
+    판["IR공시조회"] = 조회
     줄.sort(key=lambda x: x["접수일"] or "")
     f = F.replace("-", "")
     이번 = [x for x in 줄 if (x["접수일"] or "") > f]
     판["실적묶음"].append({"분기": "이번", "공시": 이번, "첨부": []})
     판["실적묶음"].append({"분기": "직전", "공시": [x for x in 줄 if (x["접수일"] or "") <= f], "첨부": []})
-    if not 이번:
+    if not 줄 and not 조회["실패"]:
+        판["안내"].append("%s ~ %s OpenDART 거래소 · 기타공시에 잠정실적 · 기업설명회 공시가 0건이다. 컨퍼런스콜 · IR 행사가 없는 회사면 "
+                         "`해당없음 --까닭` 에 이 조회(기간 · 0건)를 출처로 적는다" % (시작일.isoformat(), T))
+    if not 이번 and (줄 or 조회["실패"]):
         판["경보"].append("재무기준일 뒤 잠정실적 · 기업설명회 공시가 없다 — 회사 IR 페이지 · KIND 의 실적 발표자료를 본선이 받아 `읽음` 메모에 적는다")
-    판["안내"].append("국내 실적 발표자료(기업설명회 첨부 PDF)는 KIND · 회사 IR 페이지에 있다 — 받아 `_raw/IR/<재무기준일>/` 에 두고 `읽음` 으로 적는다")
+    판["안내"].append("국내 실적 발표자료(기업설명회 첨부 PDF)는 KIND · 회사 IR 페이지에 있다. 회사 IR 페이지 주소로 "
+                     "`IR묶음.py 웹받기 --주소 <IR 페이지 또는 PDF>` 를 돌리면 robots 를 확인하고 `_raw/IR/<재무기준일>/` 에 받는다. 읽고 `읽음` 으로 적는다")
 
 
 def 받기(가정경로):
@@ -228,7 +260,7 @@ def 받기(가정경로):
     회차, p = 자리(가정경로)
     옛 = _읽기(p) or {}
     판 = {"형식": 형식, "시장": 시장(회차), "재무기준일": F, "평가기준일": T, "조회일": datetime.date.today().isoformat(),
-         "실적묶음": [], "콜전사": 옛.get("콜전사") or [], "읽음": 옛.get("읽음") or [], "경보": [], "안내": []}
+         "실적묶음": [], "콜전사": 옛.get("콜전사") or [], "읽음": 옛.get("읽음") or [], "웹자료": 옛.get("웹자료") or [], "경보": [], "안내": []}
     if 판["시장"] == "US":
         미국받기(회차, F, T, 판)
     elif 판["시장"] == "KR":
@@ -240,6 +272,273 @@ def 받기(가정경로):
                          "`IR묶음.py 전사 --파일 … --출처 …` 로 넣는다(요약 · 기사 · 검색 요약은 전문이 아니다). 콜이 없으면 `해당없음 --까닭`")
     _쓰기(p, 판)
     return 판
+
+
+def 분기표지(F):
+    """재무기준일에서 그 분기 발표자료 이름에 흔히 붙는 표지 정규식(2Q26 · 2Q 2026 · 2026년 2분기 · 26년 2분기 · 1H26 · 2026 반기)."""
+    d = datetime.date.fromisoformat(F)
+    y, q = d.year, (d.month - 1) // 3 + 1
+    yy = y % 100
+    # 11차 제일 11번: 「1Q26_IR.pdf」 처럼 밑줄이 붙으면 \b 가 서지 않아 표지를 못 물었다. 뒤에 숫자만 없으면 된다
+    조각 = [r"%dQ\s*'?(%d|%02d)(?!\d)" % (q, y, yy), r"(%d|%02d)\s*[.\-_]?\s*%dQ" % (y, yy, q), r"(%d|%02d)\s*년\s*%d\s*분기" % (y, yy, q),
+           r"Q%d\s*'?(%d|%02d)" % (q, y, yy)]
+    if q == 2:
+        조각 += [r"1H\s*'?(%d|%02d)(?!\d)" % (y, yy), r"(%d|%02d)\s*년?\s*(상)?반기" % (y, yy)]
+    if q == 4:
+        조각 += [r"4Q\s*'?(%d|%02d)" % (y, yy), r"FY\s*'?(%d|%02d)" % (y, yy), r"(%d|%02d)\s*년\s*(연간|결산)" % (y, yy)]
+    return re.compile("|".join("(?:%s)" % x for x in 조각), re.I)
+
+
+def 직전분기말(F):
+    """재무기준일 F 의 바로 앞 분기말(2026-06-30 이면 2026-03-31)."""
+    d = datetime.date.fromisoformat(F)
+    q = (d.month - 1) // 3 + 1
+    y, q = (d.year, q - 1) if q > 1 else (d.year - 1, 4)
+    끝 = datetime.date(y, q * 3, 1)
+    다음 = datetime.date(y + (끝.month == 12), 끝.month % 12 + 1, 1)
+    return (다음 - datetime.timedelta(days=1)).isoformat()
+
+
+def 파일분기(F, 이름, 본문=""):
+    """받은 자료가 어느 분기 것인가. 돌려주는 것: 「이번」 · 「직전」 · 「모름」. 파일 이름 · 고리 글의 분기 표지를 먼저 보고, 없으면 본문 앞쪽에서
+    두 분기 표지가 걸린 수를 견준다(2026-12-03 제일기획 11차 11번: `--분기 직전` 으로 이번 분기 발표자료를 받아 「직전」 딱지가 붙었다)."""
+    이번, 직전 = 분기표지(F), 분기표지(직전분기말(F))
+    a, b = bool(이번.search(이름 or "")), bool(직전.search(이름 or ""))
+    if a != b:
+        return "이번" if a else "직전"
+    앞 = (본문 or "")[:3000]
+    na, nb = len(이번.findall(앞)), len(직전.findall(앞))
+    if na != nb:
+        return "이번" if na > nb else "직전"
+    return "모름"
+
+
+def _안쓰는곳인가(호스트):
+    h = (호스트 or "").lower()
+    return next((x for x in 안쓰는곳 if h == x or h.endswith("." + x)), None)
+
+
+def _주소다듬기(주소):
+    """주소를 표준 꼴로 인코딩한다(2026-12-03 에스원 9차 12번: IR 페이지의 PDF 고리에 한글 · 빈칸 · 대괄호 · 따옴표가 그대로 있어 InvalidURL).
+    경로 · 질의의 예약 밖 글자만 %인코딩하고 이미 인코딩된 %XX 는 그대로 둔다. 한글 호스트는 IDNA 로. 조각(#)은 버린다."""
+    import urllib.parse as up                                  # noqa: PLC0415
+    u = up.urlsplit((주소 or "").strip())
+    호스트 = u.hostname or ""
+    try:
+        호스트.encode("ascii")
+    except UnicodeEncodeError:
+        호스트 = 호스트.encode("idna").decode("ascii")
+    if ":" in 호스트:
+        호스트 = "[%s]" % 호스트
+    넷 = 호스트 + (":%d" % u.port if u.port else "")
+
+    def _q(x, 안전):
+        y = up.quote(x, safe=안전)
+        return re.sub(r"%(?![0-9A-Fa-f]{2})", "%25", y)
+    경로 = _q(u.path, "/%:@!$&()*+,;=-._~")
+    질의 = _q(u.query, "=&%/:@!$()*+,;?-._~")
+    return up.urlunsplit((u.scheme, 넷, 경로, 질의, ""))
+
+
+def _같은호스트(갑, 을):
+    """넘김을 따라가도 되는 호스트인가. 포트는 보지 않는다. 같은 호스트이거나 한쪽이 다른 쪽(앞 www. 뗀 것)의 하위 이름이면 같다
+    (예: s1.co.kr 에서 invest.s1.co.kr:1447). 그 밖의 호스트로 넘기면 따라가지 않고 그 주소를 --주소 로 직접 주게 한다."""
+    a = (갑 or "").lower().rstrip(".")
+    b = (을 or "").lower().rstrip(".")
+    a = a[4:] if a.startswith("www.") else a
+    b = b[4:] if b.startswith("www.") else b
+    return bool(a and b) and (a == b or a.endswith("." + b) or b.endswith("." + a))
+
+
+def _열기(주소, timeout):
+    """한 번 연다. 넘김(3xx)은 따라가지 않고 HTTPError 로 돌려준다(넘김마다 호스트 · robots 를 다시 보기 위해). 시험에서 이 함수를 바꿔 끼운다."""
+    import urllib.request as ur                                # noqa: PLC0415
+
+    class 안넘김(ur.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):                   # noqa: ANN002, ANN003
+            return None
+    return ur.build_opener(안넘김).open(ur.Request(주소, headers={"User-Agent": 사용자에이전트}), timeout=timeout)
+
+
+넘김최대 = 5                  # 넘김(3xx)을 따라가는 횟수 상한
+
+
+def _넘김주소(e, 지금):
+    """3xx 응답의 Location 을 절대 주소로 바꿔 인코딩한다. 헤더가 latin-1 로 풀린 UTF-8 이면 되돌린다."""
+    import urllib.parse as up                                  # noqa: PLC0415
+    loc = (e.headers.get("Location") or e.headers.get("URI") or "") if e.headers is not None else ""
+    try:
+        loc = loc.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    return _주소다듬기(up.urljoin(지금, loc)) if loc else ""
+
+
+def robots판정(주소):
+    """돌려주는 것: (허용 bool, 글). robots.txt 를 읽어 이 도구의 사용자 에이전트로 그 경로를 받아도 되는지. 401 · 403 은 전부 금지, 그 밖의 4xx(없음)는 허용,
+    망 오류 · 5xx 는 「확인 못 함」 으로 받지 않는다. robots.txt 자체의 넘김은 같은 호스트 안에서만 따라간다."""
+    import urllib.parse as up                                  # noqa: PLC0415
+    import urllib.error as ue                                  # noqa: PLC0415
+    from urllib import robotparser                             # noqa: PLC0415
+    주소 = _주소다듬기(주소)
+    u = up.urlsplit(주소)
+    로봇 = "%s://%s/robots.txt" % (u.scheme, u.netloc)
+    rp = robotparser.RobotFileParser()
+    try:
+        for _ in range(넘김최대 + 1):
+            try:
+                r = _열기(로봇, 20)
+                break
+            except ue.HTTPError as e:
+                if e.code in (301, 302, 303, 307, 308):
+                    다음 = _넘김주소(e, 로봇)
+                    if not 다음 or not _같은호스트(u.hostname, up.urlsplit(다음).hostname):
+                        return False, "robots.txt 가 다른 호스트로 넘김(%s · 받지 않음)" % (다음 or "주소 없음")
+                    로봇 = 다음
+                    continue
+                raise
+        else:
+            return False, "robots.txt 넘김이 %d번을 넘음(받지 않음)" % 넘김최대
+        rp.parse(r.read().decode("utf-8", "ignore").splitlines())
+    except ue.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "robots.txt %d(전부 금지로 읽음)" % e.code
+        if 400 <= e.code < 500:
+            return True, "robots.txt 없음(%d) · 금지 없음" % e.code
+        return False, "robots.txt 응답 %d(확인 못 함 · 받지 않음)" % e.code
+    except Exception as e:                                     # noqa: BLE001
+        return False, "robots.txt 를 읽지 못함(%s · 받지 않음)" % type(e).__name__
+    ok = rp.can_fetch(사용자에이전트, 주소)
+    return ok, "robots.txt %s" % ("금지 없음" if ok else "이 경로 금지")
+
+
+def _받기한번(주소, 상한MB, 로봇글=None):
+    """돌려주는 것: (바이트, 내용종류, 마지막 주소, robots 글). 상한을 넘으면 멈춘다. 주소는 인코딩해 연다.
+    넘김(3xx)은 넘김최대 번까지 따라가되 넘긴 곳마다 쓰지 않는 곳 · 같은 호스트 · robots 를 다시 본다(2026-12-03 에스원 9차 12번:
+    s1.co.kr 이 invest.s1.co.kr:1447 로 302). 어기면 ValueError."""
+    import urllib.parse as up                                  # noqa: PLC0415
+    import urllib.error as ue                                  # noqa: PLC0415
+    지금 = _주소다듬기(주소)
+    처음호스트 = up.urlsplit(지금).hostname
+    for _ in range(넘김최대 + 1):
+        try:
+            r = _열기(지금, 60)
+            break
+        except ue.HTTPError as e:
+            if e.code not in (301, 302, 303, 307, 308):
+                raise
+            다음 = _넘김주소(e, 지금)
+            nu = up.urlsplit(다음) if 다음 else None
+            if not nu or nu.scheme not in ("http", "https") or not nu.netloc:
+                raise ValueError("넘김 주소가 http(s) 가 아님(%s)" % (다음 or "없음"))
+            if _안쓰는곳인가(nu.hostname):
+                raise ValueError("넘김 곳이 키트가 쓰지 않는 곳(%s)" % 다음)
+            if not _같은호스트(처음호스트, nu.hostname):
+                raise ValueError("다른 호스트로 넘김(%s). 그 주소를 --주소 로 직접 준다" % 다음)
+            ok, 글 = robots판정(다음)
+            if not ok:
+                raise ValueError("넘김 곳 %s (%s)" % (글, 다음))
+            로봇글 = "%s · 넘김 %s %s" % (로봇글, nu.netloc, 글) if 로봇글 else 글
+            지금 = 다음
+    else:
+        raise ValueError("넘김이 %d번을 넘음" % 넘김최대)
+    길이 = r.headers.get("Content-Length")
+    if 길이 and 길이.isdigit() and int(길이) > 상한MB * 1024 * 1024:
+        raise ValueError("파일 %.1fMB > 상한 %dMB" % (int(길이) / 1048576, 상한MB))
+    b = r.read(상한MB * 1024 * 1024 + 1)
+    if len(b) > 상한MB * 1024 * 1024:
+        raise ValueError("파일이 상한 %dMB 를 넘음" % 상한MB)
+    return b, (r.headers.get("Content-Type") or "").lower(), 지금, 로봇글
+
+
+def 웹받기(가정경로, 주소, 분기="이번", 상한MB=웹받기상한MB, 최대=웹받기최대):
+    """회사 공개 IR 페이지(또는 PDF 주소)에서 실적 발표자료 PDF 를 받는다. 돌려주는 것: (받은 칸 목록, 알림 목록)."""
+    import urllib.parse as up                                  # noqa: PLC0415
+    F, _ = 날짜들(가정경로)
+    회차, p = 자리(가정경로)
+    판 = _읽기(p) or 받기(가정경로)
+    알림, 받은 = [], []
+    u = up.urlsplit(주소)
+    if u.scheme not in ("http", "https") or not u.netloc:
+        return [], ["주소가 http(s) 가 아니다: %s" % 주소]
+    걸린 = _안쓰는곳인가(u.hostname)
+    if 걸린:
+        return [], ["%s 는 키트가 쓰지 않는 곳이다(%s). 회사 자체 IR 페이지 주소를 준다" % (u.hostname, 걸린)]
+    ok, 글 = robots판정(주소)
+    if not ok:
+        return [], ["받지 않음: %s (%s)" % (글, 주소)]
+    try:
+        b, 종류, 주소, 글 = _받기한번(주소, 상한MB, 글)
+    except Exception as e:                                     # noqa: BLE001
+        return [], ["받기 실패(%s%s): %s" % (type(e).__name__, (" · %s" % e) if isinstance(e, ValueError) else "", 주소)]
+    u = up.urlsplit(주소)                                     # 넘김 뒤 주소(고리를 이 주소 기준으로 푼다)
+    고리들 = []
+    if b[:4] == b"%PDF":
+        고리들 = [(주소, os.path.basename(up.unquote(u.path)) or "자료.pdf", b, 글)]
+    else:
+        본문 = b.decode("utf-8", "ignore")
+        표지 = 분기표지(F if 분기 == "이번" else 직전분기말(F))      # 11차 제일 11번: 직전이면 직전 분기 표지로 고리를 고른다
+        후보 = []
+        for m in re.finditer(r'(?is)<a\b[^>]*?href\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))[^>]*>(.*?)</a>', 본문):   # 따옴표 종류별(고리 안의 다른 따옴표를 끝으로 읽지 않게)
+            href, 고리글 = (m.group(1) or m.group(2) or m.group(3) or "").strip(), _글로(m.group(4))
+            절대 = _주소다듬기(up.urljoin(주소, _html.unescape(href)))
+            if not re.search(r"(?i)\.pdf(\?|$)|download|file", 절대):
+                continue
+            후보.append((절대, 고리글))
+        맞음 = [(x, t) for x, t in 후보 if 표지.search(t) or 표지.search(up.unquote(x))]
+        if not 맞음:
+            return [], ["PDF 를 받지 않음: 페이지의 고리 %d개 가운데 재무기준일 분기 표지(%s)가 든 것이 없다. 받을 PDF 주소를 --주소 로 준다. 고리: %s"
+                        % (len(후보), F, " / ".join("%s(%s)" % (t[:30], x) for x, t in 후보[:8]) or "없음")]
+        for x, t in 맞음[:최대]:
+            xu = up.urlsplit(x)
+            if _안쓰는곳인가(xu.hostname):
+                알림.append("건너뜀(쓰지 않는 곳): %s" % x)
+                continue
+            ok2, 글2 = robots판정(x)                         # 고리마다 그 경로로 다시 본다(같은 호스트여도 경로 금지가 있을 수 있다)
+            if not ok2:
+                알림.append("받지 않음: %s (%s)" % (글2, x))
+                continue
+            try:
+                b2, _, x, 글2 = _받기한번(x, 상한MB, 글2)
+            except Exception as e:                             # noqa: BLE001
+                알림.append("받기 실패(%s%s): %s" % (type(e).__name__, (" · %s" % e) if isinstance(e, ValueError) else "", x))
+                continue
+            if b2[:4] != b"%PDF":
+                알림.append("PDF 가 아니라 버림(첫 바이트): %s" % x)
+                continue
+            고리들.append((x, (t or os.path.basename(up.unquote(xu.path)))[:60], b2, 글2))
+            time.sleep(1.0)
+        if len(맞음) > 최대:
+            알림.append("표지 든 고리 %d개 가운데 %d개만 받음(상한 웹받기최대)" % (len(맞음), 최대))
+    폴더 = os.path.join(회차, "_raw", "IR", F)
+    os.makedirs(폴더, exist_ok=True)
+    for x, 이름, 바, 로봇글 in 고리들:
+        해 = _해시(바)
+        안전 = re.sub(r"[^0-9A-Za-z가-힣._\-]+", "_", 이름)[:60] or "자료"
+        if not 안전.lower().endswith(".pdf"):
+            안전 += ".pdf"
+        저장 = os.path.join(폴더, "%s_웹_%s_%s" % (분기, 해[:8], 안전))
+        with io.open(저장, "wb") as f:
+            f.write(바)
+        try:
+            import pdf글                                        # noqa: PLC0415
+            _뽑 = pdf글.뽑기(저장)
+            본, 판정글 = _뽑.get("글") or "", _뽑.get("판정") or "본문 못 읽음"
+        except Exception:                                      # noqa: BLE001
+            본, 판정글 = "", "본문 못 읽음"
+        with io.open(저장 + ".txt", "w", encoding="utf-8") as f:
+            f.write(본 or "")
+        칸 = {"분기": 분기, "파일": os.path.relpath(저장, 회차).replace("\\", "/"), "출처": x, "받은날": datetime.date.today().isoformat(),
+             "robots": 로봇글, "해시": 해, "글자수": len(본 or ""), "글판정": 판정글, "종류": _종류(os.path.basename(x), 본 or "")}
+        # 딱지(--분기)를 파일의 분기 표지와 대조한다. 어긋나면 딱지는 사람이 준 그대로 두고 표지를 단다(점검이 경보로 올린다)
+        칸["파일분기"] = 파일분기(F, "%s %s" % (이름, up.unquote(x)), 본 or "")
+        if 칸["파일분기"] not in ("모름", 분기):
+            칸["분기어긋남"] = "딱지 「%s」 인데 파일의 분기 표지는 「%s」 분기다(재무기준일 %s)" % (분기, 칸["파일분기"], F)
+            알림.append("경보. %s: %s. 딱지가 맞는지 보고 `--분기` 를 바로 주어 다시 받는다" % (os.path.basename(저장), 칸["분기어긋남"]))
+        판["웹자료"] = [c for c in 판.get("웹자료") or [] if c.get("해시") != 해] + [칸]
+        받은.append(칸)
+    _쓰기(p, 판)
+    return 받은, 알림
 
 
 def 전사넣기(가정경로, 파일, 출처, 분기="이번"):
@@ -294,10 +593,22 @@ def 읽음(가정경로, 누가, 메모):
     _, p = 자리(가정경로)
     판 = _읽기(p) or 받기(가정경로)
     파일들 = [a["파일"] for c in 판.get("실적묶음") or [] for a in c.get("첨부") or []] + \
-           [c["파일"] for c in 판.get("콜전사") or [] if c.get("파일")]
+           [c["파일"] for c in 판.get("콜전사") or [] if c.get("파일")] + [c["파일"] for c in 판.get("웹자료") or [] if c.get("파일")]
     판["읽음"] = [x for x in 판.get("읽음") or [] if x.get("누가") != 누가] + \
                [{"누가": 누가, "날": datetime.date.today().isoformat(), "메모": 메모, "파일": 파일들}]
     _쓰기(p, 판)
+
+
+def 행사없음확인(판):
+    """국내 회사의 IR 행사가 없다는 것을 공시로 확인했나. 받기가 1년 창의 OpenDART 거래소 · 기타공시를 실패 없이 다 보았고
+    잠정실적 · 기업설명회 공시가 0건이며, 이번 분기 콜 전사가 해당없음(까닭)으로 적혔으면 참. 그때는 실적 묶음 경보를 세우지 않는다."""
+    조 = (판 or {}).get("IR공시조회") or {}
+    if 판.get("시장") != "KR" or not 조 or 조.get("실패") or 조.get("건수") != 0:
+        return False
+    if any(c.get("공시") for c in 판.get("실적묶음") or []):
+        return False
+    c = {x.get("분기"): x for x in 판.get("콜전사") or []}.get("이번") or {}
+    return c.get("상태") == "해당없음" and len(("%s" % (c.get("까닭") or "")).strip()) >= 10
 
 
 def 점검(판):
@@ -310,8 +621,14 @@ def 점검(판):
         if not 이번 or not any(a.get("글자수", 0) > 0 for c in 이번 for a in c.get("첨부") or []):
             (오류 if not any("Item 2.02" in x for x in 판.get("경보") or []) else 경보).append(
                 "재무기준일 분기의 실적 발표 묶음(보도자료 · 주주서한 · 발표자료) 원문이 회차에 없다")
-    elif 판.get("시장") == "KR" and not (이번 and 이번[0].get("공시")):
-        경보.append("재무기준일 뒤 잠정실적 · 기업설명회 공시를 찾지 못했다 — 회사 IR 자료를 받아 `읽음` 메모에 적는다")
+    elif 판.get("시장") == "KR" and not (이번 and 이번[0].get("공시")) and not 행사없음확인(판) \
+            and not any(c.get("분기") == "이번" and c.get("글자수", 0) > 0 and not c.get("분기어긋남") for c in 판.get("웹자료") or []):
+        경보.append("재무기준일 뒤 잠정실적 · 기업설명회 공시를 찾지 못했다 — 회사 IR 자료를 받아 `읽음` 메모에 적는다. "
+                    "평가기준일 앞에 받을 길이 없으면(재무기준일 = 평가기준일이면 그 분기 발표는 평가기준일 뒤다) 검토의견.R-190 에 "
+                    "받지 못한 까닭, 대신 읽은 원문(분기 · 반기보고서 본문), 직전 IR 공시의 접수번호를 적어 닫는다")
+    for w in 판.get("웹자료") or []:
+        if w.get("분기어긋남"):
+            경보.append("웹자료 %s: %s" % (os.path.basename(w.get("파일") or ""), w["분기어긋남"]))
     콜 = {c.get("분기"): c for c in 판.get("콜전사") or []}
     c = 콜.get("이번")
     if not c:
@@ -330,7 +647,9 @@ def 점검(판):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="최신 실적 IR 묶음 · 콜 전사 전문 — 받기 · 전사 · 해당없음 · 읽음 · 점검")
-    ap.add_argument("명령", choices=["받기", "전사", "해당없음", "읽음", "점검"])
+    ap.add_argument("명령", choices=["받기", "전사", "해당없음", "읽음", "점검", "웹받기"])
+    ap.add_argument("--주소", help="웹받기: 회사 공개 IR 페이지 또는 PDF 주소(사람 · 갈래가 준다)")
+    ap.add_argument("--상한MB", type=int, default=웹받기상한MB, help="웹받기: 파일 하나 상한(MB)")
     ap.add_argument("--가정", required=True)
     ap.add_argument("--파일")
     ap.add_argument("--출처")
@@ -357,7 +676,18 @@ def main(argv=None):
         print("콜 전사 %s — %s · 글자 %d · 질의응답 %s · 화자 %d%s" % (a.분기, 칸["상태"], 칸["글자수"], "있음" if 칸["질의응답표지"] else "없음",
                                                         칸["화자수"], (" · " + 칸["까닭"]) if 칸.get("까닭") else ""))
         return 0 if 칸["상태"] == "전문" else 1
+    if a.명령 == "웹받기":
+        if not a.주소:
+            ap.error("웹받기: --주소(회사 IR 페이지 또는 PDF)가 필요하다")
+        받은, 알림 = 웹받기(a.가정, a.주소, a.분기, a.상한MB)
+        for c in 받은:
+            print("받음 %s · %s · %d자 · %s · %s" % (c["파일"], c["종류"], c["글자수"], c["글판정"], c["robots"]))
+        for x in 알림:
+            print("※ " + x)
+        return 0 if 받은 else 1
     if a.명령 == "해당없음":
+        if len(("%s" % (a.까닭 or "")).strip()) < 10:
+            ap.error("해당없음: --까닭 이 필요하다(10자 이상 · 무엇을 봤나: IR 일정 화면 · 기업설명회 공시 목록 · 기간). 예: 해당없음 --가정 가정.json --까닭 \"…\" [--분기 이번|직전]")
         해당없음(a.가정, a.까닭, a.분기)
         print("콜 전사 %s — 해당없음 적음" % a.분기)
         return 0

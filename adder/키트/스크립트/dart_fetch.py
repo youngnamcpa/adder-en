@@ -64,6 +64,10 @@ def _준비():
         sys.exit(2)
 
 
+class 핵심없음(Exception):
+    """8차 회차 1번: 기업개황 또는 재무 API 셋(연결 · 별도 · 주요계정)이 모두 비었다(013 따위). 원문만 받고 끝내지 않고 멈춘다."""
+
+
 class 한도초과(Exception):
     """OpenDART 일일 한도(status 020) — 받기를 그 자리에서 멈춘다(2026-10-25 FX-C · 남은 받기는 부르는 쪽이 적는다)."""
 
@@ -124,6 +128,31 @@ def 고유번호표():
         with open(p, "wb") as f:
             f.write(바이트)
     return ET.parse(p).getroot()
+
+
+def 회사번호(값, 캐시=None):
+    """`--회사` 값을 고유번호(8자리)로 바꾼다. 8차 회차 1번: 종목코드(6자리)를 넣으면 고유번호 자리로 불러 재무 · 개황 · 앵커가 013 으로 비었는데
+    멈추지 않았다. 8자리 숫자는 그대로 쓴다. 6자리(종목코드)는 corpCode.xml(이 폴더 `_dartcache` · 공용 캐시)로 바꾼다.
+    못 바꾸면 ValueError(부르는 쪽이 분명한 오류로 멈춘다). 돌려주는 것: (고유번호, 알림 글 또는 None)"""
+    v = ("%s" % (값 or "")).strip()
+    if re.fullmatch(r"\d{8}", v):
+        return v, None
+    if not re.fullmatch(r"[0-9A-Za-z]{6}", v):
+        raise ValueError("--회사 %r 는 고유번호(8자리 숫자)도 종목코드(6자리)도 아니다. 회사명은 --찾기 로 고유번호를 찾는다" % v)
+    곳들 = [캐시 or CACHE]
+    공용 = os.environ.get("DCF_공용캐시") or os.environ.get("DCF_SHARED_CACHE") or os.path.join(os.path.expanduser("~"), ".dcf캐시")
+    곳들.append(os.path.join(공용, "원천", "_dartcache"))
+    for 곳 in 곳들:
+        if os.path.exists(os.path.join(곳, "corpCode.xml")):
+            표 = 고유번호풀기([v.upper()], 곳)
+            if v.upper() in 표:
+                c = 표[v.upper()]
+                return c, "--회사 %s 는 종목코드다. corpCode.xml(%s)로 고유번호 %s 로 바꿨다" % (v, 곳, c)
+            raise ValueError("--회사 %s 는 종목코드 꼴인데 corpCode.xml(%s)에 그 종목코드가 없다. --찾기 <회사명> 으로 고유번호를 찾아 넣는다" % (v, 곳))
+    표 = 고유번호풀기([v.upper()], 캐시)                                 # 캐시가 없으면 키가 있을 때만 받는다(고유번호풀기 규약)
+    if v.upper() in 표:
+        return 표[v.upper()], "--회사 %s 는 종목코드다. 고유번호 %s 로 바꿨다" % (v, 표[v.upper()])
+    raise ValueError("--회사 %s 는 종목코드 꼴인데 고유번호로 바꾸지 못했다(corpCode.xml 없음 · 받지 못함). --찾기 <회사명> 으로 고유번호를 찾아 넣는다" % v)
 
 
 def 고유번호풀기(종목코드들, 캐시=None):
@@ -715,7 +744,10 @@ def 원문고르기(제출, 기준일, 원문해수=6):
     """제출이력에서 받을 원문 — [(딱지, 접수번호, 보고서명)]. **관문 ③ · C1 슬롯 · A2 · A3 의 공통 입력**(S1 리뷰 S1-10).
       · 기준일 보고서(반기 · 분기 · 사업) — 같은 기간에 [기재정정]이 있으면 정정본(늦게 낸 것)
       · 최신 사업보고서 — 위와 같다
-      · 과거 사업보고서 — 하나가 당기 · 전기 두 해를 주므로 한 해 걸러 `원문해수` 개 회계연도를 덮을 만큼"""
+      · 과거 사업보고서: `원문해수` 개 회계연도의 사업보고서를 해마다 하나씩
+    2026-12-03 결함 6: 종전에는 한 보고서가 당기 · 전기 두 해를 준다고 보고 한 해 걸러 받았다. 재무제표는 그렇지만 가동률 · 생산설비 같은
+    사업의 내용 표는 당기 한 해만 적는다. 그래서 FY2022 · FY2024 가동률이 비었다. 해마다 받는다. 실측(아세아시멘트): 한 건에 약 1초 · 4MB,
+    동인원천 읽기는 한 건에 약 0.2초 늘었다"""
     연, 코드, _ = _직전보고서(기준일)
     목록 = (제출 or {}).get("list") or []
 
@@ -730,7 +762,7 @@ def 원문고르기(제출, 기준일, 원문해수=6):
         if x:
             낸.append((_보고서딱지[코드], x["rcept_no"], x.get("report_nm")))
     사업끝 = 연 if 코드 == "11011" else 연 - 1
-    for y in range(사업끝, 사업끝 - max(1, 원문해수), -2):
+    for y in range(사업끝, 사업끝 - max(1, 원문해수), -1):
         x = 최신(r"사업보고서\s*\(%d\.\d{2}\)" % y)
         if x:
             낸.append(("사업%d" % y, x["rcept_no"], x.get("report_nm")))
@@ -774,6 +806,10 @@ def 통째로(고유, 기준일, 해수=4, 원문해수=6, 결산월확인=False
         낸것.append(_쓰기("dart_기업개황.json", j))
         print("  기업개황 — %s (%s)" % (j.get("corp_name"), j.get("stock_code")))
         결산월점검(j, 결산월확인)
+    else:
+        # 8차 회차 1번: 개황이 비면 고유번호가 틀린 것이다. 제출이력 · 재무 · 앵커 · 원문으로 넘어가지 않는다
+        raise 핵심없음("기업개황이 비었다(status %s). --회사 %s 가 고유번호가 맞는지 본다(종목코드면 고유번호로 바꿔 넣는다)"
+                     % ((j or {}).get("status"), 고유))
 
     j = _get("list.json", corp_code=고유, bgn_de="%d0101" % (연 - max(해수, 원문해수 + 1)),
              end_de="%d1231" % 연, pblntf_ty="A", page_count=100).json()
@@ -802,6 +838,10 @@ def 통째로(고유, 기준일, 해수=4, 원문해수=6, 결산월확인=False
              reprt_code=코드).json()
     if _상태(j, "주요계정"):
         낸것.append(_쓰기("dart_주요계정_%d_%s.json" % (연, 코드), j))
+    if not any(os.path.basename(p).startswith(("dart_재무_", "dart_주요계정_")) for p in 낸것):
+        # 8차 회차 1번: 핵심 받기(연결 · 별도 · 주요계정)가 모두 비면 앵커 · 원문으로 넘어가지 않고 멈춘다
+        raise 핵심없음("%d년 %s(코드 %s)의 재무 API 셋(연결 · 별도 · 주요계정)이 모두 비었다. 고유번호 %s 와 재무기준일 %s 를 본다"
+                     "(보고서가 아직 제출 전이면 재무기준일을 앞 분기말로)" % (연, 이름, 코드, 고유, 기준일))
 
     # 앵커 시계열 — **몇 해를 받을지 사람이 정하지 않는다.** 규칙이 요구하는 지점
     # (부호 두 번 전환 · 최소 6개 사업연도)까지 스스로 늘어난다. 앵커받기() 주석 참조.
@@ -1387,12 +1427,55 @@ def _본체면멈춘다(뿌리):
     본체가드.본체면멈춘다(뿌리)
 
 
+def 가정메타채우기(가정경로, 개황):
+    """`--가정` 으로 통째로 받은 뒤 가정 메타의 빈 칸을 기업개황으로 채운다(2026-12-03 결함대장 5).
+    OpenDART 회사는 국내라서 국가는 KR 이다. 채우는 칸: 회사명(비었을 때) · 국가 · 종목코드(그 키가 메타에 있고 비었을 때만.
+    템플릿은 두 칸을 미리 둔다. 붓기의 메타 허용 키에도 들어 있다).
+    표시통화가 KRW 가 아니면 회사명이 비어 있는 새 템플릿일 때만 KRW · 백만원 · 원 · 환산배율 1000000 으로 바꾼다.
+    회사명이 이미 있으면 사람이 고른 통화일 수 있어 바꾸지 않고 경보만 낸다. 돌려주는 것: (바꾼 칸 목록, 경보 목록)"""
+    if not 가정경로 or not os.path.exists(가정경로) or not isinstance(개황, dict):
+        return [], []
+    with io.open(가정경로, encoding="utf-8") as f:
+        g = json.load(f)
+    m = g.get("메타")
+    if not isinstance(m, dict):
+        return [], ["가정 파일에 메타 블록이 없다. 채우지 않았다"]
+    바꾼, 경보 = [], []
+    새것 = m.get("회사명") in (None, "")
+    국가 = (m.get("국가") or "").strip().upper() if isinstance(m.get("국가"), str) else m.get("국가")
+    if not 국가 and "국가" in m:
+        m["국가"] = "KR"
+        바꾼.append("국가 KR")
+    elif 국가 and 국가 not in ("KR", "KOR", "한국", "대한민국", "KOREA", "국내"):
+        경보.append("메타.국가 %s 인데 OpenDART 회사다. 국가를 확인한다(바꾸지 않았다)" % m.get("국가"))
+    if (m.get("표시통화") or "").upper() != "KRW":
+        if 새것:
+            옛 = "%s · %s · %s" % (m.get("표시통화"), m.get("금액단위"), m.get("주당단위"))
+            m.update({"표시통화": "KRW", "금액단위": "백만원", "주당단위": "원", "환산배율": 1000000})
+            바꾼.append("표시통화 · 금액단위 · 주당단위 %s 를 KRW · 백만원 · 원 으로(템플릿 기본값)" % 옛)
+        else:
+            경보.append("메타.표시통화 %s: 국내 회사인데 원화가 아니다. 의도한 것이 아니면 KRW · 백만원 · 원 으로 고친다(바꾸지 않았다)"
+                      % m.get("표시통화"))
+    if 새것 and 개황.get("corp_name"):
+        m["회사명"] = 개황["corp_name"]
+        바꾼.append("회사명 %s" % 개황["corp_name"])
+    종 = (개황.get("stock_code") or "").strip()
+    if "종목코드" in m and not m.get("종목코드") and 종:
+        m["종목코드"] = 종
+        바꾼.append("종목코드 %s" % 종)
+    if 바꾼:
+        with io.open(가정경로, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(g, f, ensure_ascii=False, indent=1)
+            f.write("\n")
+    return 바꾼, 경보
+
+
 def main():
     _본체면멈춘다(ROOT)
     _준비()
     ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--찾기", help="회사명 부분일치로 고유번호 찾기")
-    ap.add_argument("--회사", help="고유번호(8자리)")
+    ap.add_argument("--회사", help="고유번호(8자리). 종목코드(6자리)를 주면 corpCode.xml 로 고유번호로 바꾸고, 못 바꾸면 멈춘다")
     ap.add_argument("--기준일", "--재무기준일", dest="기준일",
                     help="재무기준일 F YYYY-MM-DD — 받을 정기보고서 · 재무 · 원문 · 신고서 창의 날(평가기준일 전에 제출된 마지막 분기말). "
                          "옛 이름 --기준일 은 지금 뜻 그대로다")
@@ -1409,7 +1492,7 @@ def main():
     ap.add_argument("--과거증설", action="store_true",
                     help="앵커에서 연도별 매출·CapEx 를 뽑아 램프업의 재료로 낸다")
     ap.add_argument("--원문해수", type=int, default=6,
-                    help="통째로 받을 때 원문(사업보고서)이 덮을 회계연도 수(기본 6 — 하나가 두 해를 준다). 0 이면 기준일 · 최신만")
+                    help="통째로 받을 때 원문(사업보고서)을 받을 회계연도 수(기본 6, 해마다 하나). 0 이면 기준일 · 최신만")
     ap.add_argument("--원문없이", action="store_true", help="통째로 받을 때 공시 원문을 받지 않는다(API 만)")
     ap.add_argument("--앵커끝까지", action="store_true",
                     help="--앵커만 과 함께 — 전부 흑자 · 이익률이 고르더라도 여섯 해에서 멈추지 않고 자료가 마를 때까지(상한 --앵커상한) 받는다. "
@@ -1429,6 +1512,14 @@ def main():
     ap.add_argument("--분할회사", default=None, metavar="고유번호",
                     help="--신고서 · --신고서만 과 함께 — 분할회사 고유번호(8자리)를 사람이 준다(원문에서 찾지 않는다)")
     a = ap.parse_args()
+    if a.회사:
+        try:
+            a.회사, 알림 = 회사번호(a.회사)
+        except ValueError as e:
+            sys.stderr.write("[멈춤] %s\n" % e)
+            return 2
+        if 알림:
+            print(알림)
     if a.가정 or a.평가기준일:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import 기준일인자                                     # noqa: PLC0415
@@ -1483,7 +1574,11 @@ def main():
         return 1 if 기.get("한도초과") else 0
 
     if a.회사 and a.기준일:
-        낸것 = 통째로(a.회사, a.기준일, a.해수, a.원문해수, a.결산월확인, not a.원문없이, 평가기준일=a.평가기준일)
+        try:
+            낸것 = 통째로(a.회사, a.기준일, a.해수, a.원문해수, a.결산월확인, not a.원문없이, 평가기준일=a.평가기준일)
+        except 핵심없음 as e:
+            sys.stderr.write("[멈춤] %s. 원문 · 앵커는 받지 않았다\n" % e)
+            return 3
         print("\n받은 파일 %d개" % len(낸것))
         if a.신고서:
             기 = 신고서받기(a.회사, a.기준일, a.분할회사, 평가기준일=a.평가기준일)
@@ -1499,6 +1594,16 @@ def main():
                                                            " · 한도 초과로 멈춤(남은 받기 `_raw/%s`)" % _수시.남은파일 if r["한도초과"] else ""))
             _수시._쓰기(os.path.join(RAW, _수시.출력파일), _수시.짓기(RAW, 수시끝, None,
                                                                   a.기준일 if (a.평가기준일 and a.평가기준일 != a.기준일) else None))   # F 를 넘겨야 (F, T] 「사이」 표지가 선다(날짜 둘)
+        if a.가정:
+            try:
+                개황 = json.load(io.open(os.path.join(RAW, "dart_기업개황.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                개황 = None
+            바꾼, 경보 = 가정메타채우기(a.가정, 개황)
+            if 바꾼:
+                print("가정 메타를 채웠다(%s): %s" % (a.가정, " · ".join(바꾼)))
+            for x in 경보:
+                print("[가정 메타 경보] " + x)
         print("※ 주석(리스·이자비용 단독·성격별 비용·이연법인세·결손금)은 재무제표 API 에 없고 원문에 있다 — "
               "기준일 보고서와 사업보고서 원문을 함께 받았다(`_raw/반기` · `_raw/사업YYYY`). 다른 보고서는 --원문 으로.")
         return 0

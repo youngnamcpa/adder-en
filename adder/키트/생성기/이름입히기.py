@@ -626,8 +626,15 @@ def 이름칸_명세(명세):
     번호2sid = {s["이름"].split(".")[0].strip(): sid for sid, s in 시트.items() if s.get("이름")}
     줄 = {r["id"]: r for s in 시트.values() for r in s["행"]}
     낸 = OrderedDict()
+    말 = 명세.get("자리글") or {}      # 다른 언어로 입힌 명세: 기본 이름의 머리(매출 구분 · 경비 · 기타)도 그 언어다(배치_납품.라벨입히기)
     for 블록, 열쇠, 자리글, 곳들 in 이름자리:
         칸들 = 낸.setdefault(블록, OrderedDict()).setdefault(열쇠, [])
+        기타 = 자리글 == "기타"
+        자리글들 = [자리글]
+        for 옛, 새 in 말.items():
+            if 자리글 == 옛 or 자리글.startswith(옛 + " "):
+                자리글들.insert(0, 새 + 자리글[len(옛):])      # 입힌 말 먼저, 사전에 없어 한국어로 남은 줄은 한국어 머리로
+                break
         for 시, 번들 in 곳들:
             sid = 번호2sid.get(시)
             이름열 = next((c for c in 시트[sid]["열"] if c["종류"] == "이름"), None) if sid else None
@@ -638,14 +645,10 @@ def 이름칸_명세(명세):
                 if not 한 or "f" in 한 or "t" in 한 or not isinstance(한.get("v"), str):
                     continue
                 글 = 한["v"]
-                if 자리글 == "기타":
-                    if not 글.startswith("기타"):
-                        continue
-                    틀 = "{이름}" + 글[len("기타"):]
-                elif 자리글 in 글:
-                    틀 = 글.replace(자리글, "{이름}")
-                else:
+                자리 = next((a for a in 자리글들 if (글.startswith(a) if 기타 else a in 글)), None)
+                if 자리 is None:
                     continue
+                틀 = ("{이름}" + 글[len(자리):]) if 기타 else 글.replace(자리, "{이름}")
                 칸들.append([sid, "%s%d" % (이름열["옛"], 번), 틀, "채움"])
     return 낸
 

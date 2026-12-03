@@ -89,6 +89,20 @@ def 버전맞물림(뿌리=ROOT):
         if os.path.exists(pv_up):
             pv = pv_up
     vv = os.path.join(뿌리, "버전.json")
+    kv = os.path.join(뿌리, "키트펴기.json")
+    if os.path.exists(kv):
+        # 1.1.22 — 키트펴기로 편(또는 --갱신 한) 작업 폴더는 매니페스트를 싣지 않는다(`키트펴기.뺄폴더` 의 .claude-plugin). 그 폴더에 남은
+        #   plugin.json 은 예전에 폴더째 복사한 옛 판의 찌꺼기라 판을 말하지 않는다(회차 실측 — 1.0.0 이 남아 ㊽ 이 닫을 길 없이 섰다).
+        #   대신 키트펴기가 적은 판과 `버전.json` 을 맞댄다
+        try:
+            k = json.load(io.open(kv, encoding="utf-8")).get("판")
+            v = json.load(io.open(vv, encoding="utf-8")).get("ADDER") if os.path.exists(vv) else None
+        except (OSError, ValueError) as e:
+            return [{"파일": "키트펴기.json", "줄": 0, "도구": "-", "종류": "③", "말": "키트펴기 · 버전 파일을 읽지 못했다(%s)" % type(e).__name__, "글": ""}]
+        if k != v:
+            return [{"파일": "키트펴기.json", "줄": 0, "도구": "-", "종류": "③",
+                     "말": "키트펴기 판 %s ≠ 버전.json ADDER %s — `키트펴기.py --갱신` 으로 다시 편다" % (k, v), "글": ""}]
+        return []
     if not os.path.exists(pv) or not os.path.exists(vv):
         return []
     try:

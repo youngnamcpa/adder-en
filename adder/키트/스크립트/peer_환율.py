@@ -25,7 +25,7 @@ import requests
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PEER = os.path.join(ROOT, "_raw", "peers")
-H = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+H = {"User-Agent": "DCF-research/1.0", "Accept": "application/json"}
 # **JPY 만 100단위 고시다.** CNY 를 100으로 나누면 위안이 0.0015 USD 가 되어
 # 중국 회사의 D/E 가 통째로 어긋난다(실측으로 잡았다). 종목 정보로 매번 다시 확인한다.
 단위100 = {"FX_JPYKRW"}

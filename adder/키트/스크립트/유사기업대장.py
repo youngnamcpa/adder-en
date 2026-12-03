@@ -114,6 +114,12 @@ def 창판정(경로, 기준일):
     return True, ""
 
 
+# 2026-12-03 결함대장 22. 국내 주봉은 창구가 바뀌어도(naver · 공식 시세 창구) 주의 끝 날 라벨이다. 라벨에 창구 이름을 박지 않는다.
+#   옛 대장의 「naver주봉(금요일라벨)」 은 읽을 때 같은 라벨로 본다(섞임 오경보 방지)
+금요일라벨 = "국내주봉(주끝라벨)"
+옛라벨 = {"naver주봉(금요일라벨)": 금요일라벨}
+
+
 def _주봉창구(peer, 기준일=None):
     """주봉 라벨의 **요일**로 창구를 가른다 — 접두(wk_)는 두 창구가 같이 쓴다.
 
@@ -132,11 +138,11 @@ def _주봉창구(peer, 기준일=None):
                 if 요일 and sum(1 for x in 요일 if x == 0) > len(요일) / 2:
                     창구.add("yahoo주봉(월요일라벨)")
                 elif 요일:
-                    창구.add("naver주봉(금요일라벨)")
+                    창구.add(금요일라벨)
             except Exception:
                 pass
         if f.startswith("sise_") and "_week_" in f:
-            창구.add("naver주봉(금요일라벨)")
+            창구.add(금요일라벨)
     return sorted(창구)
 
 
@@ -292,12 +298,12 @@ def 꺼내기(a):
         전제 = json.load(io.open(전제경로, encoding="utf-8"))
         창구들 = set()
         for x in 전제.get("수집", []):
-            창구들 |= set(x.get("주봉창구") or [])
+            창구들 |= {옛라벨.get(c, c) for c in (x.get("주봉창구") or [])}
         기준일들 = sorted({x.get("기준일") or "미기재" for x in 전제.get("수집", [])})
         print("전제 — 주봉창구 %s · 수집 이력 %d건 · 기준일 %s"
               % (sorted(창구들) or "기록 없음", len(전제.get("수집", [])), ",".join(기준일들)))
         if len(창구들) > 1:
-            print("★ 주봉 창구가 섞여 있습니다(naver 금요일 라벨 vs Yahoo 월요일 라벨) — "
+            print("★ 주봉 창구가 섞여 있습니다(국내 주끝 라벨 vs Yahoo 월요일 라벨) — "
                   "한 회귀에 섞으면 주 키가 안 겹쳐 표본이 0 이 됩니다. 한 창구만 쓰십시오.")
         if not a.기준일 and (len(기준일들) > 1 or "미기재" in 기준일들):
             print("★ 이 칸에는 기준일이 다르거나 미기재인 수집이 있습니다 — --기준일 을 주면 옛 창을 거릅니다")

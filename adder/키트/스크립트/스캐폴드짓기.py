@@ -6,13 +6,18 @@
 그 가정으로 **짓는** 것이다 — 열 ID 가 기간 ID(FY2025A · 1H26A · 2H26E · FY2027E · TV)이고 안 쓰는 열이 없다.
 붓기 · 대조는 가정의 기간으로 지은 스캐폴드(좌표 지도의 「기간」 = `기간축(가정)`)에서만 돈다.
 
-  python 스크립트/스캐폴드짓기.py 가정.json [낼 폴더]
+  python 스크립트/스캐폴드짓기.py 가정.json [낼 폴더] [--언어 ko|en]
       낼 폴더(안 주면 가정 파일이 있는 폴더)에 `DCF_워크북_스캐폴드.xlsx` · `DCF_워크북_좌표지도.json` 을 낸다(있으면 덮는다)
   python 스크립트/붓기.py <낼 폴더>/DCF_워크북_스캐폴드.xlsx 가정.json 출력.xlsx      # 그 다음
 
+`--언어 ko|en`(기본 ko): 맨 앞 「0. 요약」(영어판 「0. Summary」)의 시트 이름과 머리글을 그 언어로 짓는다(`templates/<언어>/요약시트.json`).
+깃발을 안 주면 환경 변수 `DCF_언어`(bash 는 `DCF_LANG`)를 읽고, 그것도 없으면 ko 다. 지은 언어는 좌표 지도의 「언어」에 실리고 붓기가 그것을 따른다.
+가정 파일에는 언어 키가 없다(같은 가정으로 한국어판 · 영어판을 따로 짓는다).
+
 하는 일 — 생성기(`키트에넣기.py --납품 --기간 … --곳 <낼 폴더>`)를 부른다: 줄 명세를 납품 배치 · 표준 서식으로 짓고, 좌표 지도에
 이름칸 · 단위종류 · 줄이름지문 · 명세 지문 · 구조 지문 · 배치 표지를 싣고(짓기가 바로 낸다), 키트의 `좌표.py --확인`(짝)을 돌린다.
-생성기는 ① 환경 변수 `DCF_생성기` ② 키트 안의 `생성기/` ③ 키트 곁의 `생성기/` 차례로 찾는다.
+생성기는 ① 환경 변수 `DCF_생성기`(bash 는 `DCF_GENERATOR`) ② 키트 안의 `생성기/` ③ 키트 곁의 `생성기/` 차례로 찾는다.
+키트는 생성기를 `생성기/` 에 싣고 `키트펴기.py` 가 작업 폴더에 함께 편다. 생성기는 openpyxl 만 쓴다(엑셀이 없어도 짓는다).
 
 **기간과 구조를 넘긴다** (W3b) — 생성기에 스키마 v13 의 가정을 통째로 넘긴다. 생성기는 `기간` 으로 열을, `구조` 로 줄을 짓고
 (구조에 따라 갈리는 줄이 명세에 설 때부터 — W5a~), 좌표 지도에 **구조 지문**(기간 · 구조 · 명세 지문의 해시)을 싣는다. 붓기 · 대조는
@@ -37,6 +42,8 @@ from 기간축 import 기간축, 기간축오류  # noqa: E402
 
 환경변수 = "DCF_생성기"
 환경변수_영문 = "DCF_GENERATOR"            # S10-20 — bash 는 한글 이름의 환경 변수를 export 하지 못한다
+언어들 = ("ko", "en")
+언어환경변수 = ("DCF_언어", "DCF_LANG")      # --언어 를 안 줬을 때 읽는다(회차실행처럼 깃발을 넘기지 않는 길에서 영어판을 지을 때)
 넘기는키 = ("결산월", "실적연도수", "상세추정연수", "수렴연수", "표기")      # 생성기(기간열.기간키)가 받는 것 — 평가기준일은 따로
 
 
@@ -55,7 +62,12 @@ def 생성기곳():
     for 곳 in 후보:
         if 곳 and os.path.isfile(os.path.join(곳, "키트에넣기.py")):
             return os.path.abspath(곳)
-    raise 짓기오류("생성기를 못 찾았습니다 — 환경 변수 %s, 키트 안의 생성기/, 키트 곁의 생성기/ 어디에도 키트에넣기.py 가 없습니다" % 환경변수, 2)
+    raise 짓기오류("생성기를 못 찾았습니다. 환경 변수 %s(%s), 키트 안의 생성기/, 키트 곁의 생성기/ 어디에도 키트에넣기.py 가 없습니다.\n"
+                "  찾아본 키트 폴더: %s\n"
+                "  할 일: 생성기는 키트에 실려 있습니다(ADDER 1.1.22 뒤 판). 작업 폴더가 옛 판으로 펴졌으면 `/adder:키트갱신` 을 돌리거나\n"
+                "        `python -X utf8 <플러그인의 키트>/스크립트/키트펴기.py --낼 <작업 폴더> --갱신` 으로 생성기/ 폴더를 받으십시오.\n"
+                "        생성기를 다른 곳에 두었으면 환경 변수 %s 에 그 폴더(키트에넣기.py 가 든 곳)를 적으십시오"
+                % (환경변수, 환경변수_영문, 뿌리, 환경변수_영문), 2)
 
 
 def 가정의기간(가정):
@@ -81,10 +93,22 @@ def 가정의기간(가정):
     return 넘길, 축
 
 
-def 짓기(가정, 곳, 조용히=True):
+def 언어정하기(언어=None):
+    """깃발의 언어, 없으면 환경 변수, 그것도 없으면 ko. 모르는 언어면 짓기오류(rc 2)."""
+    for 값 in [언어] + [os.environ.get(k) for k in 언어환경변수]:
+        if 값:
+            값 = ("%s" % 값).strip().lower()
+            if 값 not in 언어들:
+                raise 짓기오류("언어는 %s 가운데 하나입니다: %r" % (" · ".join(언어들), 값), 2)
+            return 값
+    return "ko"
+
+
+def 짓기(가정, 곳, 조용히=True, 언어=None):
     """그 가정의 기간으로 `곳` 에 스캐폴드와 좌표 지도를 짓는다 → (스캐폴드 경로, 좌표 지도 경로, 생성기가 낸 글). 못 지으면 짓기오류.
 
-    `가정` 은 가정 사전이나 가정 파일 경로다."""
+    `가정` 은 가정 사전이나 가정 파일 경로다. `언어` 는 0. 요약의 언어(ko · en: `언어정하기`)."""
+    언어 = 언어정하기(언어)
     if isinstance(가정, str):
         try:
             with io.open(가정, "r", encoding="utf-8") as f:
@@ -100,8 +124,10 @@ def 짓기(가정, 곳, 조용히=True):
         json.dump(온가정 if 온가정 is not None else 넘길, 기간파일, ensure_ascii=False)
         기간파일.close()
         환경 = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+        if not 환경.get("기간축곳"):               # 생성기가 키트 밖(환경 변수 · 키트 곁)에 있어도 이 키트의 기간축으로 열을 짓게 한다
+            환경["기간축곳"] = os.path.join(_여기, "기간축.py")
         r = subprocess.run([sys.executable, os.path.join(생성기, "키트에넣기.py"), "--납품", "--기간", 기간파일.name,
-                            "--키트", 좌표.키트뿌리(), "--곳", 곳],
+                            "--키트", 좌표.키트뿌리(), "--곳", 곳] + ([] if 언어 == "ko" else ["--언어", 언어]),      # ko 는 생성기의 기본이다(깃발을 모르는 옛 생성기에도 짓는다)
                            cwd=생성기, capture_output=True, text=True, encoding="utf-8", errors="replace", env=환경)
     finally:
         try:
@@ -154,17 +180,26 @@ def 구조지문맞추기(지도경로, 가정):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
-    인자 = [x for x in sys.argv[1:] if not x.startswith("-")]
+    날 = sys.argv[1:]
+    언어 = None
+    if "--언어" in 날:
+        i = 날.index("--언어")
+        if i + 1 >= len(날):
+            sys.stderr.write("인자 오류: --언어 뒤에 ko 또는 en 을 적습니다\n")
+            return 2
+        언어 = 날[i + 1]
+        del 날[i:i + 2]
+    인자 = [x for x in 날 if not x.startswith("-")]
     if any(x in ("-h", "--help", "--도움") for x in sys.argv[1:]):
         print(__doc__)
         return 0
     if not 1 <= len(인자) <= 2:
-        sys.stderr.write("인자 오류 — python 스크립트/스캐폴드짓기.py 가정.json [낼 폴더]\n")
+        sys.stderr.write("인자 오류 — python 스크립트/스캐폴드짓기.py 가정.json [낼 폴더] [--언어 ko|en]\n")
         return 2
     가정경로 = 인자[0]
     곳 = 인자[1] if len(인자) > 1 else os.path.dirname(os.path.abspath(가정경로))
     try:
-        틀, 지도, 글 = 짓기(가정경로, 곳)
+        틀, 지도, 글 = 짓기(가정경로, 곳, 언어=언어)
     except 짓기오류 as e:
         sys.stderr.write("스캐폴드짓기 — %s\n" % e)
         return e.rc

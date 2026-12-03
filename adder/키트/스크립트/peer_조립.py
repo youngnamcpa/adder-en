@@ -7,8 +7,8 @@
     **회차마다 똑같이 필요한 물건이라 여기로 올린다.**
 
 읽는 것 (전부 앞 단계 도구가 남긴 것)
-    _raw/peers/sise_{종목코드}_week_*.json  회귀 창 주봉  naver_price.py --부터/--까지 · dart_peer_사슬.py
-    _raw/peers/종가_{기준일}.json           평가기준일 종가  naver_price.py --일봉
+    _raw/peers/sise_{종목코드}_week_*.json  회귀 창 주봉  dart_peer_사슬.py --단계 비싼(시세창구.py 공식 창구)
+    _raw/peers/종가_{기준일}.json           평가기준일 종가  peer_기준일종가_국내.py(시세창구.py) · dart_peer_사슬.py
     주식수.csv                              발행·자기·유통  dart_shares.py
     전체재무_추출.csv                        차입금·자본     dart_fs_all.py
     상장사_주요계정_{연도}_후보.csv           매출·이익      dart_peer_screen.py
@@ -150,16 +150,27 @@ def 읽자(p, enc="utf-8"):
 창시작 = ""          # main() 이 기준일 − 창년(또는 --부터)으로 채운다 — 이 날 앞의 주는 쓰지 않는다
 
 
+def _캐시고르기(패턴):
+    """시세 캐시 glob(곁 권리 사건 기록 `….json.사건.json` 을 뺀다 · 2026-12-03 대한유화 7차 15번). 공식 창구 모듈을 못 읽으면 같은 거름."""
+    try:
+        import 시세창구 as _창                                   # noqa: PLC0415
+        return _창.캐시고르기(패턴)
+    except ImportError:
+        return sorted(p for p in glob.glob(패턴) if not p.endswith(".사건.json"))
+
+
 def 주봉(code, 기준일):
     """창 시작 ~ 평가기준일 안의 주가 가장 많은 주봉 파일을 골라 그 창으로 자른다. 1.1.2(P10) — 종전에는 파일 전체 길이로 골라 길이가 같으면
     이름순 첫 파일(옛 창)이 골라져 기준일을 옮겨도 창 끝이 옛 기준일에 머물렀다. 창 안 주 수가 같으면 기준일에 가장 가까운 마지막 주의 파일."""
-    후보 = sorted(glob.glob(os.path.join(PEER, "sise_%s_week_*.json" % code)))
+    후보 = _캐시고르기(os.path.join(PEER, "sise_%s_week_*.json" % code))
     if not 후보:
         return None
     best, 열쇠 = None, None
     for p in 후보:
         rows = 읽자(p) or []
-        안 = [(d, v) for d, v in rows if 창시작 <= d <= 기준일]
+        if not isinstance(rows, list):                          # 2026-12-03 대한유화 7차 15번: 시세 줄이 아닌 파일은 건너뛴다
+            continue
+        안 = [(r[0], r[1]) for r in rows if isinstance(r, (list, tuple)) and len(r) >= 2 and 창시작 <= r[0] <= 기준일]
         k = (len(안), max((d for d, _v in 안), default=""))
         if 열쇠 is None or k > 열쇠:
             best, 열쇠 = 안, k
@@ -233,7 +244,7 @@ def 일봉유동성(code, 기준일):
     가장 긴 판을 쓴다. 파일이 없으면 빈 dict — 그러면 βU본값 ⑦ 의 일봉 문턱이 서지 않는다(2026-10-25 C1 규모).
     2026-10-25 FX3-b — 연속 무거래 구간(거래 정지)은 비율의 분자 · 분모에서 빼고 `정지구간` 에 적는다(원래 비율은 `무거래일비율_원`)."""
     best = None
-    for p in sorted(glob.glob(os.path.join(PEER, "vol_%s_day_*.json" % code))):
+    for p in _캐시고르기(os.path.join(PEER, "vol_%s_day_*.json" % code)):
         try:
             rows = 읽자(p)
         except (ValueError, OSError):
@@ -339,6 +350,100 @@ def 표읽기(name, key="고유번호"):
     return {r[key]: r for r in csv.DictReader(io.open(p, encoding="utf-8-sig"))}
 
 
+def _표읽기경로(p, key="고유번호"):
+    if not os.path.exists(p):
+        return {}
+    return {str(r.get(key) or "").zfill(8): r for r in csv.DictReader(io.open(p, encoding="utf-8-sig")) if r.get(key)}
+
+
+def 주요계정찾기(y, 고유들=()):
+    """해 y 의 싼 층(상장사 주요계정). 돌려주는 것: (표 {고유번호: 행}, 출처 글 목록).
+    2026-12-03 넥센타이어 6차 12번: 회차 폴더에 그해 파일이 없으면 표가 비어 매출 CAGR 이 빈칸이 됐고, C2 가 전수 2개년(약 52호출)을 다시 받았다.
+    찾는 차례(키트 캐시 규약: 회차, 공용 캐시, 네트워크): 회차 `_후보` 판, 회차 전수 판, 공용 캐시 `~/.dcf캐시/C1/` 전수 판,
+    회차 `보충_주요계정_{y}.csv`(dart_peer_screen --codes 산출 · 아래 받기). 앞 판에 없는 후보만 뒤 판으로 채운다."""
+    표, 출처 = {}, []
+    for p, 이름 in ((os.path.join(ROOT, "상장사_주요계정_%d_후보.csv" % y), "회차 _후보"),
+                   (os.path.join(ROOT, "상장사_주요계정_%d.csv" % y), "회차 전수"),
+                   (os.path.join(공용C1뿌리(), "상장사_주요계정_%d.csv" % y), "공용 캐시 C1"),
+                   (os.path.join(ROOT, "보충_주요계정_%d.csv" % y), "회차 보충")):
+        t = _표읽기경로(p)
+        if not t:
+            continue
+        필요 = [g for g in 고유들 if g not in 표] if 고유들 else list(t)
+        더 = {g: t[g] for g in 필요 if g in t}
+        if not 표 and not 고유들:
+            더 = t
+        if 더:
+            표.update(더)
+            출처.append("%s %s(%d곳)" % (이름, os.path.basename(p), len(더)))
+        if 고유들 and all(g in 표 for g in 고유들):
+            break
+    return 표, 출처
+
+
+def 주요계정받기(y, 고유들):
+    """빠진 후보만 OpenDART 주요계정(fnlttMultiAcnt · 100곳 한 번)으로 받아 회차 `보충_주요계정_{y}.csv` 에 더한다. 돌려주는 것: (받은 곳 수, 까닭).
+    전수를 다시 받지 않는다. 키가 없으면 받지 않고 명령을 돌려준다. 키 값은 찍지 않는다."""
+    if not 고유들:
+        return 0, "빠진 곳 없음"
+    명령 = "python 스크립트/dart_peer_screen.py --year %d --codes %s" % (y, ",".join(고유들))
+    if not os.environ.get("OPENDART_API_KEY"):
+        return 0, "OPENDART_API_KEY 가 없어 받지 않음. 받을 명령: " + 명령
+    try:
+        import dart_peer_screen as _dps                      # noqa: PLC0415
+        got, misses = _dps.fetch(list(고유들), y, "11011", "CFS")
+    except SystemExit as e:
+        return 0, "받기 실패(%s). 받을 명령: %s" % (e, 명령)
+    except Exception as e:                                   # noqa: BLE001
+        return 0, "받기 실패(%s). 받을 명령: %s" % (type(e).__name__, 명령)
+    if not got:
+        return 0, "받은 곳 0(%d곳 요청 · 실패 %d)" % (len(고유들), len(misses))
+    p = os.path.join(ROOT, "보충_주요계정_%d.csv" % y)
+    옛 = _표읽기경로(p)
+    cols = ["회사명", "종목코드", "고유번호", "표시통화", "재무제표구분"] + [w[0] for w in _dps.WANT] + ["영업이익률", "부채비율"]
+    for code, items in got.items():
+        row = _dps.pick(items, want_cfs=True, reprt="11011")
+        rev, op, debt, eq = row.get("매출액"), row.get("영업이익"), row.get("부채총계"), row.get("자본총계")
+        row.update({"회사명": (items[0].get("corp_name") or "") if items else "", "종목코드": (items[0].get("stock_code") or "") if items else "",
+                    "고유번호": code, "영업이익률": round(op / rev, 4) if rev and op is not None else "",
+                    "부채비율": round(debt / eq, 4) if eq and debt is not None else ""})
+        옛[code] = row
+    with io.open(p, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        for r in 옛.values():
+            w.writerow(r)
+    return len(got), "받음 %d곳, %s 에 더함" % (len(got), os.path.basename(p))
+
+
+_차입판정이름 = (os.path.join("c2", "차입금판정.json"), "차입금판정.json")
+
+
+def 차입판정큐읽기(표본=None):
+    """`peer_차입금판정_국내.py` 산출(`_raw/peers/c2/차입금판정.json`)의 주석 큐. 돌려주는 것: {고유번호: {"판정", "연도", "보고서", "파일"}}.
+    2026-12-03 넥센타이어 6차 12번: 조립기가 `dart_fs_all` 의 `차입금_확인필요` 만 보고 이 큐를 읽지 않아, 미배정 금융부채가 임계를 넘은 회사가 본값에 남았다.
+    2026-12-03 대한유화 8차 11번: 표본마다 판정 파일이 갈린다(`c2/차입금판정_<표본>.json`). 이 표본 파일을 먼저 읽고, 없을 때만 옛 이름을 읽는다.
+    종전에는 넓은 표본 판정이 같은 파일을 덮어 핵심 표본의 큐가 지워졌다."""
+    낸 = {}
+    이름들 = ((os.path.join("c2", "차입금판정_%s.json" % 표본),) if 표본 else ()) + _차입판정이름
+    for 이름 in 이름들:
+        p = os.path.join(PEER, 이름)
+        if not os.path.exists(p):
+            continue
+        try:
+            d = 읽자(p)
+        except (OSError, ValueError):
+            continue
+        for x in d if isinstance(d, list) else []:
+            if not isinstance(x, dict) or x.get("자동통과") or not x.get("고유번호"):
+                continue
+            g = str(x["고유번호"]).zfill(8)
+            낸.setdefault(g, {"판정": str(x.get("판정") or "주석 큐"), "연도": str(x.get("연도") or ""), "보고서": str(x.get("보고서") or ""),
+                             "파일": os.path.relpath(p, ROOT)})
+        break
+    return 낸
+
+
 # ── 날짜로 짝짓는 수익률·회귀 (시장이 섞여도 위치로 어긋나지 않게) ─────────────
 def 수익표(rows):
     """[(날짜, 종가)] → {끝날짜: 로그수익}."""
@@ -422,13 +527,50 @@ def 시장해석(행, 고, 종):
 _보고서순 = {"11013": 1, "11012": 2, "11014": 3, "11011": 4}
 
 
-def 재무읽기(연도=None, 보고서=None):
-    """전체재무_추출.csv → {고유번호: 행}. 병합판이면 회사마다 가장 최근 (연도, 보고서)."""
+# 2026-12-03 4차 회차 결함 5: 사슬을 다른 --년도 로 돌리면 그 보고서 기간 행(2025 반기 등)이 병합판 csv 에 쌓이고, 회귀 창 기말 점이
+# 6점에서 7점이 되어 βU 가 경보 없이 0.3357 에서 0.3399 로 바뀌었다. 이제 기준 기간(평가기준일 이전 가장 늦은 재무상태표 날짜)과
+# 그 앞 사업보고서(11011) 행만 쓰고, 나머지 기간 행은 빼서 `재무거름` 에 적는다(main 이 화면에 경보를 낸다)
+재무거름 = {}            # (고유번호, 연도, 보고서) → 까닭
+
+
+def _기준기간(행들, 기준일=None):
+    끝들 = [d for d in (_보고서끝(r) for r in 행들) if d and (not 기준일 or d <= 기준일)]
+    return max(끝들) if 끝들 else None
+
+
+def _기간거르기(행들, 기준일=None):
+    """병합판 행 가운데 이 회차 기준 기간에 맞는 행만. 연도 · 보고서가 없는 옛 판 행은 그대로 둔다."""
+    기준기간 = _기준기간(행들, 기준일)
+    if not 기준기간:
+        return 행들
+    남 = []
+    for r in 행들:
+        d = _보고서끝(r)
+        if not d:
+            남.append(r)
+            continue
+        if 기준일 and d > 기준일:
+            까닭 = "평가기준일 %s 뒤 기간" % 기준일
+        elif d == 기준기간 or (str(r.get("보고서")) == "11011" and d < 기준기간):
+            남.append(r)
+            continue
+        else:
+            까닭 = "기준 기간 %s 이 아닌 중간 기간" % 기준기간
+        재무거름[(str(r.get("고유번호") or "").zfill(8), str(r.get("연도")), str(r.get("보고서")))] = 까닭
+    return 남
+
+
+def 재무읽기(연도=None, 보고서=None, 기준일=None):
+    """전체재무_추출.csv → {고유번호: 행}. 병합판이면 회사마다 가장 최근 (연도, 보고서). 연도 · 보고서를 고정하지 않으면
+    기준 기간에 맞는 행만 본다(_기간거르기)."""
     p = os.path.join(ROOT, "전체재무_추출.csv")
     if not os.path.exists(p):
         return {}
     고른 = {}
-    for r in csv.DictReader(io.open(p, encoding="utf-8-sig")):
+    행들 = list(csv.DictReader(io.open(p, encoding="utf-8-sig")))
+    if not 연도 and not 보고서:
+        행들 = _기간거르기(행들, 기준일)
+    for r in 행들:
         c = str(r.get("고유번호") or "").zfill(8)
         y, rp = str(r.get("연도") or ""), str(r.get("보고서") or "")
         if 연도 and y and y != str(연도):
@@ -463,13 +605,14 @@ def _보고서끝(fr):
     return (y + _보고서끝월[rp]) if (len(y) == 4 and rp in _보고서끝월) else None
 
 
-def 재무전부읽기():
-    """전체재무_추출.csv → {고유번호: [행 …]} — 회귀 창 기말 점(S7-06)의 재료. 병합판(연도 · 보고서)만 쓸모 있다."""
+def 재무전부읽기(기준일=None):
+    """전체재무_추출.csv → {고유번호: [행 …]} — 회귀 창 기말 점(S7-06)의 재료. 병합판(연도 · 보고서)만 쓸모 있다.
+    기준 기간과 그 앞 사업보고서 행만 쓴다(_기간거르기, 2026-12-03 4차 결함 5)."""
     p = os.path.join(ROOT, "전체재무_추출.csv")
     out = {}
     if not os.path.exists(p):
         return out
-    for r in csv.DictReader(io.open(p, encoding="utf-8-sig")):
+    for r in _기간거르기(list(csv.DictReader(io.open(p, encoding="utf-8-sig"))), 기준일):
         out.setdefault(str(r.get("고유번호") or "").zfill(8), []).append(r)
     return out
 
@@ -848,6 +991,8 @@ def main():
     ap.add_argument("--산업줄", default=None, help="산업 βU 대조 줄(다모다란 Industry Group)을 사람이 정한다 — 대상 매핑 줄이 사업과 다를 때(분류경보)")
     ap.add_argument("--차입확정", default=None,
                     help="국내 차입금 주석 확정 json(기본: C2_차입금_확정.json · C2_차입금_확정_국내.json · 차입금_확정.json 을 _raw/peers · 작업 폴더에서) — 2026-10-25")
+    ap.add_argument("--주요계정받기", default="자동", choices=["자동", "안함"],
+                    help="성장성 세 해 주요계정이 회차 · 공용 캐시 C1 · 보충 판에 없는 후보만 OpenDART 로 받는다(자동, 키 없으면 명령만 찍음). 2026-12-03 6차 12번")
     ap.add_argument("--폴더", default=None, help="회차 키트 폴더 — 본체 경로로 돌려도 이 폴더의 _raw · 전체재무_추출.csv 를 읽고 쓴다(2026-10-25 FX4-P)")
     ap.add_argument("--대상신호", default=None,
                     help="대상 자체 βU 를 점검값에서 뺄 신호를 사람이 준다 — 「지주=까닭」 · 「캡티브=까닭」 · 「지분=0.45」 · 「없음」(자동 신호 끔) — 2026-10-25")
@@ -919,8 +1064,16 @@ def main():
     후보 = 후보 + [{"종목코드": t종목, "고유번호": t고유,
                  "회사명": "%s(대상)" % t이름, "경로": "-", "왜": "대상회사 참고행"}]
     주식 = 표읽기("주식수.csv")
-    재무 = 재무읽기(a.재무연도, a.재무보고서)
-    재무전부 = 재무전부읽기()
+    _T재무 = ("%s" % a.기준일).replace("-", "")[:8]
+    재무 = 재무읽기(a.재무연도, a.재무보고서, _T재무)
+    재무전부 = 재무전부읽기(_T재무)
+    if 재무거름:
+        _묶 = {}
+        for (고, y, rp), 까 in sorted(재무거름.items()):
+            _묶.setdefault(고, []).append("%s %s" % (y, rp))
+        print("  ※ **경보: 전체재무_추출.csv 에 기준 기간과 다른 보고서 기간 행이 섞였다(%d줄 · %d곳, 뺐다)**: %s. "
+              "사슬을 다른 --년도 · --보고서 로 돌린 흔적일 수 있다. 회귀 창 기말 점과 D 에는 넣지 않았다"
+              % (len(재무거름), len(_묶), " / ".join("%s: %s" % (k, " · ".join(v)) for k, v in list(_묶.items())[:6])))
     # 2026-10-25 FX3-b — 국내 차입금 주석 확정을 CSV 위에 덮는다(종전에는 회차가 전체재무_추출.csv 를 손으로 고쳤다)
     _확정경로 = []
     for _이 in ([a.차입확정] if a.차입확정 else list(_차입확정이름)):
@@ -934,6 +1087,26 @@ def main():
         for _g in _대용경보:
             print("  ※ 차입금 확정 대용 — " + _g)
         머리["차입확정대용"] = list(_대용경보)
+    # 2026-12-03 넥센타이어 6차 12번: 차입금판정 주석 큐를 읽는다. 확정(C2_차입금_확정)이 덮은 회사와 대상은 건드리지 않는다.
+    # 큐에 오른 동종은 D판정에 「주석 큐」 를 달아 βU본값이 본값에서 뺀다(포함 값에는 남는다). 판정 기간이 쓰는 행과 다르면 적기만 한다
+    _큐 = 차입판정큐읽기(표본)
+    _큐적용, _큐기간다름 = [], []
+    for _g, _q in sorted(_큐.items()):
+        _r = 재무.get(_g)
+        if _r is None or _g == str(t고유).zfill(8) or "확정" in str(_r.get("D판정") or ""):
+            continue
+        if _q["연도"] and str(_r.get("연도") or "") and (_q["연도"] != str(_r.get("연도")) or (_q["보고서"] and _q["보고서"] != str(_r.get("보고서") or ""))):
+            _큐기간다름.append("%s(판정 %s %s · 쓰는 행 %s %s)" % (_g, _q["연도"], _q["보고서"], _r.get("연도"), _r.get("보고서")))
+            continue
+        _r["D판정"] = "주석 큐(%s): %s" % (_q["파일"], _q["판정"])
+        _r["D근거"] = _r.get("D근거") or _q["판정"]
+        _큐적용.append(_g)
+    if _큐:
+        print("[차입금 주석 큐] %s: 큐 %d곳 · 본값 제외 표시 %d곳%s" % (
+            next(iter(_큐.values()))["파일"], len(_큐), len(_큐적용),
+            (" · 기간 달라 적기만 %s" % " / ".join(_큐기간다름)) if _큐기간다름 else ""))
+        머리["차입금주석큐"] = {"큐": {g: q["판정"] for g, q in _큐.items()}, "본값제외표시": _큐적용, "기간다름": _큐기간다름,
+                          "푸는법": "주석으로 이자부만 가려 C2_차입금_확정.json 에 적으면 확정이 덮는다"}
     # 2026-10-25 FX4-P — 대상의 D 는 대상 공시로 세운다(유사기업 주석 큐 잣대로 대상 자체 βU 를 빼지 않는다 — C2 다시 셈 3-3)
     _t8 = str(t고유).zfill(8)
     _tr = 재무.get(_t8)
@@ -966,10 +1139,27 @@ def main():
     종가경로 = os.path.join(PEER, "종가_%s.json" % 기준일)
     if not os.path.exists(종가경로):
         sys.exit("평가기준일 종가 파일이 없습니다: %s\n"
-                 "naver_price.py --일봉 으로 먼저 받으십시오." % 종가경로)
+                 "peer_기준일종가_국내.py --기준일 … 또는 dart_peer_사슬.py --단계 비싼 으로 먼저 받으십시오(시세창구.py 공식 창구)." % 종가경로)
     종가 = 읽자(종가경로)
     # 싼 층 — 후보 판(_후보) 이 없으면 전수 판(dart_peer_screen.py 기본 산출)을 읽는다(S7-06 회사별 세율의 영업이익 · 성장성 칸)
-    주요 = {y: (표읽기("상장사_주요계정_%d_후보.csv" % y) or 표읽기("상장사_주요계정_%d.csv" % y)) for y in 연도들}
+    # 2026-12-03 넥센타이어 6차 12번: 해마다 회차, 공용 캐시 C1, 회차 보충 차례로 고르고, 그래도 빠진 후보만 받는다(전수를 다시 받지 않는다)
+    _고유들 = [str(c.get("고유번호") or "").zfill(8) for c in 후보 if str(c.get("고유번호") or "").strip("0")]
+    주요, 머리["주요계정출처"] = {}, {}
+    for y in 연도들:
+        주요[y], _출 = 주요계정찾기(y, _고유들)
+        _빠진 = [g for g in _고유들 if g not in 주요[y]]
+        if _빠진 and a.주요계정받기 == "자동":
+            _받은수, _까 = 주요계정받기(y, _빠진)
+            print("  [주요계정 %d] 빠진 후보 %d곳: %s" % (y, len(_빠진), _까))
+            if _받은수:
+                주요[y], _출 = 주요계정찾기(y, _고유들)
+                _빠진 = [g for g in _고유들 if g not in 주요[y]]
+        elif _빠진:
+            print("  [주요계정 %d] 빠진 후보 %d곳(받지 않음 · --주요계정받기 안함): python 스크립트/dart_peer_screen.py --year %d --codes %s"
+                  % (y, len(_빠진), y, ",".join(_빠진)))
+        머리["주요계정출처"][str(y)] = {"출처": _출, "빠진": _빠진}
+    print("[주요계정] " + " / ".join("%s: %s%s" % (y, " + ".join(v["출처"]) or "없음", (" · 빠진 %d곳" % len(v["빠진"])) if v["빠진"] else "")
+                                   for y, v in 머리["주요계정출처"].items()))
 
     # ── 시장지수: 회사마다 상장시장 (펄29) ────────────────────────────────
     고시장, 종시장 = 시장지도()
@@ -992,7 +1182,7 @@ def main():
         sys.exit("대상회사 상장시장을 못 정했습니다(%s) — 명단에 대상 「시장」 칸을 주거나 "
                  "--지수 로 고정하십시오. KOSPI 를 자동으로 붙이지 않습니다" % 대상근거)
     if 지수수익(대상지수) is None:
-        sys.exit("시장지수 주봉이 없습니다: %s — naver_price.py 로 sise_%s_week_*.json 을 받으십시오"
+        sys.exit("시장지수 주봉이 없습니다: %s — dart_peer_사슬.py --단계 비싼 으로 sise_%s_week_*.json 을 받으십시오(지수는 시세창구.py 의 한국은행 경제통계)"
                  % (대상지수, 대상지수))
     대상주봉 = 주봉(t종목, 기준일)
     if not 대상주봉:
@@ -1065,6 +1255,8 @@ def main():
             row["비고"] = (row["비고"] + " · " if row["비고"] else "") + 사유
 
         row.update(유동)
+        if not 유동.get("일봉일수"):                          # 2026-12-03 대한유화 8차 11번: 거래량 일봉이 없으면 빈 값이 아니라 미수집으로 적는다(주간 정지 구간만 든 경우 포함)
+            row["거래량상태"] = "미수집(vol_%s_day_* 없음 · 사슬 `--거래량받기`)" % code
         p = 종가.get(code)
         sh = 주식.get(corp, {})
         유통, 발행 = _n(sh.get("유통주식수")), _n(sh.get("발행주식총수"))
@@ -1099,7 +1291,7 @@ def main():
         # 회사별 세율(S7-06) — 직전 사업연도 영업이익을 과세표준 근사로 법령 세율표 구간 세율
         row["세율"], row["세율근거"] = a.세율, "--세율(공통)"
         if not a.세율고정:
-            영익 = _n((주요.get(새) or {}).get(corp, {}).get("영업이익")) if 주요.get(새) else None
+            영익 = _n((주요.get(새) or {}).get(str(corp).zfill(8), {}).get("영업이익")) if 주요.get(새) else None
             if 영익 is not None and 영익 > 0 and _세율표:
                 try:
                     r세 = _세율표.한계세율("%s-%s-%s" % (기준일[:4], 기준일[4:6], 기준일[6:8]), 영익)
@@ -1161,7 +1353,7 @@ def main():
                     "현금보정_경보": " · ".join(현금경보), "현금보정_확인불가": 불가})
 
         for y in 연도들:
-            r = 주요[y].get(corp, {})
+            r = 주요[y].get(str(corp).zfill(8), 주요[y].get(corp, {}))
             row["매출_%d" % y] = _n(r.get("매출액"))
             row["영업이익_%d" % y] = _n(r.get("영업이익"))
             row["순이익_%d" % y] = _n(r.get("당기순이익"))
@@ -1225,7 +1417,7 @@ def main():
         print("  ※ **상장시장과 다른 지수로 고정 회귀한 곳 %d** — %s. `--지수 자동` 으로 다시 돌리십시오"
               % (len(어긋남), ", ".join(어긋남)))
     if 빠진지수:
-        print("  ※ **지수 주봉이 없어 회귀하지 못한 지수: %s** — naver_price.py 로 받은 뒤 다시 돌리십시오"
+        print("  ※ **지수 주봉이 없어 회귀하지 못한 지수: %s** — dart_peer_사슬.py --단계 비싼(시세창구.py) 으로 받은 뒤 다시 돌리십시오"
               % ", ".join(sorted(빠진지수)))
     불가 = [r["회사명"] for r in out if r.get("상장시장") == "확인 불가"]
     if 불가:
@@ -1256,8 +1448,7 @@ def main():
             print("     수를 맞추면 그 아래는 **0과 구별되지 않는 값으로 뽑는 것**입니다.")
             print("     문턱까지만 상관으로 자르고, 남는 자리는 사업 접점처럼 값과 무관한")
             print("     기준으로 채우고 그렇게 했다고 적으십시오.")
-    βU요약(out, a, 머리, 산출βU, t고유, 문턱값 if 표본들 else None)
-    return 0
+    return βU요약(out, a, 머리, 산출βU, t고유, 문턱값 if 표본들 else None) or 0
 
 
 def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
@@ -1282,10 +1473,18 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
                 슬롯[k] = v["슬롯"]
                 if g == "운영동종전용" or 운영전용(v["행"]):
                     비위험.add(k)
-            머리["표본판"] = {k: v for k, v in (("B1도착", h.get("B1도착")),
-                                                ("보강수", len(h["보강"]) if isinstance(h.get("보강"), list) else None))
+            # 2026-12-03 3차 4번 — 목록 꼴(`_사슬명단_*.json`)이면 h.get 이 AttributeError 로 떨어져 구분이 통째로 비고, 모든 회사가 핵심으로 셈해졌다(알림 없음)
+            hd = h if isinstance(h, dict) else {}
+            머리["표본판"] = {k: v for k, v in (("B1도착", hd.get("B1도착")),
+                                                ("보강수", len(hd["보강"]) if isinstance(hd.get("보강"), list) else None))
                            if v is not None}
-        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            if _hr.목록구분없음(h):
+                경 = ("--핵심표본 %s 은 목록 꼴이고 줄에 구분(핵심 · 예비)이 없다. 모든 회사를 핵심으로 센다. "
+                     "핵심 · 예비를 가르려면 C1 핵심표본.json 을 주십시오" % os.path.basename(hp))
+                print("  ※ **경보: %s**" % 경)
+                머리["표본판"]["경보"] = 경
+        except (ValueError, OSError, KeyError, TypeError, AttributeError) as e:
+            print("  ※ **경보: --핵심표본 을 읽지 못해 핵심 · 예비 구분 없이 셈한다(%s)**" % type(e).__name__)
             구분 = {}
     def 행꼴(r, g):
         return {"티커": r["회사명"], "종목코드": r["종목코드"], "구분": g, "핵심": g == "핵심",
@@ -1312,9 +1511,16 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
                   "무거래주비율": r.get("무거래주비율"), "무거래일비율": r.get("무거래일비율"),
                   "무거래주비율_원": r.get("무거래주비율_원"), "무거래일비율_원": r.get("무거래일비율_원"),
                   "정지구간": r.get("정지구간") or [], "정지주수": r.get("정지주수"),
-                  "일평균거래대금_억": r.get("일평균거래대금_억"), "슬롯": 슬롯.get(r["종목코드"]) or "",
+                  "일평균거래대금_억": r.get("일평균거래대금_억"), "거래량상태": r.get("거래량상태") or "수집",
+                  "슬롯": 슬롯.get(r["종목코드"]) or "",
                   "창끝": r.get("창끝")}                     # 1.1.8 — 종전에는 옮기지 않아 창 끝 점검(창실제 · P10)이 늘 비었다
 
+    _거미 = [r["종목코드"] for r in out if r.get("거래량상태")]
+    if _거미:                                              # 2026-12-03 대한유화 8차 11번
+        print("[거래량 미수집] %d곳: %s. 유동성 잣대(βU본값 ⑦ 일봉)가 서지 않는다. 다시 받기: 사슬 `--거래량받기`(목록 _raw/peers/거래량_다시받기.json 은 사슬이 적는다)"
+              % (len(_거미), ", ".join(_거미)))
+        머리["거래량미수집"] = {"종목": _거미, "뜻": "일봉 거래량 캐시 없음. 무거래일비율 · 일평균거래대금은 0 이 아니라 미수집",
+                          "받는법": "dart_peer_사슬.py 를 `--거래량받기` 를 붙여 다시 돌린다"}
     행 = []
     for r in out:
         if r["고유번호"] == t고유 or r["종목코드"] in 비위험:     # 운영 동종 전용은 βU 표본이 아니다
@@ -1361,8 +1567,9 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
             pass
     for z in 행:
         본.본값행(z, ERP)
+    _예비 = [z for z in 행 if z.get("구분") == "예비"]               # 2026-12-03 넥센 5차 18번: 「포함_예비」 병기(지시서 「예비는 포함 칸」)
     for 이름, 묶음 in (("핵심", 핵), ("전체", 행)):
-        요약[이름]["본값규칙"] = 본.요약(묶음, a.세율, ERP)
+        요약[이름]["본값규칙"] = 본.요약(묶음, a.세율, ERP, 예비=_예비 if 이름 == "핵심" else None)
         상장 = [dict(z, βL=z["βL_상장지수"]) for z in 묶음 if not z.get("본값제외") and z.get("βL_상장지수") is not None]
         for z in 상장:
             bu = 본.무차입(z["βL"], z.get("DE_본"), z.get("세율"), z.get("부채베타"))
@@ -1382,7 +1589,7 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
     # 2026-10-25 FX3-b — 대상 자체 βU 판정(지주형 · 연결 지주 · 캡티브 · 본값 제외 사유) · 부문 가중의 큰 슬롯 약함
     대상시총 = next((r.get("시가총액") for r in out if r["고유번호"] == t고유), None)
     try:
-        _대재 = 재무읽기(a.재무연도, a.재무보고서).get(str(t고유).zfill(8))
+        _대재 = 재무읽기(a.재무연도, a.재무보고서, ("%s" % a.기준일).replace("-", "")[:8]).get(str(t고유).zfill(8))
     except Exception:                                       # noqa: BLE001
         _대재 = None
     신호 = 대상신호(a, 대상자체, 대상시총, t고유, _대재, h if isinstance(h, dict) else None) if 대상자체 else {}
@@ -1439,19 +1646,33 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
     if getattr(a, "기본값규칙", "본값") == "축소" and 축.get("적용"):
         요약["핵심"]["본값규칙"]["기본값_옛규칙"] = 요약["핵심"]["본값규칙"].get("기본값")
         요약["핵심"]["본값규칙"]["기본값"] = 본.축소기본값(요약["핵심"]["본값규칙"].get("기본값"), 축)
+    # 2026-12-03 결함대장 21. 시장데이터(ERP)가 오기 전에 조립하면 D/E ≥ 2 동종이 부채베타를 못 세워 본값에서 빠지고, 기본값이 남은 동종
+    #   몇 곳이나 대상 자체로만 선다(아세아시멘트 실측: 동종 넷이 빠져 0.329). ERP 가 없고 그렇게 빠진 핵심 동종이 있으면 본값을 세우지 않고 멈춘다
+    ERP빠짐 = [z.get("회사명") or z.get("티커") or "?" for z in 핵
+              if ERP is None and z.get("DE_본") is not None and z["DE_본"] >= 본.문턱["부채베타DE"] and z.get("부채베타") is None]
+    if ERP빠짐:
+        요약["핵심"]["본값규칙"]["기본값_ERP전"] = 요약["핵심"]["본값규칙"].get("기본값")
+        요약["핵심"]["본값규칙"]["기본값"] = {
+            "값": None, "★": True, "멈춤": "ERP 없음",
+            "출처": "본값을 세우지 않음. 시장데이터(ERP)가 없어 D/E ≥ %.1f 핵심 동종 %d곳(%s)의 부채베타를 못 세웠다. "
+                    "`market_data.py --가정 가정.json --country KR` 뒤 재조립" % (본.문턱["부채베타DE"], len(ERP빠짐), ", ".join(map(str, ERP빠짐)))}
+    if 산업 and 산업.get("★"):                               # 2026-12-03 넥센 5차 18번: ±30% 판정이 값에 어떻게 쓰이는지(산출 · 화면)
+        산업["쓰임"] = 본.산업대조쓰임(산업, 축, getattr(a, "기본값규칙", "축소"))
     국면 = 본.국면창점검(a.국면 or os.path.join(ROOT, "_raw", "동인원천.json"), 머리["창"]["시작"], a.기준일)
     결과 = {"머리": dict(머리, 보정식=_보정출처, 세방식=_세방식출처),
           "세율": a.세율, "기준일": a.기준일,
           "식": "βU = βL/(1+(1−t)D/E) · βU(보정) = βU ÷ (1 − (현금+단기투자)/(시가총액+D)) — 개별 보정 뒤 중앙값",
-          "단기투자정의": "dart_fs_all.py 단기투자 칸(단기금융상품·단기예금·단기투자자산·단기투자증권·단기금융자산 합) — "
+          "단기투자정의": "dart_fs_all.py 단기투자 칸(단기금융상품·단기예금·단기투자자산·단기투자증권·단기금융자산·유동 상각후원가측정금융자산 합). "
                      "당기손익-공정가치·기타유동금융자산은 합산 안 함(제외후보로 표시)",
           "표": 행, "요약": 요약,
+          "재무기간거름": [{"고유번호": k[0], "연도": k[1], "보고서": k[2], "까닭": v} for k, v in sorted(재무거름.items())],
           "잡음문턱": {"문턱": 문턱, "넘는수": sum(1 for z in 행 if 문턱 and (z["잔차상관"] or 0) > 문턱),
                    "전체": len(행)},
           "본값": {"핵심": 요약["핵심"]["본값규칙"], "판정": 요약["핵심"]["본값규칙"].get("판정"), "기본값": 요약["핵심"]["본값규칙"].get("기본값"), "ERP": ERP, "ERP근거": ERP근거, "산업대조": 산업, "국면창": 국면,
                  "대상자체": 대상자체, "부문가중": 부문, "세겹": 겹, "축소": 축, "기본값규칙": getattr(a, "기본값규칙", "본값"),
                  "대상자체판정": 판정, "대상신호": 신호,
                  "지수": "넓은(KOSPI) — 상장시장 지수 회귀는 `대안_상장지수`" if a.지수 in ("넓은", "broad") else a.지수,
+                 "현금보정": 본.현금보정표지(),
                  "쓰는법": "3단계 WACC 의 무차입 베타 기본값은 `본값.핵심.기본값.값`(출처 칸 — 본값 셋 이상이면 본값 (b), 아니면 포함 (b), 그것도 셋 미만이면 산업 βU 선택지 ★ · S7R1-N1) — 「포함」 · 「대안_3년창」 · "
                          "「대안_상장지수」 · 「구간95」 · 산업 βU 를 근거 칸과 민감도 WACC 폭에 함께 싣는다"}}
     _끝들 = sorted({("%s" % z.get("창끝")) for z in 행 if z.get("창끝")})
@@ -1482,6 +1703,8 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
         print("  ※ " + 요약["핵심"]["본값규칙"]["경보"])
     if 산업 and 산업.get("★"):
         print("  ★ 산업 βU 대조 — 핵심 본값 중앙값이 산업 βU 의 ±30% 밖이다. 확정 신뢰도 ★(문항) — 유사기업 βU 규칙")
+        if 산업.get("쓰임"):
+            print("    본값 결정에서: " + 산업["쓰임"])
     if 국면:
         print("  국면 창 — " + 국면["문장"])
     if 대상자체:
@@ -1501,7 +1724,23 @@ def βU요약(out, a, 머리, 산출βU, t고유, 문턱):
                                                     " [기본값으로 씀]" if getattr(a, "기본값규칙", "본값") == "세겹" else " [참고]"))
     elif 잡음.get("까닭"):
         print("  잡음 βU 규칙 — %s" % 잡음["까닭"])
+    if 축.get("경보"):
+        print("  ※ 축소: " + 축["경보"])
+    if 본.적은동종글(축):
+        print("  축소 적은 동종: " + 본.적은동종글(축))
+    if (축.get("회귀대상") or {}).get("참고만"):                # 2026-12-03 에스원 9차 10번: 대상 자체 회귀를 본값 후보에서 뺀 까닭
+        print("  축소 대상 자체(참고만): " + 축["회귀대상"]["참고만"])
+    if 축.get("동종없음"):                                    # 2026-12-03 에스원 9차 10번: 동종 없음 물음 · 산업 βU 후보 표
+        print("  ★ 물음(사람): " + 축["동종없음"]["물음"]["질문"])
+        print("    %-8s %-34s %8s %8s %6s  %s" % ("지역", "줄", "βU보정", "βU", "회사", "기본"))
+        for c in 축["동종없음"]["후보"]:
+            print("    %-8s %-34s %8.3f %8s %6s  %s" % (c["지역"], (c["줄"] or "-")[:34], c["βU현금보정"],
+                  ("%.3f" % c["βU"]) if isinstance(c.get("βU"), (int, float)) else "-",
+                  ("%.0f" % c["회사수"]) if isinstance(c.get("회사수"), (int, float)) else "-", "기본" if c["기본"] else ""))
     print("→ %s" % 산출βU)
+    if ERP빠짐:
+        print("\n[멈춤] " + 요약["핵심"]["본값규칙"]["기본값"]["출처"])
+        return 3
 
 
 def r대상종목(out, t고유):

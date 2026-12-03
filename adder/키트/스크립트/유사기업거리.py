@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """유사기업거리 — C2 재료 표에서 대상회사와 후보마다 규모 · 성장 · 수익성 · 부채 조합이 얼마나 먼지 강건한 거리로 잰다 (2026-10-21).
 
-    python 스크립트/유사기업거리.py 가정.json                          # 가정 곁 _raw/peers/유사기업_재료_*.csv 가운데 가장 최근
+    python 스크립트/유사기업거리.py 가정.json                          # 가정 곁(회차 뿌리 — peer_조립.py 가 쓰는 자리)의 유사기업_재료_*.csv 가운데 가장 최근 · 없으면 _raw/peers/
     python 스크립트/유사기업거리.py 가정.json --재료 유사기업_재료_핵심.csv
 
 왜 있나
@@ -19,7 +19,7 @@
            「유사기업거리」(결과를 보기 전에 정했다).
 
 읽는 것
-    `_raw/peers/유사기업_재료_{표본}.csv` — `peer_조립.py` 산출. 대상회사 참고행(`경로` 가 「-」 이거나 `회사명` 이 「(대상)」 으로 끝남).
+    `유사기업_재료_{표본}.csv` — `peer_조립.py` 산출. 가정 곁(회차 뿌리 — 정본 자리)을 먼저 찾고, 없으면 `_raw/peers/`(옛 자리). 대상회사 참고행(`경로` 가 「-」 이거나 `회사명` 이 「(대상)」 으로 끝남).
         열: `시가총액` · `매출CAGR{n}y` · `영업이익률_{연도}`(가장 늦은 해) · `DE`
     `_raw/peers/핵심표본.json` — 있으면 후보의 구분(핵심 · 예비)을 붙인다
 
@@ -209,12 +209,40 @@ def mcd(X, frac=0.75, 시작수=200, 시드=42):
 
 
 # ── 재료 표 ───────────────────────────────────────────────────────────────
-def 재료고르기(peers, 지정=None):
+def 재료고르기(peers, 지정=None, 뿌리=None):
+    """C2 재료 표 → 경로 | None. 자리는 정본 먼저 — 가정 곁(회차 뿌리 · `peer_조립.py` 가 쓰는 자리) → `_raw/peers/`(옛 자리).
+    한 자리에 여럿이면 가장 늦게 쓴 것. 2026-11-30 — 종전에는 `_raw/peers/` 만 봐서 뿌리에 재료 표가 있는 회차가 「재료 표가 없다」 로 건너뛰었다."""
+    곳들 = [d for d in (뿌리, peers) if d]
     if 지정:
-        p = 지정 if os.path.isabs(지정) or os.path.exists(지정) else os.path.join(peers, 지정)
-        return p if os.path.exists(p) else None
-    후 = glob.glob(os.path.join(peers, "유사기업_재료_*.csv")) + glob.glob(os.path.join(peers, "유사기업_재료.csv"))
-    return max(후, key=os.path.getmtime) if 후 else None
+        if os.path.isabs(지정) or os.path.exists(지정):
+            return 지정 if os.path.exists(지정) else None
+        for d in 곳들:
+            p = os.path.join(d, 지정)
+            if os.path.exists(p):
+                return p
+        return None
+    for d in 곳들:
+        후 = glob.glob(os.path.join(d, "유사기업_재료_*.csv")) + glob.glob(os.path.join(d, "유사기업_재료.csv"))
+        if 후:
+            return max(후, key=os.path.getmtime)
+    return None
+
+
+def 재료자동(방, peers, 가정=None):
+    """`--재료` 가 없을 때. 반환: (경로 | None, 까닭, 후보 이름들). 2026-12-03 넥센타이어 5차 18번: 가장 늦게 쓴 csv 를 집어 CP3 뒤에 다시 돌리면
+    넓은 표본을 읽었다. 먼저 갭해석 · 이례표시와 같은 βU 재료(`피어경로.βU재료고르기`: 가정 구조.할인.유사기업파일 · 창 끝 · 채택 βU)의
+    짝 csv, 없으면 종전대로 가장 늦게 쓴 것. 어느 쪽이든 까닭을 찍는다."""
+    후 = sorted({os.path.basename(x) for d in (방, peers) for x in glob.glob(os.path.join(d, "유사기업_재료*.csv"))})
+    try:
+        import 피어경로                                     # noqa: PLC0415
+        고 = 피어경로.βU재료고르기(방, 가정)
+        짝 = 피어경로.βU짝csv(방, 고["경로"]) if 고 else None
+        if 짝:
+            return 짝, "βU 재료 %s 의 짝(%s)" % (os.path.basename(고["경로"]), 고.get("까닭") or ""), 후
+    except Exception:                                       # noqa: BLE001
+        pass
+    p = 재료고르기(peers, None, 뿌리=방)
+    return p, ("가장 늦게 쓴 csv(%d개 가운데)" % len(후)) if p else "", 후
 
 
 def 열고르기(머리, 변수):
@@ -251,9 +279,19 @@ def main(argv=None):
         return 입력오류
     방 = os.path.dirname(os.path.abspath(a.가정))
     peers = os.path.join(방, "_raw", "peers")
-    p = 재료고르기(peers, a.재료)
+    if a.재료:
+        p, 고른까닭, 후들 = 재료고르기(peers, a.재료, 뿌리=방), "명시(--재료)", []
+    else:
+        try:
+            _가 = json.load(io.open(a.가정, encoding="utf-8"))
+        except (OSError, ValueError):
+            _가 = None
+        p, 고른까닭, 후들 = 재료자동(방, peers, _가)
+    if p:
+        print("재료: %s. 까닭: %s%s" % (os.path.relpath(p, 방), 고른까닭,
+                                 (" · 후보 %s(다른 표본이면 --재료 로 준다)" % ", ".join(후들)) if len(후들) > 1 else ""))
     if not p:
-        print("C2 재료 표가 없다 — %s 에 유사기업_재료_*.csv(peer_조립.py) 가 필요하다" % peers)
+        print("C2 재료 표가 없다 — %s 또는 %s 에 유사기업_재료_*.csv(peer_조립.py) 가 필요하다" % (방, peers))
         return 입력오류
     rows = list(csv.DictReader(io.open(p, encoding="utf-8-sig")))
     if not rows:
@@ -398,7 +436,7 @@ def main(argv=None):
     대상 = {"회사명": t.get("회사명"), "고유번호": t.get("고유번호"), "종목코드": t.get("종목코드"),
           "값": {v["이름"]: 척도[v["이름"]]["대상값"] for v in 쓸}}
     결과 = {"형식": "유사기업거리 1", "만든날": datetime.date.today().isoformat(), "설정": S,
-          "입력": {"재료": os.path.basename(p), "열": {v["이름"]: v["실제열"] for v in 변수},
+          "입력": {"재료": os.path.basename(p), "재료까닭": 고른까닭, "열": {v["이름"]: v["실제열"] for v in 변수},
                  "핵심표본": os.path.basename(kp) if os.path.exists(kp) else None},
           "대상": 대상, "방식": 방식, "척도": 척도, "후보": out, "신호": 신호}
     io.open(os.path.join(peers, "유사기업거리.json"), "w", encoding="utf-8").write(json.dumps(결과, ensure_ascii=False, indent=1))

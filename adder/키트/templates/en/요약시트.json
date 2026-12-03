@@ -1,0 +1,87 @@
+{
+ "형식": "요약시트 1",
+ "언어": "en",
+ "설명": "0. 요약의 언어별 글. 「시트이름」·「틀」(행 ID 마다 열 ID 와 글)·「수식글」(부제 수식 속의 글 조각)은 생성기가 스캐폴드를 지을 때 입히고(배치_납품.언어입히기), 「글」은 붓기가 적는다(_요약붓기). 줄의 자리와 상한은 생성기/납품시트/S00.jsonl, 구획 id 와 줄의 대응 · 글자 수 기준은 스크립트/요약시트설정.json 에 있다",
+ "시트이름": "0. Summary",
+ "틀": {
+  "S00R001": {
+   "이름": "Summary"
+  },
+  "S00R010": {
+   "이름": "Conclusion"
+  },
+  "S00R011": {
+   "머리": "Value"
+  },
+  "S00R012": {
+   "머리": "Price"
+  },
+  "S00R013": {
+   "머리": "What the price assumes"
+  },
+  "S00R014": {
+   "머리": "What decides it"
+  },
+  "S00R015": {
+   "머리": "Basis"
+  },
+  "S00R016": {
+   "머리": "What would change this"
+  },
+  "S00R020": {
+   "이름": "Company and key questions"
+  },
+  "S00R030": {
+   "이름": "Scenarios"
+  },
+  "S00R031": {
+   "머리": "Scenario",
+   "글": "World",
+   "값1": "Value per share",
+   "값2": "vs. close"
+  },
+  "S00R032": {
+   "머리": "Bear"
+  },
+  "S00R033": {
+   "머리": "Base"
+  },
+  "S00R034": {
+   "머리": "Bull"
+  },
+  "S00R040": {
+   "이름": "Assumption blocks"
+  },
+  "S00R041": {
+   "머리": "Block",
+   "글": "In one sentence",
+   "값1": "Sheet"
+  },
+  "S00R060": {
+   "이름": "Signals to watch"
+  },
+  "S00R061": {
+   "머리": "Signal",
+   "글": "Where it stands now, and what changes if it moves"
+  },
+  "S00R070": {
+   "이름": "Limits and open questions"
+  },
+  "S00R080": {
+   "이름": "Disclosures"
+  }
+ },
+ "수식글": {
+  " | 평가기준일 ": " | Valuation date ",
+  " | 적용 시나리오: \"&": " | Scenario applied: \"&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(",
+  "&\" | (단위: \"&": ",\"비관\",\"Bear\"),\"기준\",\"Base\"),\"낙관\",\"Bull\")&\" | (Unit: \"&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(",
+  "&\", 주당 금액은 \"&": ",\"백만원\",\"KRW million\"),\"백만달러\",\"USD million\"),\"천원\",\"KRW thousand\")&\", per-share amounts in \"&SUBSTITUTE(SUBSTITUTE(",
+  "&\")\"": ",\"달러\",\"USD\"),\"원\",\"KRW\")&\")\""
+ },
+ "글": {
+  "안내": "Figures quoted in the text on this sheet are the values at the time the workbook was built. If you change an assumption, the summary text must be rebuilt (only value per share and the gap to the closing price in the Scenarios section follow sheet 1).",
+  "없음": "No summary text yet. Run `python 스크립트/요약글.py 가정.json`, then pour again.",
+  "지금": "Now: ",
+  "바뀌면": "If it moves: "
+ }
+}

@@ -41,7 +41,7 @@ import requests
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PEERDIR = os.path.join(ROOT, "_raw", "peers")
 os.makedirs(PEERDIR, exist_ok=True)
-HN = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+HN = {"User-Agent": "DCF-research/1.0", "Accept": "application/json"}
 RCODE_CACHE = os.path.join(PEERDIR, "reuters_codes.json")
 
 
@@ -129,8 +129,6 @@ def 해외일봉(code: str, count: int = 400):
     return None, "조회 실패"
 
 
-SISE = "https://api.finance.naver.com/siseJson.naver"
-HF = {"User-Agent": "Mozilla/5.0", "Referer": "https://finance.naver.com/"}
 
 
 def 국내기간(code: str, 부터: str, 까지: str, 봉: str = "week"):
@@ -145,22 +143,24 @@ def 국내기간(code: str, 부터: str, 까지: str, 봉: str = "week"):
     p = os.path.join(PEERDIR, "sise_%s.json" % key)
     if os.path.exists(p):
         return json.load(io.open(p, encoding="utf-8")), "캐시"
-    import re
-    url = ("%s?symbol=%s&requestType=1&startTime=%s&endTime=%s&timeframe=%s"
-           % (SISE, code, 부터, 까지, 봉))
-    for attempt in range(3):
-        try:
-            r = requests.get(url, headers=HF, timeout=40)
-            if r.status_code == 200 and "날짜" in r.text:
-                rows = [(m.group(1), float(m.group(2))) for m in
-                        re.finditer(r'\["(\d{8})",\s*[\d.]+,\s*[\d.]+,\s*[\d.]+,\s*([\d.]+)',
-                                    r.text)]
-                if rows:
-                    json.dump(rows, io.open(p, "w", encoding="utf-8"))
-                    return rows, "신규"
-        except (requests.RequestException, ValueError):
-            pass
-        time.sleep(1.5 * (attempt + 1))
+    # 2026-11-29 — 종전 창구(api.finance.naver.com)는 robots.txt 가 자동 접근을 금지한다. 공식 창구(`시세창구.py`)에서 받는다:
+    # 종목 = 공공데이터포털 주식시세(권리 사건 조정) · 지수(KOSPI · KOSDAQ) = 한국은행 경제통계. 주봉의 날짜는 그 주의 마지막 거래일이다.
+    import 시세창구 as _창                                       # noqa: PLC0415
+    try:
+        if code.upper().lstrip(".") in ("KOSPI", "KOSDAQ", "KS11", "KQ11"):
+            rows = _창.지수일별(code, 부터, 까지)
+        else:
+            rows, _사건, _시장 = _창.국내일별(code, 부터, 까지)
+    except _창.키없음 as e:
+        return None, "%s" % e
+    except _창.받기실패 as e:
+        return None, "조회 실패(%s)" % e
+    if 봉 == "week":
+        rows = _창.주봉(rows)
+    rows = [[d, c] for d, c in rows]
+    if rows:
+        json.dump(rows, io.open(p, "w", encoding="utf-8"))
+        return rows, "신규"
     return None, "조회 실패"
 
 

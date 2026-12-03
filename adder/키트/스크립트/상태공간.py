@@ -27,6 +27,8 @@
 
 읽는 것 — 가정 곁 `_raw/`(`정상화.파일찾기` 차례)
     표현실현.json     실현매출(품목별 분기 매출) · 대장(사전밴드 · 채널 · 지표 · 판정) · 설정.주기준 · 설정.결산월
+    분기매출.json     표현실현.json 에 실현매출이 없고 `--대장` 이나 `--대리` 를 인자로 줬을 때의 분기 매출(분기매출.py 산출. 같은 꼴).
+                      인자가 없으면 읽지 않는다. 물량과 단가를 가를 정보가 없어 연간 길로 가는 종전 차례 그대로다
     fx_USDKRW_일별.csv 원달러 일별 종가(표현실현이 받은 캐시) — 단가가 달러면 분기 평균을 쓴다
     동인원천.json      A3 판매량공시 · 판가공시 · 가동률공시 · 사업지표(연간 빈도의 대리변수)
     매출구분판정.json   구분[].매출구분 · Q지표 · P지표 — A3 계열을 구분에 잇는 이름(거친바퀴 `_A3계열` 과 같은 자)
@@ -441,6 +443,16 @@ def 분기재료(가정, 가정경로, 인자, 설정):
                 if _수(x):
                     매출.setdefault(k, {})[v["분기"]] = float(x)
         출처.append("표현실현 실현매출(%s)" % os.path.basename(표곳))
+    elif 인자.get("대장") or 인자.get("대리"):                  # 표현 추출이 없는 회사: 분기 매출은 분기매출.json, 가를 정보는 인자로
+        분, _분곳 = _파일("분기매출.json", 가정경로)
+        for v in ((분 or {}).get("실현매출") or []) if isinstance(분, dict) else []:
+            for k, x in (v.get("값") or {}).items():
+                if _수(x):
+                    매출.setdefault(k, {})[v["분기"]] = float(x)
+        if 매출:
+            출처.append("분기매출 실현매출(분기매출.json)")
+            if not isinstance(표, dict):
+                표 = {"설정": {"결산월": (분.get("설정") or {}).get("결산월")}}
     if 인자.get("대장"):
         대장 = 대장CSV(인자["대장"])
         출처.append("대장 %s" % os.path.basename(인자["대장"]))
@@ -912,7 +924,7 @@ def main(argv=None):
         return 입력오류
     결과 = 실행(가정, a.가정, {"단가통화": a.단가통화, "빈도": a.빈도, "분기매출": a.분기매출, "대장": a.대장, "환율": a.환율, "대리": a.대리}, 설)
     낼 = a.낼 or os.path.join(os.path.dirname(os.path.abspath(a.가정)), "_raw", "상태공간.json")
-    os.makedirs(os.path.dirname(낼), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(낼)), exist_ok=True)   # 폴더 없는 파일 이름(`--낼 x.json`)이면 dirname 이 빈 글이라 죽었다
     io.open(낼, "w", encoding="utf-8").write(json.dumps(결과, ensure_ascii=False, indent=1))
     print("상태공간 — 빈도 %s · 구분 %d · 제안 %d · 신호 %d%s → %s" % (
         (결과.get("입력") or {}).get("빈도", "-"), len(결과["구분"]), len(결과["제안"]), len(결과["신호"]),

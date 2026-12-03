@@ -80,12 +80,27 @@ def main():
     ap.add_argument("--줄머리없이", action="store_true", help="줄마다 붙이는 <줄 ID 이름 · 단위> 머리를 뺀다(옛 꼴)")
     a = ap.parse_args()
 
+    rc, L = 뜨기(a)
+    if rc:
+        return rc
+    for x in 회차맞추기(a.wb, a.out):
+        print(x)
+    경로, 말 = 산출물.안전쓰기(a.out, "\n".join(L))   # 회차 규약. 남의 덤프를 안 덮는다
+    for x in 말:
+        print(x)
+    print("저장: %s (%d줄, 회차 「%s」)" % (경로, len(L), 산출물.회차()))
+    return 0
+
+
+def 뜨기(a):
+    """워크북 하나를 덤프 줄 목록으로 뜬다. (rc, 줄 목록). a 는 main 의 인자 꼴(덤프인자 로 만든다).
+    회차실행 「덤프」 단계도 이 함수를 쓴다(7차 회차 27번)."""
     try:
         wbf = openpyxl.load_workbook(a.wb)
         wbv = openpyxl.load_workbook(a.wb, data_only=True)
     except Exception as e:                                   # noqa: BLE001 — 없는 파일 · xlsx 가 아닌 파일
         sys.stderr.write("입력 오류 — 워크북을 못 열었습니다: %s (%s: %s)\n" % (a.wb, type(e).__name__, e))
-        return 입력오류
+        return 입력오류, None
     sheets = [s.strip() for s in a.시트.split(",") if s.strip()] if a.시트 else None
     import 좌표  # noqa: E402
     지 = None
@@ -94,19 +109,19 @@ def main():
     except 좌표.좌표오류 as e:
         if sheets and any(s.isdigit() for s in sheets):      # 번호로 부르면 지도가 있어야 한다
             sys.stderr.write("좌표 오류 — %s\n" % e)
-            return 입력오류
+            return 입력오류, None
     if sheets and any(s.isdigit() for s in sheets):          # 시트 번호 → 지금 시트 이름 (좌표 지도)
         try:
             sheets = [지.시트(s) if s.isdigit() else s for s in sheets]
         except 좌표.좌표오류 as e:
             sys.stderr.write("좌표 오류 — %s\n" % e)
-            return 입력오류
+            return 입력오류, None
     줄머리 = 줄머리표(지, wbf, wbv) if (지 is not None and not a.줄머리없이) else (lambda _시트이름, _행: None)
     없는 = [s for s in (sheets or []) if s not in wbf.sheetnames]
     if 없는:                                                 # 빈 파일을 내고 rc 0 으로 끝나면 그 시트의 검증이 조용히 빠진다
         sys.stderr.write("입력 오류 — 이 워크북에 없는 시트입니다: %s (있는 시트: %s). 시트는 번호로 주십시오(--시트 9)\n"
                          % (" · ".join("「%s」" % s for s in 없는), " · ".join(wbf.sheetnames)))
-        return 입력오류
+        return 입력오류, None
     L = []
     for ws in wbf.worksheets:
         if sheets and ws.title not in sheets:
@@ -150,11 +165,42 @@ def main():
             if cells:
                 머리 = 줄머리(ws.title, r)
                 L.append(("%s " % 머리 if 머리 else "") + " | ".join(cells))
-    경로, 말 = 산출물.안전쓰기(a.out, "\n".join(L))   # 회차 규약 — 남의 덤프를 안 덮는다
-    for x in 말:
-        print(x)
-    print("저장: %s (%d줄, 회차 「%s」)" % (경로, len(L), 산출물.회차()))
-    return 0
+    return 0, L
+
+
+def 덤프인자(wb, out=None, 시트=None, 수식길이=0, 범위=None, 검증용=True, 줄머리없이=False):
+    """뜨기 에 줄 인자 꼴. 다른 도구가 부를 때 쓴다."""
+    return argparse.Namespace(wb=wb, out=out, 시트=시트, 수식길이=수식길이, 범위=범위, 검증용=검증용, 줄머리없이=줄머리없이)
+
+
+def 회차폴더찾기(경로):
+    """경로에서 위로 올라가며 가정 파일(가정.json 또는 가정_*.json)이 있는 첫 폴더. 없으면 None."""
+    d = os.path.dirname(os.path.abspath(경로))
+    while True:
+        try:
+            있나 = any(n == "가정.json" or (n.startswith("가정_") and n.endswith(".json")) for n in os.listdir(d))
+        except OSError:
+            있나 = False
+        if 있나:
+            return d
+        위 = os.path.dirname(d)
+        if 위 == d:
+            return None
+        d = 위
+
+
+def 회차맞추기(wb, out):
+    """7차 회차 27번. 회차 환경변수가 없으면 출력 경로의 회차 폴더 이름(없으면 워크북의 회차 폴더 이름)을 회차로 쓴다.
+    예전에는 작업 폴더 이름을 회차로 써서, 다른 곳에서 돌리면 파일 이름에 「__<작업 폴더>」 꼬리가 붙고 회차가 섞였다.
+    워크북과 출력의 회차 폴더가 다르면 경보한다. 경보 글 목록을 돌려준다."""
+    말 = []
+    출곳, 책곳 = 회차폴더찾기(out), 회차폴더찾기(wb)
+    if not (os.environ.get("DCF_회차") or os.environ.get("DCF_ROUND") or "").strip() and (출곳 or 책곳):
+        os.environ["DCF_회차"] = os.path.basename(출곳 or 책곳)
+    if 책곳 and (출곳 is None or os.path.normcase(출곳) != os.path.normcase(책곳)):
+        말.append("회차 경보: 출력 %s 이 워크북의 회차 폴더(%s) 밖에 있다. 다른 회차의 덤프와 섞일 수 있다"
+                  % (out, 책곳))
+    return 말
 
 
 if __name__ == "__main__":

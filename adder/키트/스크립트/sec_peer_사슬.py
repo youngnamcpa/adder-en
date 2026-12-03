@@ -201,9 +201,21 @@ def 돌림(이름, 인자, 필수=True):
     if r.returncode != 0:
         print((r.stdout or "")[-800:])
         print((r.stderr or "")[-800:])
+        if 필수 and "SEC_CONTACT_EMAIL" in ((r.stdout or "") + (r.stderr or "")) and not (os.environ.get("SEC_CONTACT_EMAIL") or "").strip():
+            sys.exit(연락처멈춤글(이름))
         if 필수:
             sys.exit("사슬 중단 — %s 가 실패했습니다. 위 출력을 보십시오." % 이름)
     return r
+
+
+def 연락처멈춤글(이름):
+    """2026-12-03 에스원 9차 10번. SEC 연락처가 없어 멈춘 자리에서 무엇을 어디에 넣으면 되는지 말한다. 연락처 값은 사람이 넣는다(지어 넣지 않는다)."""
+    return ("사슬 중단. %s 가 SEC 연락처(환경변수 SEC_CONTACT_EMAIL)가 없어 멈췄습니다.\n"
+            "  넣는 곳: 키트 폴더에서 `python -X utf8 스크립트/준비점검.py --저장 SEC_CONTACT_EMAIL` 을 치고 본인 이메일을 넣습니다"
+            "(안내 `시작하기_인증키.md` 「필수 2 SEC 연락처」). 값은 화면 · 로그 · 파일에 적지 않습니다.\n"
+            "  넣은 뒤: 같은 사슬 명령을 다시 돌립니다.\n"
+            "  넣지 않으면: 미국 상장 동종은 표본에 못 들어옵니다. 국내 동종이 0곳이면 조립기 `βU_<표본>.json` 의 "
+            "`본값.축소.동종없음` 후보 표(산업 βU)에서 사람이 고릅니다" % 이름)
 
 
 def _sub(t):
