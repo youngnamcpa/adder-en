@@ -330,11 +330,16 @@ class 판:
     """회사 폴더 하나의 맥락 — 경로 · 관할 · 날짜 둘 · 결산월 · 표기 · 옵션."""
 
     def __init__(self, 폴더, 가정=None, 국가=None, 평가기준일=None, 재무기준일=None, 결산월=None, 표기=None, 종목=None, 종가=None,
-                 해수=None, 도구=None, **옵션):
+                 해수=None, 도구=None, 기록=None, **옵션):
+        """기록: 진행판의 회사 칸(dict). 판정 8회차 J8-3. 인자와 가정에서 못 얻은 칸만 이 기록으로 채운다(`기록에서` 에 무엇을 읽었는지 남긴다)."""
         self.폴더 = os.path.abspath(폴더)
         self.도구 = os.path.abspath(도구) if 도구 else os.path.join(self.폴더, "스크립트")
         self.경보 = []
-        self.가정 = 가정찾기(self.폴더, 가정)
+        기록 = 기록 if isinstance(기록, dict) else {}
+        self.기록에서 = []
+        self.가정 = 가정찾기(self.폴더, 가정, 기록.get("가정"))
+        if not 가정 and self.가정 and self.가정 == 기록.get("가정"):
+            self.기록에서.append("가정 %s" % self.가정)
         self.가정자료 = _읽기(self.상(self.가정), {}) if self.가정 else {}
         메타 = self.가정자료.get("메타") if isinstance(self.가정자료.get("메타"), dict) else {}
         기간 = self.가정자료.get("기간") if isinstance(self.가정자료.get("기간"), dict) else {}
@@ -344,6 +349,9 @@ class 판:
             self.국가 = {"KRW": "KR", "USD": "US"}.get(통화)
         if not self.국가 and os.path.isfile(self.상("_raw/companyfacts.json")):
             self.국가 = "US"
+        if not self.국가 and 기록.get("국가") in ("KR", "US"):
+            self.국가 = 기록["국가"]
+            self.기록에서.append("국가 %s" % self.국가)
         gT = gF = None
         if self.가정자료:
             try:
@@ -357,19 +365,32 @@ class 판:
             except Exception:                                          # noqa: BLE001
                 gT = gF = None
         self.T = 평가기준일 or gT
-        self.F = 재무기준일 or gF or self.T
+        if not self.T and 기록.get("평가기준일"):
+            self.T = 기록["평가기준일"]
+            self.기록에서.append("평가기준일 %s" % self.T)
+        self.F = 재무기준일 or gF or 기록.get("재무기준일") or self.T
+        if not (재무기준일 or gF) and 기록.get("재무기준일"):
+            self.기록에서.append("재무기준일 %s" % self.F)
         for 이름, 인, 가 in (("평가기준일", 평가기준일, gT), ("재무기준일", 재무기준일, gF)):
             if 인 and 가 and 인 != 가:
                 self.경보.append("--%s %s 이(가) 가정의 %s 와 다르다 — 인자를 쓴다" % (이름, 인, 가))
         g결산 = 기간.get("결산월")
         self.결산월 = int(결산월) if 결산월 else (int(g결산) if g결산 else None)
+        if self.결산월 is None and 기록.get("결산월"):
+            self.결산월 = int(기록["결산월"])
+            self.기록에서.append("결산월 %s" % self.결산월)
         if 결산월 and g결산 and int(결산월) != int(g결산):
             self.경보.append("--결산월 %s 이(가) 가정의 기간.결산월 %s 와 다르다 — 인자를 쓴다" % (결산월, g결산))
         self.해수 = int(해수) if 해수 else (int(기간["실적연도수"]) if 기간.get("실적연도수") else None)
-        self.표기 = 안전이름(표기 or 메타.get("회사명") or os.path.basename(self.폴더))
+        self.표기 = 안전이름(표기 or 메타.get("회사명") or 기록.get("표기") or os.path.basename(self.폴더))
         self.금액단위 = 메타.get("금액단위")
-        self.종목 = 종목
+        self.종목 = 종목 or 기록.get("종목")
+        if not 종목 and self.종목:
+            self.기록에서.append("종목 %s" % self.종목)
         self.종가 = 종가
+        if 종가 is None and isinstance(기록.get("종가"), (int, float)) and not isinstance(기록.get("종가"), bool):
+            self.종가 = float(기록["종가"])
+            self.기록에서.append("종가 %s" % 기록["종가"])
         self.옵션 = 옵션
 
     def 상(self, p):
@@ -401,15 +422,36 @@ class 판:
         return {k: v[k] for k in sorted(v) if not k.startswith("_")}
 
 
-def 가정찾기(폴더, 지정=None):
-    """가정 파일(폴더 상대) — 지정이 먼저, 없으면 `가정_*.json` 하나(예시 · 템플릿 · 스키마는 뺀다). 여럿이면 입력 오류."""
+def 가정찾기(폴더, 지정=None, 기록=None):
+    """가정 파일(폴더 상대). 지정이 먼저, 그다음 진행판 회사 칸에 적힌 가정(파일이 있을 때), 없으면 `가정_*.json` 하나
+    (예시 · 템플릿 · 스키마는 뺀다), 그것도 없으면 `가정.json`(판정 8회차 J8-3). `가정_*.json` 이 여럿이면 입력 오류."""
     if 지정:
         return os.path.relpath(os.path.abspath(지정), 폴더) if os.path.isabs(지정) else 지정
+    if 기록 and os.path.isfile(os.path.join(폴더, 기록)):
+        return 기록
     후보 = [os.path.basename(p) for p in glob.glob(os.path.join(폴더, "가정_*.json"))
           if not re.match(r"가정_(예시|템플릿|스키마)", os.path.basename(p))]
     if len(후보) > 1:
         raise 입력문제("가정 파일이 여럿이다(%s) — --가정 으로 하나를 고른다" % " · ".join(sorted(후보)))
-    return 후보[0] if 후보 else None
+    if 후보:
+        return 후보[0]
+    return "가정.json" if os.path.isfile(os.path.join(폴더, "가정.json")) else None
+
+
+def 진행판회사(폴더):
+    """판정 8회차 J8-3. 회사 폴더 진행판의 회사 칸(인자 없이 돌 때 기본값). 종가가 없으면 마지막 역산 기록의 `--주가` 를 읽는다."""
+    d = _읽기(os.path.join(폴더, 판이름))
+    if not isinstance(d, dict):
+        return {}
+    회 = dict(d.get("회사") or {}) if isinstance(d.get("회사"), dict) else {}
+    if 회.get("종가") is None:
+        명 = (((d.get("단계") or {}).get("역산") or {}).get("명령") or []) if isinstance(d.get("단계"), dict) else []
+        if isinstance(명, list) and "--주가" in 명 and 명.index("--주가") + 1 < len(명):
+            try:
+                회["종가"] = float(명[명.index("--주가") + 1])
+            except (TypeError, ValueError):
+                pass
+    return 회
 
 
 class 입력문제(Exception):
@@ -481,11 +523,16 @@ def _자체검사입력(판):
     return _가(판) + [("_raw/모순장부.json", "파일", False)]
 
 
+A2사람칸 = ("갈래", "보정", "보정_주의닫음", "확인불가")   # 판정 8회차 O8-3. 원천 도구(dart · sec · tw 원천)가 쓰지 않고 A2 갈래만 쓰는 칸
+
+
 def _A2보정표지(판, p):
+    """판정 8회차 O8-3. A2 표지는 갈래만 쓰는 사람 칸(A2사람칸)이 있을 때만. 「원천근거」 는 도구 산출에도 늘 있어 표지로 보지 않는다."""
     d = _읽기(판.상(p))
-    if isinstance(d, dict) and (d.get("갈래") == "A2" or "보정" in d or "원천근거" in d):
-        return "A2 보정본(갈래 · 보정 칸)"
-    if 판.있나("_raw/도구원본/원천_조립.json"):
+    if isinstance(d, dict) and any(k in d for k in A2사람칸):
+        return "A2 보정본(%s 칸)" % " · ".join(k for k in A2사람칸 if k in d)
+    if 판.있나("_raw/도구원본/원천_조립.json") and not (isinstance(d, dict) and isinstance(d.get(판표지키), dict)):
+        # 이 실행기가 판 표지를 찍어 지은 도구 산출이면 도구원본 폴더가 남아 있어도 보정본이 아니다(고쳤으면 「지은 뒤 고쳐졌다」 로 막는다)
         return "도구 원본을 `_raw/도구원본/` 으로 옮긴 보정본"
     return None
 
@@ -794,7 +841,8 @@ def _옛판(판, s, rec, 명령, h, 막):
         보존꼴 = " · ".join("%s.<지문 또는 시각>.보존.json" % os.path.splitext(p)[0] for p in s.보호(판))
         글 = "%s. --다시 %s %s 이번 판 산출을 만든다. 덮기 전에 지금 산출을 보존본(%s)으로 남기고 %s/%s 에 싣는다%s" % (
             머리, s.이름, 조사, 보존꼴, 작업곳, 보존목록,
-            ". 갈래가 고친 몫(%s)은 그 보존본에서 새 산출로 옮긴다" % " · ".join(갈래) if 갈래 else "")
+            ". 갈래가 고친 몫(%s)은 도구가 옮기지 않는다. 사람이 그 보존본에서 새 산출로 옮긴다(--다시 뒤 보존본에만 있는 칸은 %s/%s 의 "
+            "`옮길칸` 과 화면에 적는다)" % (" · ".join(갈래), 작업곳, 보존목록) if 갈래 else "")
     return {"종류": 종류2, "판": 종류, "글": 글, "지금지문": 지금, "막": list(막)}
 
 
@@ -855,6 +903,28 @@ def 보존하기(판, s, rec, p, 까닭):
     목록.append({"단계": s.이름, "원래": p, "보존": 낼, "때": _지금(), "까닭": 까닭, "해시": h})
     _쓰기(목록곳, 목록)
     return 낼
+
+
+def 옮길칸(판, 보존, 원래):
+    """판정 8회차 N8-1 · O8-2. --다시 로 덮은 뒤 보존본에만 있고 새 산출에 없는 최상위 칸. 낸다: [{키, 개수}]. 사람이 옮길 후보 목록이다(도구는 옮기지 않는다).
+    개수는 그 칸이 목록 · 사전이면 길이, 아니면 1. 이 실행기의 판 표지 칸은 뺀다."""
+    옛 = _읽기(판.상(보존)) if 판.있나(보존) else None
+    새 = _읽기(판.상(원래)) if 판.있나(원래) else None
+    if not (isinstance(옛, dict) and isinstance(새, dict)):
+        return []
+    return [{"키": k, "개수": len(v) if isinstance(v, (list, dict)) else 1} for k, v in 옛.items() if k not in 새 and k != 판표지키]
+
+
+def 옮길칸싣기(판, 보존, 칸):
+    """보존 목록(`_회차실행/보존.json`)에서 그 보존본 줄에 `옮길칸` 을 싣는다."""
+    목록곳 = os.path.join(판.폴더, 작업곳, 보존목록)
+    목록 = _읽기(목록곳, [])
+    if not isinstance(목록, list):
+        return
+    for x in 목록:
+        if isinstance(x, dict) and x.get("보존") == 보존:
+            x["옮길칸"] = 칸
+    _쓰기(목록곳, 목록)
 
 
 def 옛판경보들(d):
@@ -1291,8 +1361,10 @@ def 판고치기(판, 고침):
         고침(d)
         d["형식"] = 형식
         d["고친때"] = _지금()
-        d["회사"] = {"표기": 판.표기, "국가": 판.국가, "평가기준일": 판.T, "재무기준일": 판.F, "결산월": 판.결산월,
-                   "가정": 판.가정, "종목": 판.종목}
+        옛회사 = d.get("회사") if isinstance(d.get("회사"), dict) else {}  # 판정 8회차 J8-3. 모르는 칸(None)으로 지난 기록을 덮지 않는다
+        새회사 = {"표기": 판.표기, "국가": 판.국가, "평가기준일": 판.T, "재무기준일": 판.F, "결산월": 판.결산월,
+                "가정": 판.가정, "종목": 판.종목, "종가": 판.종가}
+        d["회사"] = dict(옛회사, **{k: v for k, v in 새회사.items() if v is not None})
         d["이력"] = d["이력"][-이력상한:]
         _쓰기(판경로(판), d)
         return d
@@ -1699,7 +1771,8 @@ def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, �
             어긋 = ["%s(%s)" % (p, x) for p in s.보호(판) if 판.있나(p) for x in [s.보호어긋남(판, p)] if x] if 막 else []
             if 어긋:
                 r = 멈(s, 입력오류, "보호된 판단 산출이 가정과 어긋난다: %s. --다시 %s 로 다시 돌린다(덮기 전에 지금 산출을 "
-                      "`<이름>.<지문 또는 시각>.보존.json` 으로 남기고 _회차실행/보존.json 에 싣는다. 갈래가 고친 몫은 보존본에서 옮긴다)"
+                      "`<이름>.<지문 또는 시각>.보존.json` 으로 남기고 _회차실행/보존.json 에 싣는다. 갈래가 고친 몫은 도구가 옮기지 않는다. "
+                      "사람이 보존본에서 옮긴다. 보존본에만 있는 칸은 보존.json 의 `옮길칸` 에 적는다)"
                       % (" · ".join(어긋), s.이름))
                 if r is None:
                     continue
@@ -1810,6 +1883,15 @@ def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, �
                 "입력해시": h, "끝입력해시": h끝, "입력": 쪽, "raw파일수": nraw, "산출": 산출해시(판, s),
                 "산출해시": _sha(json.dumps(산출해시(판, s), sort_keys=True).encode("utf-8")), "자동산출": 자동,
                 "끝줄": 끝줄(글), "로그": os.path.relpath(로그, 판.폴더).replace("\\", "/"), "명령": 명령 or ["(내부)"]}
+        for x in 보존들:                                               # 판정 8회차 N8-1 · O8-2. 보존본에만 있는 칸을 사람이 옮길 후보로 싣는다
+            칸 = 옮길칸(판, x["보존"], x["원래"])
+            x["옮길칸"] = 칸
+            옮길칸싣기(판, x["보존"], 칸)
+            if 칸:
+                말 = ("보존본 %s 에만 있고 새 산출 %s 에 없는 칸 %d개: %s. 도구는 옮기지 않는다. 사람이 보존본에서 새 산출로 옮기거나 옮기지 않을 까닭을 적는다"
+                      "(목록 %s/%s 의 옮길칸)" % (x["보존"], x["원래"], len(칸), " · ".join("%s %d" % (c["키"], c["개수"]) for c in 칸), 작업곳, 보존목록))
+                쓰기(말)
+                알림("%-10s 경보: %s" % (s.이름, 말))
         if 보존들:
             rec새["보존"] = 보존들
         if 찍은:
@@ -2179,7 +2261,7 @@ def main(argv=None):
         p = 판(폴더, 가정=a.가정, 국가=("US" if a.미국 else a.국가), 평가기준일=a.평가기준일, 재무기준일=a.재무기준일, 결산월=a.결산월,
               표기=a.표기, 종목=a.종목, 종가=a.종가, 해수=a.해수, 도구=a.도구,
               붓기경보무시=a.붓기경보무시, 생성기=a.생성기, 상한초=a.상한분 * 60,
-              표식인수=a.표식인수, 언어=a.언어)
+              표식인수=a.표식인수, 언어=a.언어, 기록=진행판회사(폴더))
     except 입력문제 as e:
         print("입력 오류 — %s" % e)
         return 입력오류
@@ -2209,6 +2291,8 @@ def main(argv=None):
         if x not in {s.이름 for s in 고른}:
             고른 = [s for s in 단계들 if s in 고른 or s.이름 == x]
     print("회차실행 — %s · %s · T %s · F %s · 결산월 %s · 단계 %d%s" % (p.표기, p.국가, p.T, p.F, p.결산월, len(고른), " (보기)" if a.보기 else ""))
+    if p.기록에서:
+        print("진행판 회사 칸에서 읽음(인자 · 가정에 없어서): %s" % " · ".join(p.기록에서))
     if any(s.이름 in ("원천", "동인원천") for s in 고른):
         for x in _A1안내(p):
             print(x)

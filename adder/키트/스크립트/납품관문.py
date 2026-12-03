@@ -142,6 +142,19 @@ def 모순확인(p):
     return len(걸), " · ".join("%s" % (x.get("ID") or x.get("id") or "?") for x in 걸[:8])
 
 
+def 겹침글(가정경로):
+    """판정 8회차 N8-3. 이 관문의 넘긴 몫 조건은 자체검사 몫(15번 판정 · 검토 의견 · 자체검사 경보)을 빼고 센다(자체검사 조건이 따로 본다).
+    장부 파일(`_raw/넘긴몫.json`)의 미결 가운데 출처가 자체검사인 줄 수를 읽어 「자체검사 조건과 겹치는 N건 빼고」 글로 돌려준다.
+    장부가 없으면 그 뜻만 적는다."""
+    try:
+        장 = _읽기(os.path.join(os.path.dirname(os.path.abspath(가정경로)), "_raw", "넘긴몫.json"))
+        미 = [x for x in 장.get("줄") or [] if isinstance(x, dict) and x.get("상태") == "미결" and not x.get("사유")]
+        n = sum(1 for x in 미 if ("%s" % x.get("출처") or "").startswith("자체검사"))
+        return "자체검사 조건과 겹치는 %d건 빼고. 장부 _raw/넘긴몫.json 요약은 미결 %d건" % (n, len(미))
+    except (OSError, ValueError, AttributeError):
+        return "자체검사 조건과 겹치는 자체검사 몫은 빼고 셈"
+
+
 def 넘긴몫확인(가정, 가정경로):
     """돌려주는 것: (미결 수, 글). 못 보면 (None, 까닭)."""
     try:
@@ -327,9 +340,10 @@ def 보기(가정경로, 언어=None, 자체검사파일=None, 대조파일=None
        "_raw/모순장부.json 의 그 줄을 풀어 상태를 「해소」로 적거나 「승격」을 적는다. 목록: python 스크립트/모순장부.py %s --보기" % 가정말,
        "" if cn is None else "승격 없는 critical %d건" % cn)
     nn, 말 = 넘긴몫확인(가정, 가정경로)
-    넣기("넘긴몫", "넘긴 몫 미결 0", ["확인 못 함: %s" % 말] if nn is None else (["넘긴 몫 미결 %d건: %s" % (nn, 말)] if nn else []),
+    겹 = 겹침글(가정경로) if nn is not None else ""
+    넣기("넘긴몫", "넘긴 몫 미결 0", ["확인 못 함: %s" % 말] if nn is None else (["넘긴 몫 미결 %d건(%s): %s" % (nn, 겹, 말)] if nn else []),
        "원인을 고치거나 까닭을 적어 닫는다: python 스크립트/넘긴몫.py %s (닫기는 --사유 <키> \"<사유>\")" % 가정말,
-       "" if nn is None else "미결 %d건" % nn)
+       "" if nn is None else "미결 %d건(%s)" % (nn, 겹))
 
     for 언 in 볼언어:
         자 = 판자리(회차, 언)
