@@ -91,7 +91,7 @@
   "가중평균자본비용 (WACC)": "WACC",
   "영구기간 영업이익률": "the terminal operating margin",
   "예측기간 매출 증가율 (연 가감)": "average annual revenue growth from the last full fiscal year",
-  "예측기간 매출 증가율": "average annual revenue growth from the last full fiscal year",
+  "예측기간 매출 증가율": "forecast-period revenue growth",
   "영구기간 ROIC (RONIC)": "terminal-period ROIC (RONIC)",
   "예측 끝 영업이익률 (원가 비율 걸음)": "the operating margin in the last forecast year",
   "비영업자산 할인율 (장부 대비)": "the discount to book value of non-operating assets",

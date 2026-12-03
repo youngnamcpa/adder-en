@@ -321,9 +321,49 @@ _기re = re.compile(r"(?:제\s*)?(?<!\d)(\d{1,3})\s*(?:\(\s*(?:당|전|전전)\s
 _부분re = re.compile(r"반\s*기|[1-3]\s*분\s*기|분\s*기")
 
 
+# 판정 4회차 Q19(오뚜기). 가격 표 열 머리가 「2025년 1~6월」 처럼 해와 달 구간으로 적혀 「제 N기」 가 없다. 기간을 읽지 못해
+# 요약 글이 반기 값을 「2025년」 연간 값으로 읽었다. 해 · 달 구간(「1~6월」) · 상하반기 · 분기 머리를 기간으로 읽는다(원문 꼴의 규칙, 판단값 아님)
+_달구간re = re.compile(r"((?:19|20)\d{2})\s*[년.]?\s*(\d{1,2})\s*월?\s*[~∼\-]\s*(\d{1,2})\s*월")
+_반기머리re = re.compile(r"((?:19|20)\d{2})\s*년?\s*(상|하)\s*반\s*기")
+_분기머리re = re.compile(r"((?:19|20)\d{2})\s*년?\s*([1-4])\s*분\s*기")
+
+
+def _말일(y, m):
+    return (datetime.date(y + (m == 12), m % 12 + 1, 1) - datetime.timedelta(days=1)).isoformat()
+
+
+def 머리기간(이름):
+    """열 머리 글 하나에 해 · 달 구간이 적혀 있으면 {"기간", "개월", "꼴"}, 아니면 None.
+    1~12월은 「연간:YYYY-12」, 1월에서 시작하면 「누적:시작~끝」, 그 밖은 「구간:시작~끝」 이다."""
+    x = 이름 or ""
+    mo = _달구간re.search(x)
+    if mo:
+        y, a, b = int(mo.group(1)), int(mo.group(2)), int(mo.group(3))
+    elif _반기머리re.search(x):
+        mo = _반기머리re.search(x)
+        y, (a, b) = int(mo.group(1)), ((1, 6) if mo.group(2) == "상" else (7, 12))
+    elif _분기머리re.search(x):
+        mo = _분기머리re.search(x)
+        y, q = int(mo.group(1)), int(mo.group(2))
+        a, b = 3 * q - 2, 3 * q
+    else:
+        return None
+    if not (1 <= a <= b <= 12):
+        return None
+    개월 = b - a + 1
+    if 개월 == 12:
+        기 = "연간:%04d-12" % y
+    else:
+        기 = "%s:%04d-%02d-01~%s" % ("누적" if a == 1 else "구간", y, a, _말일(y, b))
+    return {"기간": 기, "개월": 개월, "꼴": 열꼴(x)}
+
+
 def 열꼴(이름):
     """열 이름에서 기간 표지를 뺀 나머지(「수량」 · 「금액」 · 「」)."""
-    x = _기re.sub(" ", 이름 or "")
+    x = _달구간re.sub(" ", 이름 or "")
+    x = _반기머리re.sub(" ", x)
+    x = _분기머리re.sub(" ", x)
+    x = _기re.sub(" ", x)
     x = _부분re.sub(" ", x)
     x = re.sub(r"(?:19|20)\d{2}\s*년?", " ", x)
     return re.sub(r"\s+", "", x)
@@ -335,7 +375,9 @@ def 열기간들(표, 문):
     시, 끝, 개월, 중간 = 보고서기간(문)
     이름들 = 표.get("열이름") or []
     수들 = [int(m.group(1)) if m else None for m in (_기re.search(x or "") for x in 이름들)]
-    낸 = [None] * len(이름들)
+    # 판정 4회차 Q19. 「2025년 1~6월」 처럼 해와 달로 적은 머리는 그대로 기간이다(「제 N기」 보다 먼저 읽는다)
+    낸 = [머리기간(x) for x in 이름들]
+    수들 = [None if 낸[j] else n for j, n in enumerate(수들)]
     if not 끝 or not any(n is not None for n in 수들):
         return 낸
     큰 = max(n for n in 수들 if n is not None)

@@ -29,7 +29,9 @@
          Narrative 꼴 경보 · 디스크의 요약 글이 지금 지은 글과 다름(--검사) · 저자 글 칸이 합쇼체가 아님(설정 `끝맺음.합쇼아님`) ·
          결합 분포(_raw/결합민감도.json)가 있는데 갈림 칸에 분포 문장이 없음 · 음수 판 조건(설정 `갈림.결합음수몫문턱`)인데 중앙값 · 음수 판 문장이 없음 ·
          반기 · 분기 기준일 회차에서 잔여 기간 매출의 전년 같은 기간 대비 증가율이 누계 실적의 것과 설정 `반기견줌.값` 넘게 다름
-         (견줌 창에 연결 범위 변동이 있으면 그 사실을 적고 전년 동기 길을 권하지 않는다)
+         (견줌 창에 연결 범위 변동이 있으면 그 사실을 적고 전년 동기 길을 권하지 않는다) ·
+         저자 글이 해만 적은 값(「2025년 2,917원」)이 원문 표(_raw/공시표*.json)의 그 해 연간 칸에는 없고 부분 기간 칸(「2025년 1~6월」)에만 있음,
+         또는 원문 표에서 그 값의 기간을 못 읽었는데 같은 칸에 부분 기간 표지가 있음(설정 `기간머리`)
   알림   신호 칸의 맨 숫자(저자가 관측해 적는 값) · 긴 문장 · 길이 상한으로 뺀 문장 · 짧은 꼴로 바꾼 문장 ·
          빼지 않는 문장(결합 분포)을 실어 칸이 글자 기준을 넘음(넘김 배수 안)
 판단값(줄 수 상한, 글자 기준, 허용 꼴, 금지 낱말)은 스크립트/요약글설정.json 한 곳에 있다.
@@ -579,10 +581,11 @@ def 표본부족옮김(결, 설):
     """판정 3회차 S2(제일기획). 결합 손잡이 가운데 근거 표본이 적다는 표지(설정 `갈림.표본부족표지`)가 출처에 있고
     근거 범위가 지금 값을 감싸지 않는(`범위밖`) 것. 이런 손잡이는 모든 판에서 지금 값의 한쪽에 서 분포를 통째로 옮긴다. 설정이 없으면 []."""
     표지 = ((설.get("갈림") or {}).get("표본부족표지") or {}).get("값") or []
-    if not isinstance(결, dict) or not 표지:
+    if not isinstance(결, dict):
         return []
+    # 판정 5회차 J5-1. 결합민감도가 거친 바퀴의 「범위 근거 약」 표지를 손잡이 `범위약` 에 싣는다. 출처 낱말이 없어도 그 표지를 읽는다
     return [h for h in (결.get("손잡이") or []) if isinstance(h, dict) and h.get("범위밖")
-            and any(t in "%s" % (h.get("출처") or "") for t in 표지)]
+            and (h.get("범위약") or any(t in "%s" % (h.get("출처") or "") for t in 표지))]
 
 
 def 견줌창단절(m):
@@ -598,9 +601,9 @@ def 견줌창단절(m):
         return None
     읽음, 걸림 = False, []
 
-    def 더(해, 종류, 글, 출처):
+    def 더(해, 종류, 글, 출처, 덧=None):
         if 끝해 - 1 <= 해 <= 끝해 and not any(x["해"] == 해 for x in 걸림):
-            걸림.append({"해": 해, "종류": 종류 or "구조 단절", "글": 글 or "", "출처": 출처})
+            걸림.append(dict({"해": 해, "종류": 종류 or "구조 단절", "글": 글 or "", "출처": 출처}, **(덧 or {})))
 
     for 이름_ in ("원천_조립.json", os.path.join("도구원본", "원천_조립.json")):
         조 = _raw읽기(m, 이름_)
@@ -611,7 +614,7 @@ def 견줌창단절(m):
             for x in 후보:
                 해들 = re.findall(r"\d{4}", "%s" % x.get("해", "")) if isinstance(x, dict) else []
                 if 해들:                                        # 「앞해 이음 뒷해」 의 뒷해가 범위가 바뀐 해
-                    더(int(해들[-1]), x.get("종류"), x.get("의심"), "_raw/%s 앵커.구조단절후보" % 이름_.replace(os.sep, "/"))
+                    더(int(해들[-1]), x.get("종류"), x.get("의심"), "_raw/%s 앵커.구조단절후보" % 이름_.replace(os.sep, "/"), _단절덧(x, int(해들[-1])))
             break
     넘 = _raw읽기(m, "넘긴몫.json")
     if isinstance(넘, dict) and isinstance(넘.get("줄"), list):
@@ -625,6 +628,76 @@ def 견줌창단절(m):
         읽음 = True
         더(블, "구조 블록 시작", "사람이 끊은 해", "가정 관측.구조블록시작연도")
     return 걸림 if 읽음 else None
+
+
+_날짜꼴 = re.compile(r"((?:19|20)\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})")
+
+
+def _단절덧(x, 해):
+    """판정 5회차 D5-2. 구조 단절 후보의 신호에서 편입일(그 해의 날짜 꼴)과 기여 매출(`기여매출`)을 읽는다. 없으면 빈 사전."""
+    덧 = {}
+    글들 = ["%s" % x.get("의심") or ""] + ["%s" % (y.get("글") or "") for y in (x.get("신호") or []) if isinstance(y, dict)]
+    for 글 in 글들:
+        for mo in _날짜꼴.finditer(글):
+            try:
+                d = datetime.date(int(mo.group(1)), int(mo.group(2)), int(mo.group(3)))
+            except ValueError:
+                continue
+            if d.year == 해:
+                덧["날짜"] = d
+                break
+        if "날짜" in 덧:
+            break
+    for y in (x.get("신호") or []):
+        if isinstance(y, dict) and isinstance(y.get("기여매출"), (int, float)) and not isinstance(y.get("기여매출"), bool):
+            덧["기여매출"] = y["기여매출"]
+            break
+    return 덧
+
+
+def _범위효과글(m, 단절, 누계말, 잔여말):
+    """판정 5회차 D5-2. 견줌 창에 걸린 편입이 누계 · 잔여 두 증가율 가운데 어느 쪽에 범위 변동 효과를 싣는지 적는다.
+    편입 회사가 그 기간에 연결된 몫이 올해와 전년 같은 기간에서 다르면 그 증가율이 효과를 품는다. 편입일을 알면 셈하고, 해만 알면
+    올해 편입은 두 증가율 모두, 전년 편입은 누계 증가율만 확정이고 잔여 기간 증가율은 편입이 전년 하반기 시작 전인지에 달렸다고 적는다."""
+    try:
+        import 기준일 as _기                                   # noqa: PLC0415
+        F = _기.재무기준일(m.가정)
+        결 = int(((m.가정.get("기간") or {}).get("결산월")) or 12)
+    except Exception:                                         # noqa: BLE001
+        return None
+    시작 = datetime.date(F.year, 1, 1) if 결 == 12 else datetime.date(F.year if F.month > 결 else F.year - 1, 결 + 1, 1)
+    끝 = datetime.date(시작.year + 1, 시작.month, 1) - datetime.timedelta(days=1)
+
+    def 앞해(d):
+        try:
+            return d.replace(year=d.year - 1)
+        except ValueError:
+            return d.replace(year=d.year - 1, day=28)
+
+    def 몫(D, a, b):
+        if D <= a:
+            return 1.0
+        if D > b:
+            return 0.0
+        return ((b - D).days + 1) / float((b - a).days + 1)
+    누 = (시작, F, 앞해(시작), 앞해(F))
+    잔 = (F + datetime.timedelta(days=1), 끝, 앞해(F) + datetime.timedelta(days=1), 앞해(끝))
+    글 = []
+    for x in 단절:
+        크 = (", 기여 매출 %s" % format(round(x["기여매출"]), ",")) if x.get("기여매출") is not None else ""
+        D = x.get("날짜")
+        if isinstance(D, datetime.date):
+            품 = [말 for 말, (a, b, c, d) in ((누계말, 누), (잔여말, 잔)) if abs(몫(D, a, b) - 몫(D, c, d)) > 1e-9]
+            유 = [말 for 말 in (누계말, 잔여말) if 말 not in 품]
+            글.append("%d 편입(편입일 %s%s): %s%s" % (x["해"], D.isoformat(), 크,
+                     ("%s 증가율이 범위 변동 효과를 품는다" % " · ".join(품)) if 품 else "두 증가율 모두 같은 범위다",
+                     (". %s 증가율은 두 기간 모두 편입 회사가 같은 몫으로 들어 유기 증가율이다" % " · ".join(유)) if 품 and 유 else ""))
+        elif x["해"] >= F.year:
+            글.append("%d 편입(편입일 확인 불가%s): 올해 편입이라 두 증가율 모두 범위 변동 효과를 품는다" % (x["해"], 크))
+        else:
+            글.append("%d 편입(편입일 확인 불가%s): %s 증가율은 범위 변동 효과를 품는다. %s 증가율은 편입일이 %s 이전이면 "
+                      "두 기간 모두 편입 회사가 온전히 들어 유기 증가율이고, 그 뒤면 효과를 품는다" % (x["해"], 크, 누계말, 잔여말, 잔[2].isoformat()))
+    return ". ".join(글) if 글 else None
 
 
 def 반기견줌(m):
@@ -656,12 +729,173 @@ def 반기견줌(m):
     # 전년 동기 길은 그 효과를 잔여 기간에 한 번 더 싣는다. 그래서 그 사실을 적고 전년 동기 길 권고를 거둔다. 재료를 못 읽으면 옛 글
     단절 = 견줌창단절(m)
     if 단절:
-        return (머리 + "견줌 창에 연결 범위 변동이 있습니다(%s). 두 증가율 모두 범위 변동 효과를 품어 유기 증가율이 아닙니다. "
-                "전년 동기 길(`잔여기간.py`)로 맞추면 그 효과를 잔여 기간에 한 번 더 셀 수 있어 권하지 않습니다. "
-                "범위 변동 전후 매출을 같은 범위로 맞춘 증가율(예: 편입 회사 매출을 뺀 값)로 잔여 기간 근거를 봅니다" % " · ".join(
-                    "%d %s: %s [%s]" % (x["해"], x["종류"], x["글"][:80], x["출처"]) for x in 단절))
+        # 판정 5회차 D5-2. 「두 증가율 모두 범위 변동 효과를 품는다」 는 편입이 전년 하반기에 이미 온전하면 틀린다(잔여 기간 증가율은 유기).
+        # 편입일을 알면 어느 쪽이 품는지 셈하고, 모르면 조건으로 적는다
+        효 = _범위효과글(m, 단절, "누계(%s)" % 사정.get("누계"), "잔여 기간(%s)" % 사정.get("잔여"))
+        return (머리 + "견줌 창에 연결 범위 변동이 있습니다(%s). %s. "
+                "전년 동기 길(`잔여기간.py`)로 맞추면 누계에 든 범위 변동 효과를 잔여 기간에 옮겨 실을 수 있어 권하지 않습니다. "
+                "범위 변동 전후 매출을 같은 범위로 맞춘 증가율(예: 편입 회사 매출을 뺀 값)로 잔여 기간 근거를 봅니다" % (" · ".join(
+                    "%d %s: %s [%s]" % (x["해"], x["종류"], x["글"][:80], x["출처"]) for x in 단절),
+                    효 or "범위 변동이 어느 증가율에 효과를 싣는지는 편입일에 달렸습니다(편입일 확인 불가)"))
     return (머리 + "계절성과 잔여 기간 근거를 보거나 "
             "`python 스크립트/잔여기간.py 가정.json` 으로 전년 동기 길과 견줍니다")
+
+
+def 기간머리글(가정, 가정경로):
+    """판정 5회차 O5-1. 자체검사가 요약 관문과 같은 기간 머리 경보를 읽게 한다. 한국어 요약 글을 (쓰지 않고) 지어 `기간머리검사` 를 돈다.
+    돌려주는 것: 경보 글 목록. 못 지으면 빈 목록."""
+    try:
+        가, 설, 원, _꼴 = 재료읽기(가정경로)
+        _낸, m, raw표 = 짓기(가, 가정경로, "ko", 원, 설)
+        return [t for t in m.경보 if t.startswith("기간 머리")]
+    except Exception:                                         # noqa: BLE001
+        return []
+
+
+def 반기견줌글(가정, 가정경로, R들):
+    """판정 4회차. 자체검사가 요약 관문과 같은 반기 견줌 경보를 읽게 한다(같은 셈, 같은 판단값). R들 = {시나리오: 엔진 결과}. 경보 글 또는 None."""
+    import types                                              # noqa: PLC0415
+    try:
+        m = types.SimpleNamespace(설=설정읽기(), 원={"R": R들}, 가정=가정, 경로=가정경로,
+                                  메타=가정.get("메타") if isinstance(가정.get("메타"), dict) else {},
+                                  폴더=os.path.dirname(os.path.abspath(가정경로)))
+        return 반기견줌(m)
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
+def _수읽기(글):
+    mo = re.search(r"\d[\d,]*(?:\.\d+)?", "%s" % (글 or ""))
+    try:
+        return float(mo.group(0).replace(",", "")) if mo else None
+    except ValueError:
+        return None
+
+
+def 공시칸기간(폴더):
+    """판정 4회차 Q19. 회차 `_raw/공시표*.json`(공시표뽑기.py 산출)의 표 칸 값을 열쇠로 [(기간, 개월, 접수, 표번호, 열이름)] 을 내는 사전.
+    표에 `열기간` 이 없으면 공시표뽑기의 열 머리 읽기(`열기간들`)로 다시 읽는다. 표가 없으면 빈 사전."""
+    import glob as _glob                                      # noqa: PLC0415
+    try:
+        import 공시표뽑기 as _뽑                               # noqa: PLC0415
+    except Exception:                                         # noqa: BLE001
+        _뽑 = None
+    낸 = {}
+    for p in sorted(_glob.glob(os.path.join(폴더, "_raw", "공시표*.json"))):
+        try:
+            d = _읽기(p)
+        except (OSError, ValueError):
+            continue
+        문들 = {x.get("접수"): x for x in (d.get("보고서") or []) if isinstance(x, dict)} if isinstance(d, dict) else {}
+        for t in (d.get("표") or []) if isinstance(d, dict) else []:
+            if not isinstance(t, dict):
+                continue
+            이름들 = t.get("열이름") or []
+            열기 = t.get("열기간")
+            if _뽑 is not None and (not 열기 or not any(열기)):
+                try:
+                    열기 = _뽑.열기간들(t, 문들.get(t.get("접수")) or {})
+                except Exception:                             # noqa: BLE001
+                    열기 = None
+            열기 = 열기 or [None] * len(이름들)
+            for r in t.get("줄") or []:
+                칸들 = r.get("칸") or []
+                시작 = max(0, len(이름들) - len(칸들))
+                for k, c in enumerate(칸들):
+                    v = _수읽기(c)
+                    j = 시작 + k
+                    x = 열기[j] if j < len(열기) else None
+                    if v is None or not x:
+                        continue
+                    낸.setdefault(round(v, 6), []).append((x.get("기간") or "", x.get("개월"), t.get("접수"), t.get("표번호"), 이름들[j] if j < len(이름들) else ""))
+    return 낸
+
+
+def 발췌칸기간(폴더, 설):
+    """판정 5회차 O5-1. `_raw/매출스트림_웹조사.json` 의 전문발췌 「내용」 에서 값과 열 머리 기간을 읽는다(요약글설정 `기간머리.발췌머리`).
+    돌려주는 것: {값: [(기간, 개월, 문서, 위치, 머리 글, 곳 글)]}. `공시칸기간` 과 같은 꼴에 곳 글을 더했다. 재료가 없으면 빈 사전."""
+    규 = 설 if isinstance(설, dict) else {}
+    낸 = {}
+    try:
+        부분 = re.compile(규["부분"]) if 규.get("부분") else None
+        상대 = re.compile(규["상대"]) if 규.get("상대") else None
+    except (re.error, TypeError):
+        return 낸
+    말 = 규.get("상대말") or {}
+    try:
+        웹 = _읽기(os.path.join(폴더, "_raw", "매출스트림_웹조사.json"))
+    except (OSError, ValueError):
+        return 낸
+    for x in ((웹 or {}).get("전문발췌") or []) if isinstance(웹, dict) else []:
+        if not isinstance(x, dict):
+            continue
+        글, 문서 = "%s" % (x.get("내용") or ""), "%s" % (x.get("문서") or "")
+        곳 = "_raw/매출스트림_웹조사.json 전문발췌 %s %s" % (문서, x.get("위치") or "")
+        for mo in (부분.finditer(글) if 부분 else ()):
+            v = _수읽기(mo.group(4))
+            a, b = int(mo.group(2)), int(mo.group(3))
+            if v is not None and 1 <= a <= b <= 12:
+                낸.setdefault(round(v, 6), []).append(("%s년 %d~%d월" % (mo.group(1), a, b) if b - a + 1 < 12 else "연간:%s" % mo.group(1),
+                                                    b - a + 1, 문서, x.get("위치"), mo.group(0), 곳))
+        공 = re.match(r"\s*((?:19|20)\d{2})", "%s" % (x.get("공표일") or ""))
+        if not (상대 and 공):
+            continue
+        기준해 = int(공.group(1)) + (int(규.get("사업보고서해") or 0) if "사업보고서" in 문서 else 0)
+        for mo in 상대.finditer(글):
+            v, 쪽 = _수읽기(mo.group(1)), 말.get(mo.group(2))
+            if v is None or not (isinstance(쪽, list) and len(쪽) == 2):
+                continue
+            해, 개월 = 기준해 + int(쪽[0]), int(쪽[1])
+            낸.setdefault(round(v, 6), []).append(("연간:%d" % 해 if 개월 == 12 else "%d년 %d개월" % (해, 개월), 개월, 문서, x.get("위치"), mo.group(0), 곳))
+    return 낸
+
+
+def 기간머리검사(m, raw표):
+    """판정 4회차 Q19(오뚜기 0번 D40). 저자 글에서 해만 붙은 값(「2025년 2,917원」 · 「KRW 2,917 in 2025」)을 원문 표 칸과 견준다.
+    그 해 연간 칸에는 없고 부분 기간 칸에만 있으면 경보, 원문 표에서 못 찾았는데 같은 칸에 부분 기간 표지가 있으면 확인 못 함 경보.
+    글 꼴 규칙은 요약글설정 `기간머리`. 돌려주는 것: 경보 글 목록."""
+    설 = m.설.get("기간머리") or {}
+    해값 = [re.compile(x) for x in ((설.get("해값") or {}).get(m.언어) or [])]
+    차례 = (설.get("해값차례") or {}).get(m.언어) or [[1, 2]] * len(해값)
+    부분 = [re.compile(x, re.I) for x in ((설.get("부분표지") or {}).get(m.언어) or [])]
+    if not 해값:
+        return []
+    표칸 = None
+    낸 = []
+    for 자리, 칸 in raw표.items():
+        for k, raw in 칸.items():
+            조각 = " ".join(_자리표.sub(" ", x) for x in re.findall("\x04([^\x05]*)\x05", raw or ""))
+            if not 조각.strip():
+                continue
+            짝 = []
+            for rx, (a, b) in zip(해값, 차례):
+                for mo in rx.finditer(조각):
+                    짝.append((int(mo.group(a)), mo.group(b)))
+            if not 짝:
+                continue
+            if 표칸 is None:
+                표칸 = 공시칸기간(m.폴더)
+                for 값_, 칸들_ in 발췌칸기간(m.폴더, 설.get("발췌머리")).items():      # 판정 5회차 O5-1. 공시표에 없는 값은 전문발췌의 열 머리로 읽는다
+                    표칸.setdefault(값_, []).extend(칸들_)
+            부분있음 = any(rx.search(조각) for rx in 부분)
+            for 해, 수글 in 짝:
+                v = _수읽기(수글)
+                if v is None:
+                    continue
+                걸 = [x for x in 표칸.get(round(v, 6), []) if ("%04d" % 해) in x[0]]
+                연 = [x for x in 걸 if x[0].startswith("연간:") or x[1] == 12]
+                if 연:
+                    continue
+                if 걸:
+                    x = 걸[0]
+                    곳 = ("%s 의 「%s」(%s개월)" % (x[5], x[4], x[1] or "?")) if len(x) > 5 else ("원문 표(접수 %s 표%s)의 「%s」 칸(%s개월)" % (x[2], x[3], x[4], x[1] or "?"))
+                    낸.append("기간 머리: %s.%s 의 「%d년 %s」 은 %s 값입니다. 해만 적어 연간 값으로 읽힙니다. "
+                             "문장에 그 기간을 적습니다(예: 1H25 · %d년 1~6월)" % (자리, k, 해, 수글, 곳, 해))
+                elif 부분있음:
+                    낸.append("기간 머리 미확인: %s.%s 은 부분 기간 값과 해만 적은 값(「%d년 %s」)을 견줍니다. 원문 표(_raw/공시표*.json)에서 그 값의 열 머리 기간을 "
+                             "읽지 못했습니다(`python 스크립트/공시표뽑기.py` 를 다시 돌리거나 원문 열 머리를 봅니다). 부분 기간 값이면 문장에 그 기간을 적습니다"
+                             % (자리, k, 해, 수글))
+    return 낸
 
 
 def _결론(m):
@@ -790,8 +1024,16 @@ def _결론(m):
         if 하 is None or 상 is None or not 기 or abs(상 - 하) <= abs(기) * 갈.get("중립문턱", 0.001):
             continue
         후보.append((abs(상 - 하), i, r, 하, 상))
-    for _폭, i, r, 하, 상 in sorted(후보, key=lambda x: -x[0])[:갈.get("민감도줄", 2)]:
+    # 판정 4회차. 할인율(WACC) 민감도 문장은 뒤에 붙는 결합 · 기준 자리 문장에 밀려 빠지지 않게 길이 상한에서 빼지 않는다(긴 결합 문장은 짧은 꼴로 바뀐다)
+    꼭갈림 = []
+    고른 = sorted(후보, key=lambda x: -x[0])[:갈.get("민감도줄", 2)]
+    # 판정 5회차 D5-3. 할인율(WACC) 줄이 민감도 상위 줄 밖이어도 설정 `갈림.할인율늘` 이 참이면 뒤에 붙인다(꼭 싣지는 않는다. 칸 길이 안에서만)
+    if ((갈.get("할인율늘") or {}).get("값") if isinstance(갈.get("할인율늘"), dict) else 갈.get("할인율늘")) \
+            and not any(any(("%s" % x).upper().startswith("WACC") for x in (r.get("대상") or [])) for _p, _i, r, _a, _b in 고른):
+        고른 += [t for t in sorted(후보, key=lambda x: -x[0]) if any(("%s" % x).upper().startswith("WACC") for x in (t[2].get("대상") or []))][:1]
+    for _폭, i, r, 하, 상 in 고른:
         말 = m.이름말(r.get("이름") or "", 대상=r.get("대상"))
+        할인율 = any(("%s" % x).upper().startswith("WACC") for x in (r.get("대상") or []))
         if 말 is None:
             continue
         낮, 높 = ("하", "상") if 하 <= 상 else ("상", "하")
@@ -804,8 +1046,10 @@ def _결론(m):
             폭꼴 = "폭p2" if 폭꼴 == "폭p1" else "폭2"
         문.append(m.문장(m.채움("갈림.민감도", 이름=말, 폭키="민:표3:%d:폭" % i, 폭꼴=폭꼴,
                               하키="민:표3:%d:%s" % (i, 낮), 상키="민:표3:%d:%s" % (i, 높)), "결론.갈림"))
+        if 할인율 and 문[-1] and any(t[1] == i for t in sorted(후보, key=lambda x: -x[0])[:갈.get("민감도줄", 2)]):
+            꼭갈림.append(문[-1])
     결 = (m.원.get("파일") or {}).get("결합민감도") if isinstance((m.원.get("파일") or {}).get("결합민감도"), dict) else None
-    먼저갈림, 꼭갈림, 짧은꼴갈림 = [], [], []
+    먼저갈림, 짧은꼴갈림 = [], []
     if 결:
         n0 = len(문)
         주 = ((결.get("분해") or {}).get("주효과") or [])
@@ -862,9 +1106,10 @@ def _결론(m):
             if r_:
                 먼저갈림 += [x for x in (결합문, r_) if x]
                 문.append(r_)
+                꼭갈림.append(r_)                              # 판정 4회차. 할인율 문장을 빼지 않게 한 뒤에도 기준 자리 문장이 밀려 빠지지 않게(결합 문장이 짧은 꼴로 바뀐다)
                 if s_:                                         # 분포가 왜 기준 한쪽에 몰렸는지의 까닭이라 기준 자리 문장과 함께 길이 상한에서 빼지 않는다
                     문.append(s_)
-                    꼭갈림 += [r_, s_]
+                    꼭갈림.append(s_)
     else:
         m.빠짐.append({"자리": "결론.갈림", "까닭": "결합 민감도 재료 없음(_raw/결합민감도.json). 엔진 민감도만 실었습니다"})
     글 = m.잇기(문, "결론.갈림", 먼저=먼저갈림, 꼭=꼭갈림, 짧은꼴=짧은꼴갈림)
@@ -1372,6 +1617,7 @@ def 짓기(가정, 가정경로, 언어, 원, 설, 원고=None):
     반 = 반기견줌(m)
     if 반:
         m.경보.append(반)
+    m.경보.extend(기간머리검사(m, raw표))
     낸 = {"형식": 형식, "언어": 언어, "만든날": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "가정해시": 가정해시.전체(가정),
          "머리": {"회사": m.메타.get("회사명"), "평가기준일": m.메타.get("평가기준일"), "안내": m.틀.get("안내") or ""},
          "구획": 구획, "빠짐": m.빠짐, "경보": m.경보, "알림": m.알림}
