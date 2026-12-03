@@ -139,9 +139,35 @@ def 법령키안내(j):
             "`--출처종류 법령원문 \"못 봤다\"` · `--사유 \"… LAW_OC 없음\"` 으로 남긴다" % n)
 
 
-def 쓰기(p, j, 앞경고=None, 가정경로=None, 앞안내=None):
-    for 말 in 원가줄잇기(j, 가정원가줄(가정경로) if 가정경로 else None):
+def _보임(p):
+    """작업 폴더 안이면 상대 경로, 밖이면 그대로."""
+    r = os.path.relpath(p)
+    return p if r.startswith("..") else r
+
+
+def 원가줄대조표지(j, 가정경로, 줄들, 기본경로=None):
+    """한섬 12차 Q18. 닿는_원가줄 대조를 어느 가정으로 했는지(또는 못 했는지) 산출에 남기고, 못 했으면 알림 글을 돌려준다.
+    가정을 못 찾으면 대조가 말없이 꺼졌다(기본 경로는 출력 파일 두 칸 위의 가정.json 하나)."""
+    원가 = [x for x in ((j.get("제약") or {}).get("원가") or []) if isinstance(x, dict) and ("%s" % (x.get("닿는_원가줄") or "")).strip()]
+    if 줄들:
+        j["원가줄대조"] = {"상태": "대조함", "가정": _보임(가정경로)}
+        return None
+    까닭 = ("가정 없음(찾은 경로 %s)" % (_보임(기본경로) if 기본경로 else "-") if not 가정경로
+           else "가정의 구조.원가줄 을 못 읽음(%s)" % _보임(가정경로))
+    j["원가줄대조"] = {"상태": "안 함", "까닭": 까닭}
+    if not 원가:
+        return None
+    return ("★ 닿는_원가줄 대조를 하지 않았다: %s. 원가 %d건의 원가줄 번호가 가정과 맞는지 보지 못했다. `--가정 가정.json` 으로 다시 쓴다"
+            % (까닭, len(원가)))
+
+
+def 쓰기(p, j, 앞경고=None, 가정경로=None, 앞안내=None, 기본경로=None):
+    줄들 = 가정원가줄(가정경로) if 가정경로 else None
+    for 말 in 원가줄잇기(j, 줄들):
         print("  " + 말)
+    꺼짐 = 원가줄대조표지(j, 가정경로, 줄들, 기본경로)
+    if 꺼짐:
+        print("  " + 꺼짐)
     위, 경 = 검.검사(j.get("제약"), 평가기준일=j.get("평가기준일"))
     앞 = set(앞경고 or [])
     새경 = [(사슬, 말) for 사슬, 말 in 경 if (사슬, 말) not in 앞]
@@ -211,6 +237,7 @@ def main(argv=None):
         except Exception:                                    # noqa: BLE001
             앞경고 = None
     가정경로 = a.가정 or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(a.출력))), "가정.json")
+    기본경로 = 가정경로
     가정경로 = 가정경로 if os.path.exists(가정경로) else None
     if a.원가줄보기:
         줄 = 가정원가줄(가정경로) if 가정경로 else None
@@ -330,7 +357,7 @@ def main(argv=None):
         j["사유"] = a.사유
     if a.상태:
         j["status"] = a.상태
-    return 쓰기(a.출력, j, 앞경고, 가정경로, 앞안내)
+    return 쓰기(a.출력, j, 앞경고, 가정경로, 앞안내, 기본경로)
 
 
 경쟁사종류 = ("규제", "인허가", "수출통제", "철수", "보조금")

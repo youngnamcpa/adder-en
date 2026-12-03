@@ -1037,6 +1037,7 @@
   "주당가치 (판의 분위)": "Value per share (percentile of runs)",
   "판 수 · 설명력": "Runs · explanatory power",
   "기준 주당가치 · 종가의 자리": "Position of base value per share and closing price",
+  "결합에서 뺀 손잡이 · 까닭": "Assumptions left out of the combined calculation · reason",
   "모델 점검": "Model checks",
   "점검 수": "Checks",
   "이상": "Exceptions",

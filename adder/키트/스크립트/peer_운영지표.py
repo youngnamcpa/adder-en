@@ -222,6 +222,9 @@ _비유동 = re.compile(r"(Noncurrent|NonCurrent|LongTerm)")
 # 미지급금 · 미지급비용 · 미수금이 섞여 회전일수가 몇 배로 부풀 수 있다(대상 92일 대 동종 358~369일). 줄 이름으로 넓은 정의를 알아보고 주의에 남긴다
 국내넓은줄 = {"매입채무": re.compile(r"기타\s*(유동\s*)?채무"), "매출채권": re.compile(r"기타\s*(유동\s*)?채권")}
 선수패턴 = re.compile(r"^(유동)?(선수금|선수수익|계약부채)$")
+# 코웨이 12차 Q17. 대여자 자산(렌탈 · 운용리스 자산, 금융리스채권)이 유형자산 밖 재무상태표 줄로 있으면 그 취득이 영업활동 현금흐름에
+# 들어가 CAPEX(투자활동 유형자산 취득) 밖에 남고, 감가상각비는 렌탈자산 상각을 품을 수 있다. 줄 이름으로 알아보고 주의에 남긴다(값은 그대로)
+대여자산패턴 = re.compile(r"(렌탈|렌털|운용리스|대여)자산|리스채권|리스순투자")
 # 「유형자산의 취득」 합계 줄이 없는 회사의 자산군별 취득 줄(현금흐름표 투자활동). 띄어쓰기를 지운 이름에 맞춘다
 유형구성패턴 = re.compile(r"^(토지|건물|구축물|기계장치|건설중인자산|차량운반구|공구와기구|공기구비품|집기비품|비품|선박|시설장치|"
                      r"리스기계장치|기타(의)?유형자산)(의)?취득$")
@@ -235,6 +238,16 @@ def _원(s):
         return float(str(s).replace(",", "").strip())
     except (TypeError, ValueError):
         return None
+
+
+def 대여자자산몫():
+    """`갭해석설정.json` 「대여자자산몫」(판단값). 없으면 None(크기와 상관없이 주의를 싣는다)."""
+    try:
+        v = (json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "갭해석설정.json"), encoding="utf-8"))
+             .get("대여자자산몫") or {}).get("값")
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, (int, float)) else None
 
 
 def 국내뽑기(j):
@@ -293,6 +306,19 @@ def 국내뽑기(j):
                 옛 = 해[y0 - k].get("CAPEX")
                 해[y0 - k]["CAPEX"] = ((옛[0] if 옛 else 0) + abs(v),
                                      ((옛[1] + " + ") if 옛 else "CF 자산군 줄 합(유형자산의 취득 줄 없음): ") + r.get("account_nm"))
+    # 대여자 자산 줄(주의만 세운다. 지표 셈에는 안 쓴다)
+    본대 = set()
+    for r in rows:
+        nm = (r.get("account_nm") or "").replace(" ", "")
+        if (r.get("sj_div") or "") != "BS" or not 대여자산패턴.search(nm) or "사용권" in nm:
+            continue
+        for 칸, k in _칸:
+            v = _원(r.get(칸))
+            if not v or (nm, k, v) in 본대:
+                continue
+            본대.add((nm, k, v))
+            옛 = 해[y0 - k].get("대여자산")
+            해[y0 - k]["대여자산"] = ((옛[0] if 옛 else 0) + v, ((옛[1] + " + ") if 옛 else "BS ") + r.get("account_nm"))
     # 선수금 · 계약부채 — 유동의 서로 다른 줄을 더한다
     본 = set()
     for r in rows:
@@ -910,6 +936,17 @@ def 한회사(c, 창구, 기준일, 해수, 창, 정상방식, 미미문턱):
                 g = (칸 or {}).get(재료)
                 if isinstance(g, str) and 식.search(g):
                     넓.setdefault(재료, []).append(라벨)
+        대 = [(라벨, 해[라벨]["대여자산"]) for 라벨 in sorted(해) if 해[라벨].get("대여자산")]
+        _문 = 대여자자산몫()
+        _유 = (해[대[-1][0]].get("유형자산") or (None,))[0] if 대 else None
+        if 대 and _문 is not None and _유 and 대[-1][1][0] < _문 * _유:
+            대 = []                                              # 유형자산에 견줘 작으면 지표에 닿지 않는다(헛 주의를 내지 않는다)
+        if 대:
+            라, (v, 근대) = 대[-1]
+            out["대여자산"] = {라: v for 라, (v, _) in 대}
+            out["주의"].append("대여자 자산 %s %.0f억(%s). 렌탈 · 리스 자산 취득은 영업활동 현금흐름에 들어갈 수 있어 CAPEX(투자활동 유형자산 취득) 밖이고, "
+                             "감가상각비는 렌탈자산 상각을 품을 수 있다. 매출대비CAPEX · CAPEX대비상각 · 매출대비유형자산은 정의가 섞인 값이다"
+                             % (라, v / 1e8, 근대[:80]))
         if 넓:
             out["넓은정의"] = 넓
             out["주의"] += ["%s: %s이 섞인 넓은 줄로 잼(%s). 회전일수가 좁은 정의보다 클 수 있음" % (재료, "기타채무" if 재료 == "매입채무" else "기타채권", "·".join(해들))

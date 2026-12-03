@@ -299,6 +299,8 @@
   "자매출원가": "cost of sales (annualised), the basis of engine sheet 9 row {a} = sheet 5 row {b}",
   "자매출": "revenue (annualised), the basis of engine sheet 9 row {a} = sheet 4 row {b}",
   "자기타": "({식}) ÷ annualised revenue, the basis of engine sheet 9 row {a} (asset sign; negative when contract liabilities and other payables are large)",
+  "자기타다른자": "The range uses the sheet 13 rows that the driver source tool re-read from A2 tags. Against the assumption source rows (the rows the engine reads): rows missing {빠}, rows with different values {다}. It is a different basis from engine row 190 (row gap above {폭} of annualised revenue, judgement value `동인검산.기타행차`)",
+  "자기타다른자대조": "The range uses the sheet 13 rows that the driver source tool re-read from A2 tags. Against the assumption source rows (the rows the engine reads): rows missing {빠}, rows with different values {다}. It is a different basis from engine row 190 (row gap above {폭} of annualised revenue, judgement value `동인검산.기타행차`). The values re-measured on the assumption source rows are in the comparison",
   "시트줄": "sheet {n} rows {x}",
   "운전범위출처": "Actual {이름}, {종} ({a} to {b} · {n} years)",
   "사이클아님": "Not cyclical: choose within the multi-year range and state which years were used in the evidence cell (㊺ lists equal values only)",
