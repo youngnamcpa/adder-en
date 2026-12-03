@@ -858,6 +858,23 @@ def 스위치검사(가정, 라벨):
 _문턱보관 = {}
 
 
+def _12번줄이름(번):
+    """판정7 D7-1. 12번 가정 줄의 이름(생성기 `줄명세/줄이름.json` 의 S12R<번>). 못 찾으면 빈 글."""
+    if "표" not in _12번이름보관:
+        try:
+            표 = json.load(io.open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "생성기", "줄명세", "줄이름.json"),
+                                encoding="utf-8"))
+            _12번이름보관["표"] = ((표 or {}).get("시트") or {}).get("S12") or {}
+        except (OSError, ValueError):
+            _12번이름보관["표"] = {}
+    v = _12번이름보관["표"].get("S12R%03d" % int(번)) if ("%s" % 번).isdigit() else None
+    v = v[0] if isinstance(v, list) and v else v
+    return v.strip() if isinstance(v, str) else ""
+
+
+_12번이름보관 = {}
+
+
 def _문턱(이름):
     """`자체검사문턱.json` 의 판단값 하나. 파일이나 이름이 없으면 예외를 그대로 낸다(문턱이 조용히 비면 경보가 사라진다)."""
     if not _문턱보관:
@@ -6506,6 +6523,68 @@ def _인건비총액검사(가정, R, p, 오류, 경보, 목록):
             break
 
 
+def _동인원천대조(가정, p, 경보, 목록):
+    """㉔ 덧(판정7 H7-4). 가정 원천의 인건비 · 성격별 원가 줄 묶음(판단값 `동인원천대조.줄`) 가운데 원천근거가 동인원천을 출처로 적은 줄을
+    새 `_raw/동인원천.json` 의 `원천행` 과 줄마다 · 열마다 견준다. 차가 판단값 폭을 넘으면 가정 원천이 옛 값이거나 다른 정의다. 그 줄로 잰
+    판단 칸 범위(동인진단)와 결합의 범위 방향 경보는 그 자 위에 서 있으므로 경보를 세운다. 동인진단 판단 칸의 `원천어긋남`(drv-21)도 함께 싣는다.
+    531 은 인건비를 인원으로 세우는 판이면 ②-3(S4-01)이 따로 보므로 뺀다."""
+    원, _ = _갈래파일("동인원천.json")
+    설 = _문턱("동인원천대조")
+    행 = (원 or {}).get("원천행") if isinstance(원, dict) else None
+    인 = p.구["인건비"]
+    뺄 = {"531"} if (인["산정방식"] == "인원" and 인["인원경로"] != "수준") else set()
+    어긋, 뺀줄 = [], []
+    for 번 in 설["줄"]:
+        열 = (행 or {}).get(번) if isinstance(행, dict) else None
+        g = (가정.get("원천") or {}).get(번)
+        if 번 in 뺄 or not (isinstance(열, dict) and isinstance(g, dict)):
+            continue
+        근 = (가정.get("원천근거") or {}).get(번)
+        첫 = ("%s" % (근[0] if isinstance(근, list) and 근 else (근 or ""))).strip()
+        if "동인원천" not in json.dumps(근, ensure_ascii=False) or 첫.startswith(("[계산]", "[판단]")):
+            if any(isinstance(열.get(c), (int, float)) and isinstance(x, (int, float)) and max(abs(x), abs(열[c])) and
+                   abs(x - 열[c]) / max(abs(x), abs(열[c])) > 설["폭"] for c, x in g.items()):
+                뺀줄.append(번)
+            continue
+        for c, x in g.items():
+            v = 열.get(c)
+            if isinstance(v, (int, float)) and isinstance(x, (int, float)) and not isinstance(x, bool):
+                m = max(abs(v), abs(x))
+                if m and abs(x - v) / m > 설["폭"]:
+                    어긋.append((번, c, x, v))
+    진 = _동인진단읽기(가정)
+    for x in ((진 or {}).get("항목") or []) if isinstance(진, dict) else []:
+        판 = x.get("판정") if isinstance(x, dict) and isinstance(x.get("판정"), dict) else {}
+        for 칸 in 판.get("판단칸") or []:
+            for y in (칸.get("원천어긋남") or []) if isinstance(칸, dict) else []:
+                if isinstance(y, dict) and not any(("%s" % y.get("줄")) == a[0] for a in 어긋):
+                    어긋.append(("%s" % y.get("줄"), "판단 칸 %s%s" % (칸.get("번호"), (" %s" % y.get("열")) if y.get("열") else ""), y.get("가정값"), y.get("원천값")))
+    if 뺀줄:
+        목록.append("  가정 원천과 동인원천이 다른 줄 %s 은 원천근거가 [계산] · [판단](사람이 가른 값)이라 견주지 않았다" % " · ".join(뺀줄))
+    if not 어긋:
+        if isinstance(행, dict):
+            목록.append("  가정 원천 대 동인원천(판단값 동인원천대조 줄 · 폭 %.0f%%): 어긋난 줄 없음" % (설["폭"] * 100))
+        return
+    줄글 = " · ".join("%s%s %s 가정 %s · 동인원천 %s" % (n, ("(%s)" % _원천줄이름(가정, n)[:20]) if _원천줄이름(가정, n) else "", c,
+                                                 _금액(a) if isinstance(a, (int, float)) else a,
+                                                 _금액(b) if isinstance(b, (int, float)) else b) for n, c, a, b in 어긋[:8])
+    경보.append("  **가정 원천의 비용 줄이 새 동인원천과 다릅니다(판단값 `동인원천대조` 폭 %.0f%%): %s.**\n"
+                "    가정 원천이 옛 값이거나 다른 정의입니다. 그 줄로 잰 판단 칸 범위(동인진단)와 결합의 범위 방향 경보는 그 값 위에 섰습니다.\n"
+                "    어느 값이 맞는지 원문으로 확인해 가정 원천을 고치거나(동인원천을 다시 붓기), 다르게 둔 까닭을 원천근거에 적습니다"
+                % (설["폭"] * 100, 줄글))
+
+
+def _원천줄이름(가정, 번):
+    """판정7 H7-4. 동인원천 칸 이름. 531~534 는 인건비 묶음, 571~578 은 그 번호의 원가 줄 이름, 579 는 성격별 상각. 모르면 빈 글."""
+    고정 = {"531": "인건비 총액", "532": "급여", "533": "퇴직급여", "534": "복리후생비", "579": "성격별 상각"}
+    if 번 in 고정:
+        return 고정[번]
+    if ("%s" % 번).isdigit() and 571 <= int(번) <= 578:
+        줄 = next((x for x in ((가정.get("구조") or {}).get("원가줄") or []) if isinstance(x, dict) and x.get("번호") == int(번) - 570), None)
+        return "원가 줄 %d%s" % (int(번) - 570, (" %s" % 줄["이름"]) if 줄 and 줄.get("이름") else "")
+    return ""
+
+
 def _영구임금검사(가정, R, p, 줄들, 경보, 목록):
     """㉔ ②-4 (S4-04 · R-46 을 자체검사에도) — 영구기간 열의 1인당 급여 상승률(504[TV])은 g − 영구 열 인원 증가율이다. 엔진은 영구 열 인원을
     최종 예측 연도 말 그대로 두므로 기본값은 g(212)다. 다르게 두면 인건비율이 그 한 해에 한 계단 오른(내린) 채 영구화된다.
@@ -6872,6 +6951,7 @@ def 원가스택검사(가정, 라벨):
     _총액인건비이중(가정, R, p, 줄들, 오류, 목록)
     # ②-3 531 정의(S4-01) · ②-4 영구기간 열의 임금(S4-04 · R-46)
     _인건비총액검사(가정, R, p, 오류, 경보, 목록)
+    _동인원천대조(가정, p, 경보, 목록)
     _영구임금검사(가정, R, p, 줄들, 경보, 목록)
 
     # ③ 감가 이중 — 이름에 상각이 든 원가 줄 + 8번 감가상각비가 같은 시트에 실린다
@@ -7799,7 +7879,8 @@ def 볼륨배선검사(가정, 라벨):
         금액행.insert(0, ("148", "유형자산의 취득(유지 CAPEX)"))
     # 12차 한섬 Q4. 148 · 152 만 보던 것을 되풀이 금액 줄 전부(엔진 등록 `반복금액전부`. 160 무형 취득 · 821~823 따위)로 넓힌다
     from 엔진.등록 import 반복금액전부 as _반복                    # noqa: PLC0415
-    금액행 += [("%d" % r, (라벨.get("%d" % r) or "되풀이 금액 줄").strip()[:30]) for r in sorted(_반복()) if r not in (148, 152)]
+    # 판정7 D7-1. 라벨(워크북)이 없으면 줄 이름이 「되풀이 금액 줄」 로 나왔다. 생성기 줄 이름표(12번)에서 실제 이름을 읽는다
+    금액행 += [("%d" % r, (라벨.get("%d" % r) or _12번줄이름(r) or "되풀이 금액 줄").strip()[:30]) for r in sorted(_반복()) if r not in (148, 152)]
     의심 = []
     L첫 = p.년[첫]
     if L첫 and L첫 < 0.9 and 첫 + 1 < p.n:
@@ -8076,6 +8157,7 @@ def 상각률검사(가정, 라벨):
         return [v[i] for i in 실]
 
     def 한벌(자산행, 상각행, 취득행, 가정행, 이름, 보탤자산행=None):
+        빠짐 = None
         # **엔진이 곱하는 밑값과 같은 분모로 잰다.** 리스를 금융으로 본 회차
         # (`리스부채포함="포함"`)에서 엔진의 상각 밑값은 **유형 + 사용권**이다 —
         # 여기서 유형만 재면 검사가 엔진과 다른 자를 들고 있게 된다.
@@ -8095,7 +8177,14 @@ def 상각률검사(가정, 라벨):
                  if _수(a) and _수(b) and b > 0 and abs(abs(a) - (abs(b) - abs(_수(m) or 0.0))) <= 0.05 * abs(b)]
             덜잰다 = not 든
             이름 = "%s+사용권자산" % 이름
-            if 든:
+            빠짐 = _사용권상각빠짐(가정행) if 든 else None
+            if 빠짐:
+                # 판정7 J7-2. 579 가 소유 유형 상각만 품은 회사(사용권 상각이 성격별 표의 다른 줄)에서는 77 = 579 − 78 이 맞아도 분자에 사용권 상각이 없다.
+                # 동인진단이 그 칸에 「사용권 상각 빠짐」 을 적었으면 같은 자 판정을 거둔다(밑에는 사용권이 들어 관측률이 낮게 잡힌다)
+                덜잰다 = True
+                목록.append("  %s: 원천 77 이 579 − 78 과 맞지만(%d개 실적 열) 동인진단 %s 이 분자에 사용권 상각이 빠졌다고 적었다(%s). "
+                            "579 도 사용권 상각을 품지 않은 값이라 이 대사로 같은 자를 판정하지 않는다" % (이름, len(든), 가정행, 빠짐))
+            elif 든:
                 목록.append("  %s — 원천 77 이 579 − 78 과 맞는다(%d개 실적 열 — 사용권 상각 포함 · 같은 자로 판정)" % (이름, len(든)))
         관측 = []
         for i in range(1, len(실)):
@@ -8139,6 +8228,10 @@ def 상각률검사(가정, 라벨):
             return
         목록.append("    %s행 %s"
                     % (가정행, " · ".join("%s %.2f%%" % (s, v * 100) for s, v in 적은것)))
+        if 덜잰다 and 빠짐:
+            목록.append("    **위 관측률은 낮게 잡혔습니다.** 밑에는 사용권자산이 들고 분자에는 사용권 상각이 없습니다. 이 비교로 %s행을 관측 쪽으로 "
+                        "낮추지 않습니다(낮추면 상각이 줄어 주당가치가 틀린 쪽으로 오릅니다). 여기서는 판정하지 않습니다" % 가정행)
+            return
         if 덜잰다:
             목록.append(
                 "    **위 관측률은 아래로 치우쳐 있습니다** — 리스를 금융으로 보아 밑값에 "
@@ -9018,6 +9111,49 @@ def _공급자금융물음(가정):
     return 번들, 닫
 
 
+def _투자능력공급자금융():
+    """판정7 H7-2. `_raw/투자능력.json` 의 약정 가운데 공급자금융인 것 · 공급자금융 물음을 짧은 글로(「2건(…)」) 또는 빈 글."""
+    F, _ = _갈래파일("투자능력.json")
+    if not isinstance(F, dict):
+        return ""
+    공 = F.get("공급자금융")
+    if isinstance(공, dict):                                 # drv-21 최상위 키 {항목, 물음, 후보, 분류, 누가, 약정[{이름, 금액, 통화, 기준일, 출처}]}
+        약 = [y for y in (공.get("약정") or []) if isinstance(y, dict)]
+        if 공.get("분류") is not None or not (약 or 공.get("물음")):
+            return ""
+        이름 = []
+        for y in 약:
+            조각 = [t.strip() for t in ("%s" % (y.get("이름") or "")).split(" \u2014 ") if t.strip()]   # 공시 표 이름의 가운데 조각(약정 이름)
+            t = (조각[1] if len(조각) > 2 else (조각[0] if 조각 else ""))[:30]
+            if t and t not in 이름:
+                이름.append(t)
+        return "%d건%s" % (len(약) or 1, ("(%s%s)" % (" · ".join(이름[:4]), " 외" if len(이름) > 4 else "")) if 이름 else "")
+    if "공급자금융" in F:                                     # drv-21: 약정이 없으면 null
+        return ""
+    약 = [x for x in (F.get("약정") or []) if isinstance(x, dict) and x.get("공급자금융")]
+    물 = [q for q in (F.get("물음") or []) if isinstance(q, dict) and "공급자금융" in ("%s" % q.get("항목")) + ("%s" % q.get("물음"))]
+    if not (약 or 물):
+        return ""
+    이름 = []
+    for x in 약:
+        조각 = [t.strip() for t in ("%s" % (x.get("이름") or "")).split(" \u2014 ") if t.strip()]     # 공시 표 이름의 가운데 조각(약정 이름)
+        이름.append((조각[1] if len(조각) > 2 else (조각[0] if 조각 else ""))[:30])
+    return "%d건%s" % (len(약) or len(물), ("(%s)" % " · ".join(t for t in 이름 if t)) if any(이름) else "")
+
+
+def _옛원천주의(항목들):
+    """판정7 K7-3. 모순 장부의 M-06(조립기 주의) 가운데 지금 `_raw/원천_조립.json` 주의에 없는 것. 장부는 사라진 M 을 보존하므로
+    원천을 다시 돌리면 옛 주의가 미해결로 남는다. ID 는 주의 글의 해시라(모순장부.py) 지금 주의의 해시와 견준다. 원천 조립이 없으면 빈 목록."""
+    import hashlib                                           # noqa: PLC0415
+    조, _ = _갈래파일("원천_조립.json")
+    주 = (조 or {}).get("주의") if isinstance(조, dict) else None
+    if not isinstance(주, list) or not 주:
+        return []
+    지금 = {"M-06-" + hashlib.sha1((x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)).encode("utf-8")).hexdigest()[:6] for x in 주}
+    return [it for it in 항목들 if isinstance(it, dict) and ("%s" % it.get("ID")).startswith("M-06-") and len("%s" % it.get("ID")) == 11
+            and it.get("ID") not in 지금 and it.get("상태") != "해소" and it.get("중요도") != "critical"]
+
+
 def 모순장부검사(가정, 라벨):
     """㉟ — **모순 장부와 외부 제약 — 두 값이 갈린 자리를 고르지 않고 올렸고, 법령의 끝을 영구화하지 않았나.**
 
@@ -9099,8 +9235,16 @@ def 모순장부검사(가정, 라벨):
             # critical 쪽이 어긋나면 동결 조건(승격 없는 critical 0)을 잘못 읽게 하므로 경보
             (경보 if any(k in ("critical_미해결", "승격없는_critical") and v is not None and v != 셈[k]
                         for k, v in 적힌.items()) else 목록).append(줄)
+        옛M06 = _옛원천주의(항목들)                            # 판정7 K7-3. 지금 원천 조립 주의에 없는 M-06(원천을 다시 돌린 뒤 남은 옛 주의)
+        if 옛M06:
+            경보.append("  **모순 장부에 지금 원천 조립에 없는 옛 원천 주의 %d건이 남았습니다(%s).** 원천을 다시 돌린 뒤 장부에 남은 항목입니다. "
+                        "그 주의가 말한 보정(A2 보정 따위)이 새 원천에 남았는지 보고, 남았거나 풀렸으면 장부의 상태를 「해소」 로 적습니다. "
+                        "보정이 사라졌으면 다시 넣습니다" % (len(옛M06), " · ".join("%s" % it.get("ID") for it in 옛M06[:6])))
         for it in 항목들:
             if it.get("상태") == "해소":
+                continue
+            if any(it is y for y in 옛M06):
+                목록.append("  [%s · %s] 옛 원천 주의(지금 원천 조립에 없음): %s" % (it.get("ID"), it.get("중요도"), ("%s" % it.get("충돌"))[:160]))
                 continue
             _상 = ("%s" % (it.get("상태") or "")).strip()
             글 = "  **[%s · %s%s] %s** — 닿는 행 %s" % (
@@ -9119,6 +9263,11 @@ def 모순장부검사(가정, 라벨):
                 elif 공:
                     경보.append(글 + "PLACE_N    같은 물음: 넘긴 몫 원천 물음(13번 %s). 분류는 그 줄 하나에서 정한다(가정 `소비처` 나 넘긴몫 `--사유`). "
                                 "투자능력의 「물음(공급자금융약정)」 도 같은 판단이다" % " · ".join(공[0]))
+                elif "공급자금융" in ("%s" % it.get("충돌")) and _투자능력공급자금융():
+                    # 판정7 H7-2. 원천 조립은 약정 표를 못 찾았다고 적었는데 투자능력은 약정 표에서 공급자금융 약정을 읽고 물음을 냈다
+                    경보.append(글 + "PLACE_N    투자능력은 공급자금융 약정 %s 을 표에서 읽었다. 이 주의의 「약정 표 없음」 은 원천 조립이 표를 못 찾은 것이다. "
+                                "분류 물음은 넘긴 몫 「투자능력」 원천 물음 줄에서 정한다(가정 `소비처` 35 · 37 따위, 줄은 `--사유` 로 닫는다)"
+                                % _투자능력공급자금융())
                 else:
                     경보.append(글)
             else:
@@ -9438,6 +9587,7 @@ def 손잡이무게검사(가정, 라벨):
         목록.append("  재료 없음 — 거친 바퀴의 한 표를 못 돌렸습니다: %s" % ("%s" % e)[:200])
         return 오류, 경보, 목록
     무거운 = []
+    다른 = _다른자칸()                                      # 판정7 S7-2 · J7-3 · H7-6. 기저가 엔진 자가 아닌 칸의 범위에 표지를 단다
     목록.append("  손잡이의 무게 — %s 시나리오 · 거친 바퀴 한 표(근거 범위의 양 끝 — S9-01) · 범위 없는 손잡이는 참고 폭" % 시)
     for 묶, 행들 in (("근거 범위", 결["표"]), ("범위 없음", 결["범위없음"])):
         for 행 in 행들:
@@ -9458,10 +9608,13 @@ def 손잡이무게검사(가정, 라벨):
                     폭글 = "변동률 %s(지금 수준 대비 %+.1f%% ~ %+.1f%%)" % (폭글, _하 * 100, _상 * 100)
             목록.append("    %-30s %s %s → %+.1f%% / %+.1f%% · 근거 등급 %s · %s"
                         % ((행.get("이름") or "")[:30], 묶, 폭글 + " · 주당가치", 행["하변화"] * 100, 행["상변화"] * 100, 등급, (행.get("범위출처") or "")[:40]))
+            기표 = _기저표지(h["대상"], 다른) if 묶 == "근거 범위" else ""
+            목록[-1] += 기표
             if max(abs(행["하변화"]), abs(행["상변화"])) > 0.10 and 등급 == "판단":
                 무거운.append("%s(대상 %s) %s %s → 주당가치 %+.1f%% / %+.1f%%%s"
                               % (행.get("이름"), "·".join("%s" % x for x in h["대상"]), 묶, 폭글, 행["하변화"] * 100, 행["상변화"] * 100,
                                  " — 근거 범위가 없다(참고 폭)" if 묶 == "범위 없음" else ""))
+                무거운[-1] += 기표
     if 무거운:
         경보.append(
             "  **판단으로 정한 값 %d개가 근거 범위 끝에서 주당가치를 10%% 넘게 움직입니다(R-152).**\n"
@@ -9515,8 +9668,10 @@ def _결합자리(가정, 경보, 목록):
             continue
         한쪽.append((몫.get("%s" % h.get("이름"), 0.0), dict(h, 하=a, 상=b, 자리=자리)))
     한쪽.sort(key=lambda t: -t[0])
-    줄 = ["      · %s(%s) 범위 [%.4g, %.4g] · 지금 값 자리 %.3f · 몫 %.1f%%%s" % (("%s" % h.get("이름"))[:40], "·".join("%s" % x for x in (h.get("대상") or [])),
-                                                h["하"], h["상"], h["자리"], m * 100, " · 범위 근거 약" if h.get("범위약") else "") for m, h in 한쪽[:8]]
+    다른 = _다른자칸()                                      # 판정7 J7-3. 다른 자 칸의 손잡이에 표지를 단다(그 범위 쪽으로 기준값을 옮기지 않게)
+    줄 = ["      · %s(%s) 범위 [%.4g, %.4g] · 지금 값 자리 %.3f · 몫 %.1f%%%s%s" % (("%s" % h.get("이름"))[:40], "·".join("%s" % x for x in (h.get("대상") or [])),
+                                                h["하"], h["상"], h["자리"], m * 100, " · 범위 근거 약" if h.get("범위약") else "",
+                                                _기저표지(h.get("대상") or [], 다른)) for m, h in 한쪽[:8]]
     # 판정 5회차 J5-1. 범위 근거가 약하다는 표지(결합민감도 `범위약`)가 붙은 손잡이는 기준값을 옮기라고 하지 않고 범위를 먼저 묻는다
     약 = [h for _m, h in 한쪽[:8] if h.get("범위약")]
     약글 = ("\n    범위 근거 약 표지가 붙은 손잡이(%s)는 기준값을 옮기기 전에 그 범위가 예측을 대표하는지 먼저 묻는다(넘긴 몫 「범위 물음」)"
@@ -9824,6 +9979,59 @@ def _갈래파일(이름):
             except (OSError, ValueError):
                 return None, p
     return None, None
+
+
+def _다른자칸():
+    """판정7 S7-2 · J7-3 · H7-6. 동인진단 판단 칸 가운데 기저가 엔진 자가 아닌 칸(다른자 · 다른정의 · 다른범위) {번호: 칸}. 없으면 빈 사전."""
+    진, _ = _갈래파일("동인진단.json")
+    낸 = {}
+    for x in ((진 or {}).get("항목") or []) if isinstance(진, dict) else []:
+        판 = x.get("판정") if isinstance(x, dict) and isinstance(x.get("판정"), dict) else {}
+        for 칸 in 판.get("판단칸") or []:
+            if isinstance(칸, dict) and 칸.get("기저") in ("다른자", "다른정의", "다른범위") and 칸.get("번호") is not None:
+                낸.setdefault(("%s" % 칸["번호"]).replace("A-", "").strip(), 칸)
+    return 낸
+
+
+def _기저표지(대상들, 다른=None):
+    """대상 번호 목록 가운데 다른 자 칸이 있으면 표지 글(「 · 기저 다른자: 엔진 자와 다른 자로 잰 범위(엔진 자 범위 …)」), 없으면 빈 글."""
+    다른 = _다른자칸() if 다른 is None else 다른
+    for y in 대상들 or []:
+        칸 = 다른.get(("%s" % y).replace("A-", "").strip())
+        if not 칸:
+            continue
+        엔 = None
+        for k, v in ((칸.get("대조") or {}).items() if isinstance(칸.get("대조"), dict) else []):
+            if "가정 원천" in k and "다시 잰" in k and isinstance(v, dict):
+                연 = [x for c, x in v.items() if isinstance(x, (int, float)) and ("%s" % c).startswith("FY")] or \
+                    [x for x in v.values() if isinstance(x, (int, float))]
+                if 연:
+                    엔 = "[%.4g, %.4g]" % (min(연), max(연))
+                    break
+        return " · 기저 %s: 엔진이 읽는 자와 다르게 잰 범위라 그대로 고르지 않는다%s" % (
+            칸["기저"], ("(엔진 자로 다시 잰 값 %s)" % 엔) if 엔 else "")
+    return ""
+
+
+def _사용권상각빠짐(번호):
+    """판정7 J7-2. 동인진단 판단 칸(번호)이 분자에 사용권 상각이 빠졌다고 적었나. 근거 글 또는 None.
+    drv-21 표지 `사용권상각빠짐: true` · 기저 「다른자」 · 기저근거의 「사용권 상각이 빠졌다」 류 글(대체 경로) 가운데 하나."""
+    import re                                                    # noqa: PLC0415
+    진, _ = _갈래파일("동인진단.json")
+    for x in ((진 or {}).get("항목") or []) if isinstance(진, dict) else []:
+        판 = x.get("판정") if isinstance(x, dict) and isinstance(x.get("판정"), dict) else {}
+        for 칸 in 판.get("판단칸") or []:
+            if not (isinstance(칸, dict) and ("%s" % 칸.get("번호")) == ("%s" % 번호)):
+                continue
+            근 = "%s" % (칸.get("기저근거") or "")
+            if 칸.get("사용권상각빠짐") is True:
+                return "사용권상각빠짐 표지"
+            if 칸.get("기저") == "다른자":
+                return "기저 다른자"
+            m = re.search(r"[^.]*분자에 사용권 상각이 빠[^.]*|[^.]*사용권 상각이 빠져[^.]*|[^.]*사용권 상각 빠짐[^.]*", 근)
+            if m:
+                return m.group(0).strip()[:120]
+    return None
 
 
 def _검토(글, 번호):
@@ -10480,6 +10688,11 @@ def 운전자본연동검사(가정, 라벨):
                 실.setdefault(c, x)
             자글.append("E 판단 칸(엔진 실적이 없는 해)")
         a3 = 운.get(A3자[번호]) if A3자.get(번호) else None
+        다칸 = _다른자칸().get(번호)
+        if isinstance(a3, dict) and a3 and 다칸 and 다칸.get("기저") == "다른자":
+            # 판정7 S7-2 · K7-3. A3 값이 동인진단이 「다른자」 로 적은 자(A2 태그로 다시 잰 행)라 엔진 자 범위에 섞지 않는다
+            자글.append("A3 %s 는 기저 다른자라 섞지 않음" % A3자[번호])
+            a3 = None
         if isinstance(a3, dict) and a3:
             for c, x in a3.items():
                 if isinstance(x, (int, float)):

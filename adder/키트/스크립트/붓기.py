@@ -1244,7 +1244,7 @@ def _결합붓기(s14, 종가, 보고):
         보고.append("모델 산출값 못 냄 — 14번 결합 민감도 구획: %s" % e)
         return None
     if 요 is None:
-        _키트쓰기(s14, ("W1", 151), "재료 없음(결합민감도.py)")
+        _키트쓰기(s14, ("W1", 151), importlib.import_module("동인글틀").말(_언어())("설계", "결합재료없음"))
         return None
     W = ["W%d" % i for i in range(1, 7)]
     for j, x in enumerate(요["주효과"]):
@@ -1263,7 +1263,7 @@ def _결합붓기(s14, 종가, 보고):
     _키트쓰기(s14, ("W1", 162), 요["설명"])
     _키트쓰기(s14, ("W1", 163), 요["자리"])
     try:                                                      # 12차 코웨이 M3 · 한섬 Q3. 결합에서 뺀 손잡이와 까닭(옛 스캐폴드에 164 줄이 없으면 건너뛴다)
-        _키트쓰기(s14, ("W1", 164), 요.get("뺀") or "없음")
+        _키트쓰기(s14, ("W1", 164), 요.get("뺀") or importlib.import_module("동인글틀").말(_언어())("설계", "결합뺀없음"))
     except (좌표.좌표오류, KeyError, ValueError):
         pass
     return 요

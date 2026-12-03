@@ -126,35 +126,8 @@ _단가칸re = re.compile(r"\s*(?:US\$|\$|\\|₩|￦|USD|KRW)?\s*\(?\s*([\d,]+(?
 # 2026-12-04 12차 한섬 Q7: 생산실적 · 생산능력 표의 단위 줄이 「(단위 : 천PCS/백만원)」 처럼 물량과 돈 두 단위를 적으면 공시표 단위는 돈(백만원)만 잡는다.
 # 그러면 물량 열(「제39기 연간 PCS」 4,310)이 백만원 금액으로 읽혀 금액 Q 후보가 된다. 단위 줄의 두 단위를 열 이름으로 나눠 `열단위` 에 싣는다.
 # 원문 꼴의 규칙이고 판단값이 아니다. `단위` 값은 그대로 두고(읽는 쪽이 그대로 쓰므로) `단위섞임` 표지를 단다
-_수량단위re = re.compile(r"(?:천|백만|만)?\s*(PCS|pcs|EA|ea|SET|set|개|대|톤|TON|M\s*/\s*T|MT|kg|KG|㎥|장|벌|켤레|족|본|㎘|kL|bbl|BBL|배럴)")
-_수량열re = re.compile(r"PCS|EA|SET|수\s*량|물\s*량|생산량|판매량|출하량|톤|TON|M\s*/\s*T", re.I)
-_금액열re = re.compile(r"금\s*액|매출액|생산액|판매액|원\)?$")
-
-
-def 단위섞임(표):
-    """단위 줄이 물량과 돈 두 단위(「천PCS/백만원」)면 (물량단위, 돈단위, 열마다 단위 목록). 아니면 None."""
-    for x in reversed(표.get("앞글") or []):
-        m = re.search(r"단위\s*[:：]?\s*([^)）]*)", x or "")
-        if not m:
-            continue
-        조각 = [y.strip() for y in re.split(r"[/,，]", m.group(1)) if y.strip()]
-        돈 = [y for y in 조각 if re.fullmatch(_돈re, y)]
-        량 = [y for y in 조각 if _수량단위re.fullmatch(y)]
-        if len(돈) != 1 or len(량) != 1:
-            return None
-        열 = []
-        for j, 이름 in enumerate(표.get("열이름") or []):
-            이름 = 이름 or ""
-            if _수량열re.search(이름):
-                열.append(량[0])
-            elif _금액열re.search(이름.strip()):
-                열.append(돈[0])
-            else:
-                열.append(None)
-        if 량[0] not in 열:
-            return None
-        return 량[0], 돈[0], 열
-    return None
+# 규칙은 공시표.단위섞임 으로 옮겼다(판정7 H7-1. 동인원천이 읽는 공시표 표에도 같은 표지를 싣는다). 이 이름은 남긴다
+단위섞임 = 공시표.단위섞임
 
 
 def 칸수(c):
