@@ -106,5 +106,31 @@
   "비영업자산 할인율 (장부 대비)": "the discount to book value of non-operating assets",
   "가동률 (감산)": "the utilisation rate",
   "유지율 (유지 CAPEX)": "the maintenance capex rate"
+ },
+ "경보": {
+  "잇기": "; ",
+  "문장잇기": ". ",
+  "단원": " KRW",
+  "편입크기": ", contributed revenue {v} mn{단}",
+  "편입개월": ", {g} months",
+  "편입연환산": " (post-acquisition share{개월}; annualised {v} mn{단})",
+  "편입일있음": "{해} acquisition (acquired {날}{크}): {품}{유}",
+  "편입품음": "the {목록} growth rate carries the scope-change effect",
+  "편입같은범위": "both growth rates cover the same scope",
+  "편입유기": ". The {목록} growth rate is organic, since the acquired company is in both periods with the same share",
+  "편입올해": "{해} acquisition (acquisition date not confirmed{크}): acquired this year, so both growth rates carry the scope-change effect",
+  "편입전년": "{해} acquisition (acquisition date not confirmed{크}): the {누} growth rate carries the scope-change effect. The {잔} growth rate is organic if the acquisition was before {d} (the acquired company is fully in both periods), and carries the effect otherwise",
+  "작은편입조각": "{해} acquisition size {p}% ({기준})",
+  "작은편입연환산자": "annualised contributed revenue ÷ prior-year revenue",
+  "작은편입자": "contributed revenue ÷ prior-year revenue",
+  "작은편입끝": "{조각} is below the judgement value `거친범위.편입크기문턱` {문}%, so the scope change does not explain this gap",
+  "반기머리": "Half-year growth mismatch: base-scenario revenue for the remaining period ({잔여}) is {잔율} against the same period last year, but year-to-date actuals ({누계}) are {누율} (gap {차}pt; judgement value `반기견줌.값` {문턱}pt). ",
+  "반기작은편입": "The comparison window includes a change in consolidation scope ({단절}), but {작}. The gap is left unexplained. Check seasonality and the evidence for the remaining period, or compare with the same-period-last-year path using `python 스크립트/잔여기간.py 가정.json`",
+  "누계말": "year-to-date ({x})",
+  "잔여말": "remaining-period ({x})",
+  "반기단절": "The comparison window includes a change in consolidation scope ({단절}). {효}. Matching the same-period-last-year path (`잔여기간.py`) can carry the scope-change effect in the year-to-date figure into the remaining period, so it is not recommended. Check the remaining-period evidence with growth rates on a like-for-like scope (for example, excluding the acquired company's revenue)",
+  "반기편입일모름": "Which growth rate carries the scope-change effect depends on the acquisition date (acquisition date not confirmed)",
+  "반기기본": "Check seasonality and the evidence for the remaining period, or compare with the same-period-last-year path using `python 스크립트/잔여기간.py 가정.json`",
+  "부분기간자리": "Partial-period placeholder: {{{자표}}} in {자리}.{k} is a {표기} ({개월}-month) value, but its sentence names no period, so it reads as an annual value. State the period in the sentence (for example 1H26, or January to June 2026)"
  }
 }

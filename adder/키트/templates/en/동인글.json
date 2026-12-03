@@ -181,7 +181,13 @@
   "출처잇기": "; ",
   "구조단절": "Structural break. {글}",
   "재료_카드대신": "assumption cells of the variable cards instead of the driver map",
-  "재료_못실음": "{못} of {n} rows not shown (sheet rows {최대})"
+  "재료_못실음": "{못} of {n} rows not shown (sheet rows {최대})",
+  "결합뺀없음": "None",
+  "결합뺀잇기": " / ",
+  "결합뺀항": "{이름} ({까닭}{홀로})",
+  "결합뺀까닭없음": "reason not recorded",
+  "결합뺀홀로": ", {p}% alone",
+  "결합재료없음": "Joint sensitivity missing (결합민감도.py)"
  },
  "재료": {
   "동인지도": "Driver map",
@@ -340,7 +346,13 @@
   "몇개년범위": "with no phase split; range {a}~{b}",
   "미지급범위": "Accrued expenses ÷ SG&A × 365, within engine 190 (sheet 13 rows 35 · 36; the working capital share for services and SaaS). Comparison · range {r}",
   "원문줄": "{보} line {l}",
-  "공시있음출처": "disclosed ({출})"
+  "공시있음출처": "disclosed ({출})",
+  "결합뺀순위밖": "Out of ranking: {까닭}",
+  "결합뺀순위밖미기재": "Out of ranking (reason not recorded: scale, basis error or different definition)",
+  "결합뺀한점": "The range is a single point (one year's value, or a sample below the minimum window)",
+  "결합뺀기저모름": "Basis of the range unknown",
+  "정의다름적음": "The axis wiring line records a different definition: {까닭}",
+  "정의다름미기재": "The axis wiring line records a different definition (reason not recorded)"
  },
  "낱말": {
   "매출액": "revenue",
@@ -412,6 +424,7 @@
   "상승": "rising",
   "하락": "falling",
   "매출(연환산) ÷ 기말 잔액 \u2014 엔진 9번 21 과 같은 자": "annualised revenue ÷ closing balance, same basis as engine sheet 9 row 21",
-  "매출원가(연환산) \u2014 엔진 9번 112 = 5번 18 의 자": "annualised cost of sales, the basis of engine sheet 9 row 112 = sheet 5 row 18"
+  "매출원가(연환산) \u2014 엔진 9번 112 = 5번 18 의 자": "annualised cost of sales, the basis of engine sheet 9 row 112 = sheet 5 row 18",
+  "까닭 미기재": "reason not recorded"
  }
 }
