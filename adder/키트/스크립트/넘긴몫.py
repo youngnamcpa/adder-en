@@ -3128,6 +3128,7 @@ def _다른결정말(사유, 설, x, t, 확인=None):
         낸 = _결정대상맞춤(낸, s, t, 확인, x)           # 고침 34회(판정 20회차 W1). 결정 꼴의 대상이 지금 값이 아니면 까닭경보
     except Exception:                                   # noqa: BLE001
         pass
+    낸 += [w for w in (t or {}).get("가림경보") or [] if w not in 낸]      # 고침 37회. 지금 값을 버리는 말(`_기각가림`)
     return 낸
 
 
@@ -3146,8 +3147,10 @@ def _행별다른분류(s, 설, t):
     덧별 = {k: v for k, v in (까닭경보설정().get("분류별칭") or {}).items() if isinstance(k, str) and k}
     이름들 = sorted(set(이름들) | set(덧별), key=len, reverse=True)
     낸 = []
-    for 조 in re.split(r"(?=13번\s*\d+)|(?<=[.?!,])\s+", s):
-        m = re.match(r"\s*(?:13번\s*)?(\d+)\s*(?:은|는|행|번)", 조)       # 「13번 35 는 운전자본, 37 은 이자부부채로」 의 뒤 행도 잡는다
+    # 고침 37회(판정 23회차 한섬). 「37 행 … 성격이라 35 를 이자부부채로 옮긴다」 처럼 문장 안 이 줄의 행 번호(은 · 는 · 을 · 를 · 도)에서도 끊는다
+    행끊 = "|".join(re.escape(k) for k in sorted(지, key=len, reverse=True)) or "(?!)"
+    for 조 in re.split(r"(?=13번\s*\d+)|(?<=[.?!,])\s+|\s(?=(?:%s)\s*(?:은|는|을|를|도|행은|행도)\s)" % 행끊, s):
+        m = re.match(r"\s*(?:13번\s*)?(\d+)\s*(?:은|는|행|번|을|를|도)", 조)       # 「13번 35 는 운전자본, 37 은 이자부부채로」 의 뒤 행도 잡는다
         m = m if (m and m.group(1) in 지) else None
         if not m and t.get("가리킨행") in 지:
             m = re.match(r"(.*)", t["가리킨행"])        # 고침 36회. 글이 이 줄의 행 하나를 가리키면(「37 에 들어 있어」) 그 행과 견준다
@@ -4680,49 +4683,136 @@ def _스위치비교(키트=None):
                     기 = node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else None
                     return node.args[0].value, 기
             return None
-        for m in pkgutil.iter_modules(_엔.__path__):
-            tree = ast.parse(inspect.getsource(importlib.import_module("엔진." + m.name)))
-            변 = {}
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                    k = 부름키(node.value)
-                    if k:
-                        변[node.targets[0].id] = k[0]
-                        표.setdefault(k[0], {"비교": set(), "기본": None})["기본"] = k[1]
+        def 칸(k):
+            return 표.setdefault(k, {"비교": set(), "기본": None, "빈읽기": [], "곳": "엔진"})
+
+        def 비교들(tree, 이름들):
+            """tree 안에서 이름(변수) 또는 스위치 부름을 `==` · `!=` 로 견주는 글 상수들. 돌려주는 것 [(키, 상수)]."""
+            낸 = []
             for node in ast.walk(tree):
                 if not (isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq))):
                     continue
                 c = node.comparators[0]
                 if not (isinstance(c, ast.Constant) and isinstance(c.value, str)):
                     continue
-                k = 변.get(node.left.id) if isinstance(node.left, ast.Name) else (부름키(node.left) or (None,))[0]
+                k = 이름들.get(node.left.id) if isinstance(node.left, ast.Name) else (부름키(node.left) or (None,))[0]
                 if k:
-                    표.setdefault(k, {"비교": set(), "기본": None})["비교"].add(c.value)
+                    낸.append((k, c.value))
+            return 낸
+        트리, 넘김, 트리이름 = [], [], []
+        for m in pkgutil.iter_modules(_엔.__path__):
+            트리.append(ast.parse(inspect.getsource(importlib.import_module("엔진." + m.name))))
+            트리이름.append(m.name)
+        try:                                                # 고침 37회(판정 23회차 한섬). 엔진이 스위치 값을 넘겨 견주게 하는 함수가 기간축.py 에 있다
+            import 기간축 as _축                                 # noqa: PLC0415
+            축트리 = ast.parse(inspect.getsource(_축))
+        except Exception:                                   # noqa: BLE001
+            축트리 = None
+        for tree, 모 in zip(트리, 트리이름):
+            변 = {}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    k = 부름키(node.value)
+                    if k:
+                        변[node.targets[0].id] = k[0]
+                        칸(k[0])["기본"] = k[1]
+                    elif (isinstance(node.value, ast.BoolOp) and isinstance(node.value.op, ast.Or) and len(node.value.values) == 2
+                          and isinstance(node.value.values[1], ast.Constant) and isinstance(node.value.values[1].value, str)):
+                        # 고침 37회(N23-4). `(... .get("키")) or "값"` 은 빈 값 · null 을 그 값으로 읽는다(키 없음 기본과 다른 읽기)
+                        k = 부름키(node.value.values[0])
+                        if k:
+                            변[node.targets[0].id] = k[0]
+                            칸(k[0])["빈읽기"].append((node.value.values[1].value, "%s.py %d줄" % (모, node.lineno)))
+            for k, c in 비교들(tree, 변):
+                칸(k)["비교"].add(c)
+            # 고침 37회(판정 23회차 한섬). 스위치 값을 받은 변수를 함수에 넘기면(`축.적용할인기간(발생시점)`) 그 함수가 인자를 견주는 상수도 비교다
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, (ast.Attribute, ast.Name)):
+                    이 = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+                    for i, a in enumerate(node.args):
+                        k = 변.get(a.id) if isinstance(a, ast.Name) else (부름키(a) or (None,))[0]
+                        if k:
+                            넘김.append((이, i, isinstance(node.func, ast.Attribute), k))
+        for 이, i, 메서드, k in 넘김:
+            for tree in 트리 + ([축트리] if 축트리 is not None else []):
+                for f in ast.walk(tree):
+                    if not (isinstance(f, ast.FunctionDef) and f.name == 이):
+                        continue
+                    인자 = [x.arg for x in f.args.args]
+                    if 메서드 and 인자 and 인자[0] in ("self", "cls"):
+                        인자 = 인자[1:]
+                    if i < len(인자):
+                        for _k, c in 비교들(f, {인자[i]: k}):
+                            칸(k)["비교"].add(c)
+        # 고침 37회(판정 23회차 제일기획 N23-3). 엔진이 읽지 않는 스위치(적용시나리오)는 워크북 스캐폴드 식이 그 칸을 견주는 상수를 읽는다
+        for k, 자리 in _스위치워크북칸.items():
+            if k in 표:
+                continue
+            c = _스캐폴드칸비교(자리)
+            if c:
+                표[k] = {"비교": c, "기본": None, "빈읽기": [], "곳": "워크북"}
     except Exception:                                       # noqa: BLE001
         표 = {}
     _스위치비교표[키트] = 표
     return 표
 
 
-def _스위치받는값(칸):
-    """엔진이 받는 스위치 값들(엔진/등록 `스위치받는전부`). 못 읽으면 판단값 `넘긴몫엔진안읽음.스위치행분류` 의 값 이름들."""
+# 엔진이 읽지 않고 워크북이 견주는 스위치 칸(붓기 · 대조 · 워크북마감의 `적용시나리오칸` 과 같은 칸 번호)
+_스위치워크북칸 = {"적용시나리오": ("12", "D12")}
+
+
+def _스캐폴드칸비교(자리):
+    """키트 스캐폴드에서 좌표 지도 자리(시트 번호, 칸 번호)가 가리키는 칸을 `=` · `<>` 로 견주는 글 상수들. 못 읽으면 빈 집합."""
+    try:
+        import openpyxl                                     # noqa: PLC0415
+        import 좌표 as _좌                                     # noqa: PLC0415
+        스 = _좌.스캐폴드경로()
+        시트, 칸 = _좌.지도찾기(스).자리(*자리)
+        m = re.match(r"([A-Z]+)(\d+)$", 칸)
+        꼴 = re.compile(r'(?<![A-Z$])\$?%s\$?%s(?!\d)\s*(?:=|<>)\s*"([^"]*)"' % (m.group(1), m.group(2)))
+        wb = openpyxl.load_workbook(스, read_only=True)
+        낸 = set()
+        for row in wb[시트].iter_rows():
+            for c in row:
+                if isinstance(c.value, str) and c.value.startswith("="):
+                    낸.update(x.group(1) for x in 꼴.finditer(c.value))
+        wb.close()
+        return 낸
+    except Exception:                                       # noqa: BLE001
+        return set()
+
+
+def _스위치받는전부():
+    """엔진이 받는 스위치 값들 {칸: (값들)}. 엔진/등록 `스위치받는전부` 에 엔진 시나리오 목록(적용시나리오)을 더한다(고침 37회 N23-3)."""
     try:
         from 엔진 import 등록                                  # noqa: PLC0415
-        받 = 등록.스위치받는전부().get(칸)
-        if 받:
-            return tuple(받)
+        받전 = {k: tuple(v) for k, v in 등록.스위치받는전부().items()}
+    except Exception:                                       # noqa: BLE001
+        받전 = {}
+    try:
+        from 엔진 import 시나리오목록                             # noqa: PLC0415
+        받전.setdefault("적용시나리오", tuple(시나리오목록))
     except Exception:                                       # noqa: BLE001
         pass
+    return 받전
+
+
+def _스위치받는값(칸):
+    """엔진이 받는 스위치 값들(엔진/등록 `스위치받는전부`). 못 읽으면 판단값 `넘긴몫엔진안읽음.스위치행분류` 의 값 이름들."""
+    받 = _스위치받는전부().get(칸)                              # 고침 37회(N23-3). 적용시나리오는 엔진 시나리오 목록
+    if 받:
+        return tuple(받)
     d = (_엔진안읽음설정().get("스위치행분류") or {}).get(칸) if isinstance(_엔진안읽음설정().get("스위치행분류"), dict) else None
     return tuple(((d or {}).get("값") or {}).keys()) if isinstance(d, dict) else ()
 
 
-def _스위치엔진값(칸, v):
+def _스위치엔진값(칸, v, 키있음=False):
     """가정 `스위치.<칸>` 값 v(키가 없으면 None)를 엔진이 어느 값으로 계산하는지. 엔진이 받는 값과 정확히 같으면 그 값,
-    아니면 엔진이 견주는 글 상수(`_스위치비교`)에 걸리지 않으므로 견주지 않는 받는 값(하나뿐일 때). 모르면 None. 걷거나 정규화하지 않는다."""
+    아니면 엔진이 견주는 글 상수(`_스위치비교`)에 걸리지 않으므로 견주지 않는 받는 값(하나뿐일 때). 모르면 None. 걷거나 정규화하지 않는다.
+    고침 37회(N23-4). 키있음 = 참이면 null 도 키 없음 기본이 아니라 값 그대로 견준다(엔진 `읽.스위치(키, 기본)` 은 키가 있으면 null 을 받는다)."""
     받 = _스위치받는값(칸)
     비 = _스위치비교().get(칸) or {}
-    if v is None:
+    if v is None and not 키있음:
         d = (_엔진안읽음설정().get("스위치행분류") or {}).get(칸) if isinstance(_엔진안읽음설정().get("스위치행분류"), dict) else None
         return 비.get("기본") or ((d or {}).get("빔") if isinstance(d, dict) else None)
     if isinstance(v, str) and (v in 받 or v in (비.get("비교") or ())):
@@ -4754,33 +4844,76 @@ def _스위치다름말(v, 받):
 def _스위치값줄(가정):
     """고침 36회(판정 22회차 S22-1). 가정 `스위치` 값이 엔진이 받는 값(엔진/등록 `스위치받는전부`)과 정확히 같지 않으면 줄 하나(키 `스위치값:<칸>`).
     엔진과 워크북은 값을 그대로 견주므로 「제외 」 는 「제외」 로 읽히지 않는다. 엔진이 실제로 계산하는 갈래를 밝히고 값을 정확히 고치라고 한다.
-    어떤 사유 · 확인으로도 닫지 않는다(`엔진안닿음` 칸에 거절 글). 빈 값 · 키 없음은 엔진의 기본 값이라 세우지 않는다."""
+    어떤 사유 · 확인으로도 닫지 않는다(`엔진안닿음` 칸에 거절 글). 키 없음은 엔진의 기본 값이라 세우지 않는다.
+    고침 37회(판정 23회차 N23-4). 키가 있고 값이 null · 빈 글이면 엔진이 하는 비교 그대로 갈래를 읽어, 그 갈래가 키 없음 기본과 다를 때만 줄을 세운다
+    (엔진 `읽.스위치(키, 기본)` 은 키가 있으면 null 을 그대로 받아 견준다. 리스부채포함처럼 null 이 기본 갈래로 가는 스위치는 줄이 없다).
+    적용시나리오는 엔진 시나리오 목록을 받는 값으로, 워크북 스캐폴드 식의 비교를 갈래로 읽는다(N23-3)."""
     스 = 가정.get("스위치") if isinstance(가정.get("스위치"), dict) else {}
-    try:
-        from 엔진 import 등록                                  # noqa: PLC0415
-        받전 = 등록.스위치받는전부()
-    except Exception:                                       # noqa: BLE001
-        받전 = {}
+    받전 = _스위치받는전부()
     스분 = _엔진안읽음설정().get("스위치행분류") if isinstance(_엔진안읽음설정().get("스위치행분류"), dict) else {}
     낸 = []
+    스키마멈춤 = None
     for 칸 in sorted(받전):
         if 칸 not in 스:
             continue
         v = 스[칸]
         받 = tuple(받전[칸])
-        if v is None or (isinstance(v, str) and (v == "" or v in 받)):
+        if isinstance(v, str) and v in 받:
             continue
-        갈 = _스위치엔진값(칸, v)
+        비 = _스위치비교().get(칸) or {}
+        곳 = "워크북 스캐폴드 식(엔진은 이 칸을 읽지 않는다)" if 비.get("곳") == "워크북" else "엔진과 워크북"
+        빈, 멈춤 = v is None or v == "", False
+        if 빈:
+            갈 = _스위치엔진값(칸, v, 키있음=True)
+            기 = 비.get("기본") or 갈                          # 키 없음 기본을 적지 않은 읽기(`.get(키)`)는 키 없음도 null 과 같은 갈래
+            if 갈 is None or 갈 == 기:
+                continue
+        else:
+            갈 = _스위치엔진값(칸, v)
+            if 갈 and 비.get("곳") != "워크북":
+                # 고침 37회(판정 23회차 한섬). 엔진 스키마 검사가 이 값을 오류로 막으면 엔진은 멈춘다. 갈래는 값만 견주는 곳의 읽기다
+                if 스키마멈춤 is None:
+                    try:
+                        from 엔진 import 스키마 as _스키                     # noqa: PLC0415
+                        스키마멈춤 = list(_스키.검증전부(가정)[0])
+                    except Exception:                       # noqa: BLE001
+                        스키마멈춤 = []
+                if any(("%s" % e).startswith("스위치.%s " % 칸) for e in 스키마멈춤):
+                    곳, 멈춤 = "엔진은 스키마 오류로 멈춘다. 멈추지 않고 값만 견주는 곳(워크북 식 · 엔진 셈)", True
         행 = sorted({r for d in ((스분.get(칸) or {}).get("값") or {}).values() if isinstance(d, dict) for r in d}, key=lambda n: int(n) if n.isdigit() else 0)
         받글 = " · ".join("「%s」" % w for w in 받)
-        읽 = ("엔진과 워크북은 값을 그대로 견주어 이 값을 「%s」 갈래로 계산한다" % 갈) if 갈 else "엔진이 이 값을 어느 갈래로 계산하는지 이 도구가 읽지 못했다(스키마 오류로 멈출 수 있다)"
+        읽 = ("%s은 값을 그대로 견주어 이 값을 「%s」 갈래로 계산한다" % (곳, 갈)) if 갈 else "엔진이 이 값을 어느 갈래로 계산하는지 이 도구가 읽지 못했다(스키마 오류로 멈출 수 있다)"
+        뜻 = unicodedata.normalize("NFC", v).strip() if isinstance(v, str) else None
+        뜻 = 뜻 if 뜻 in 받 else None                          # 앞뒤 공백 · 글자 꼴만 걷으면 받는 값이 되는 글(적은 뜻으로 읽히는 값)
+        if 비.get("곳") == "워크북" and not 빈:
+            # 고침 37회(판정 23회차 코웨이). 엔진은 이 칸을 읽지 않고 세 시나리오를 모두 계산한다. 엔진 계산에 이 이름을 넘기면
+            # 엔진이 받는지(엔진/계산 의 시나리오 이름 검사)를 엔진에서 읽는다. 워크북 식 갈래와 뜻이 다르면 그것도 밝힌다
+            try:
+                import importlib                            # noqa: PLC0415
+                importlib.import_module("엔진.계산").계산({}, v)
+                엔받 = True
+            except Exception as e:                          # noqa: BLE001
+                엔받 = not ("%s" % e).startswith("시나리오는")         # 엔진/계산 의 시나리오 이름 검사 글. 다른 멈춤(빈 가정)은 이름을 받은 뒤다
+            읽 += (". 엔진은 이 칸을 읽지 않고 세 시나리오를 모두 계산하며, 엔진 계산에 이 이름을 넘기면 %s" % ("받는다" if 엔받 else "받지 않고 멈춘다(엔진 시나리오 이름 검사)"))
+            if 뜻 and 갈 and 뜻 != 갈:
+                읽 += (". 워크북 머리에는 적은 글 %s%s 보이나 값은 「%s」 시나리오다. 앞뒤 공백을 걷어 읽는 도구(자체검사)는 「%s」%s 읽어 워크북과 다르다"
+                      % (_스위치값글(v), _조사(_스위치값글(v), "이", "가"), 갈, 뜻, _으로(뜻)))
         걸 = (". 이 스위치가 갈래를 정하는 13번 행(%s)의 분류 칸 줄도 「%s」 갈래로 본다" % (" · ".join(행), 갈)) if (행 and 갈) else ""
-        글 = ("가정 `스위치.%s` 값 %s%s 엔진이 받는 값(%s)과 정확히 같지 않다(%s). %s%s. 값을 받는 값 하나로 정확히 고치고 다시 돌린다"
-             % (칸, _스위치값글(v), _조사(_스위치값글(v), "이", "가"), 받글, _스위치다름말(v, 받), 읽, 걸))
+        if 빈:
+            다읽 = sorted({w for w in 비.get("빈읽기") or () if w[0] != 갈})
+            글 = ("가정 `스위치.%s` 키가 있고 값이 %s(빈 값)이다. 엔진은 키가 없을 때만 기본 「%s」 을 쓰고, 키가 있으면 값을 그대로 견주어 이 값을 「%s」 갈래로 계산한다%s%s. "
+                 "%s뜻한 값(%s) 하나를 적거나 키를 지우고 다시 돌린다"
+                 % (칸, _스위치값글(v), 기, 갈,
+                    ("(엔진 안에서도 갈린다. 엔진 %s 은 `or` 로 빈 값을 %s 갈래로 읽는다)" % (" · ".join(w[1] for w in 다읽), " · ".join(sorted({"「%s」" % w[0] for w in 다읽})))) if 다읽 else "", 걸,
+                    "null 이면 붓기가 칸을 쓰지 않아 워크북에는 스캐폴드 값이 남고 엔진과 어긋날 수 있다. " if v is None else "", 받글))
+        else:
+            글 = ("가정 `스위치.%s` 값 %s%s 엔진이 받는 값(%s)과 정확히 같지 않다(%s). %s%s. 값을 받는 값 하나로 정확히 고치고 다시 돌린다"
+                 % (칸, _스위치값글(v), _조사(_스위치값글(v), "이", "가"), 받글, _스위치다름말(v, 받), 읽, 걸))
         거 = ("이 줄은 사유나 확인으로 닫지 않는다. 가정 `스위치.%s` 값 %s 는 엔진이 받는 값(%s)이 아니다(%s). 값을 정확히 고치고 다시 돌리면 이 줄이 사라진다"
-             % (칸, _스위치값글(v), 받글, "엔진은 「%s」 갈래로 계산" % 갈 if 갈 else "엔진 갈래 모름"))
+             % (칸, _스위치값글(v), 받글, "엔진은 스키마 오류로 멈춤" if 멈춤 else "엔진은 「%s」 갈래로 계산" % 갈 if 갈 else "엔진 갈래 모름"))
         낸.append({"키": "스위치값:%s" % 칸, "출처": "가정 스위치", "종류": "엔진 안 닿음", "번호": None, "칸": "가정 `스위치.%s`" % 칸,
-                  "글": 글, "상태": "미결", "닫힘까닭": None, "엔진안닿음": 거, "스위치값줄": True, "스위치행": 행})
+                  "글": 글, "상태": "미결", "닫힘까닭": None, "엔진안닿음": 거, "스위치값줄": True, "스위치행": 행,
+                  "스위치갈래": 갈, "스위치뜻": 뜻, "스위치멈춤": 멈춤, "스위치빈": 빈})
     return 낸
 
 
@@ -6166,6 +6299,11 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
             층 = "%s" % (_분류칸설정().get("층") or "위")
         if x.get("엔진안닿음") is True or x.get("스위치값줄") is True:      # 판정 17회차. 워크북과 엔진이 어긋난 줄. 크기를 몰라도 낮게 두지 않는다(판단값 `넘긴몫엔진안읽음.안닿음층`)
             층 = "%s" % (_엔진안읽음설정().get("안닿음층") or "위")
+            열0 = (재.get("원천") or {}).get("%s" % x.get("번호")) if x.get("엔진안닿음") is True else None
+            if (isinstance(열0, list) and 열0 and all(v is None or (_수(v) and v == 0) for v in 열0)
+                    and isinstance(_엔진안읽음설정().get("잔액0층"), str)):
+                층 = _엔진안읽음설정()["잔액0층"]                 # 고침 37회(판정 23회차 에스원). 모든 열 잔액 0 인 행은 분류가 값에 닿지 않는다
+                x["잔액0"] = True
         사값 = _사람값(x, 재) if 층 == "사람" and not w else None
         if 사값 is None and 글사값 and not w and 층 != "아래":
             사값 = 글사값
@@ -6243,13 +6381,30 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
             x["무게까닭"] = ("%s. 적은 분류가 엔진에 닿지 않아 워크북과 엔진이 어긋남(분류 크기 0, 행 기준일 금액 %s)" if x.get("엔진안닿음") is True else
                           "%s. 13번 분류 칸(가정 소비처, 그 키가 없으면 원천근거 넷째 칸) 글이 분류 이름과 정확히 같지 않아 적은 글과 엔진이 읽는 분류가 어긋날 수 있음(크기 모름, 행 기준일 금액 %s)") % (
                 까 or "", _억글(abs(v)) if _수(v) else "모름")
+            if x.pop("잔액0", None):
+                x["무게까닭"] = ("모든 열 잔액 0 인 행이라 분류가 어디에 닿든 값이 바뀌지 않음(층 「%s」, 판단값 `넘긴몫엔진안읽음.잔액0층`). "
+                              "워크북 13번 분류와 15번 I-28 은 그대로 맞춘다" % 층)
         if x.get("스위치값줄") is True:
             # 고침 36회(S22-1). 엔진이 받지 않는 스위치 값 줄. 차례는 그 스위치가 갈래를 정하는 13번 행 기준일 금액 합 ÷ 기준 주주가치
             vs = [((재.get("원천") or {}).get("%s" % n) or [None])[-1] for n in x.get("스위치행") or []]
             합 = sum(abs(v) for v in vs if _수(v))
             주 = 재.get("주주가치원")
             x["차례값"] = round(합 / 주, 4) if (합 and 주) else 0.0
-            x["무게까닭"] = "%s. 스위치 값을 엔진이 받는 값으로 읽지 못해 적은 뜻과 다른 갈래로 계산됨(스위치 행 기준일 금액 %s)" % (까 or "", _억글(합) if 합 else "모름")
+            갈, 뜻 = x.get("스위치갈래"), x.get("스위치뜻")
+            # 고침 37회(판정 23회차 코웨이). 「포함 」 처럼 뜻과 같은 갈래로 계산되는 꼴은 「다른 갈래」 라 적지 않는다
+            if x.get("스위치멈춤"):
+                말 = "스위치 값이 받는 값이 아니라 엔진이 스키마 오류로 멈춤"
+            elif x.get("스위치빈"):
+                말 = "키가 있고 값이 비어 엔진이 키 없음 기본과 다른 「%s」 갈래로 계산함" % 갈
+            elif 뜻 and 갈 == 뜻:
+                말 = "스위치 값 꼴이 받는 값과 정확히 같지 않으나 지금은 적은 뜻과 같은 「%s」 갈래로 계산됨(꼴만 고친다)" % 갈
+            elif 뜻 and 갈:
+                말 = "스위치 값을 받는 값으로 읽지 못해 적은 뜻 「%s」%s 다른 「%s」 갈래로 계산됨" % (뜻, _조사(뜻, "과", "와"), 갈)
+            elif 갈:
+                말 = "스위치 값이 받는 값이 아닌 글이라 「%s」 갈래로 계산됨" % 갈
+            else:
+                말 = "스위치 값이 받는 값이 아니고 엔진 갈래를 이 도구가 읽지 못함"
+            x["무게까닭"] = "%s. %s(스위치 행 기준일 금액 %s)" % (까 or "", 말, _억글(합) if 합 else "모름")
     return 줄
 
 
@@ -6856,6 +7011,14 @@ def _미루기결정자리(s, 설):
                     continue
                 if len(re.sub(r"\s+", "", 꼬리)) <= 끝자 and not re.search(r"\d", 꼬리) and not _꼴있음(꼬리, 설.get("까닭꼴")):
                     return m.group(0).strip() or 문
+                # 고침 37회(대한유화 판정 23 미루기 놓침). 꼬리가 미루기를 잇거나 해소를 부정하면(「보류를 이번에도 이어간다 · 풀지 못했다」) 결정 자리다
+                for 키 in ("미루기잇는꼴", "미루기해소부정꼴"):
+                    꼴2 = 까닭경보설정().get(키)
+                    try:
+                        if isinstance(꼴2, str) and 꼴2 and re.search(꼴2, 꼬리):
+                            return m.group(0).strip() or 문
+                    except re.error:
+                        pass
     return None
 
 
@@ -6865,6 +7028,14 @@ def _미루기결정자리(s, 설):
 def _미루기아님(s, m):
     """미루기 말 m 이 부정 · 해소 꼴(판단값 `넘긴몫까닭경보.미루기부정꼴` · `미루기부정창` · `미루기아님꼴`)이면 참(「향후 재검토 계획 없음」 · 「보류할 까닭이 없다」)."""
     경 = 까닭경보설정()
+    # 고침 37회(판정 23회차 N23-2). 미루기 말 뒤 같은 문장이 해소를 부정하거나 뒤로 미루면(「홀드 해제 전까지 · 보류를 풀지 않았다 · 해제는 회신 뒤」,
+    # 판단값 `미루기해소부정꼴`) 미루기 그대로다. 해소 · 부정 · 사실 꼴보다 먼저 본다
+    해부 = 경.get("미루기해소부정꼴")
+    try:
+        if isinstance(해부, str) and 해부 and re.search(해부, re.split(r"[.!?;\n]", s[m.start():], 1)[0]):
+            return False
+    except re.error:
+        pass
     for 꼴 in 경.get("미루기아님꼴") or []:
         try:
             if isinstance(꼴, str) and 꼴 and re.match(꼴, s[m.start():]):
@@ -7303,6 +7474,9 @@ def _결정대상조각(s, t, 확인, x=None):
                     지셈 += 1
                     continue
                 부사 = bool(부사머리 and not 이다 and re.fullmatch(부사머리, 첫))
+                바결 = 경.get("부사머리바꿈말") if isinstance(경.get("부사머리바꿈말"), str) and 경.get("부사머리바꿈말") else None
+                if 부사 and 바결 and re.match(바결, 문[a:b]):
+                    부사 = False                       # 고침 37회(판정 23회차 한섬 852). 「실적 연속성 기준으로 맞춘다」 의 바꿈 말은 근거가 아니라 값을 바꾸는 결정이다(판단값 `부사머리바꿈말`)
                 mm = re.search(잇 + r"$", 첫) if not 이다 else None
                 첫몸 = 첫[:mm.start()] if (mm and mm.start() > 0) else 첫
                 if 첫몸 in 싸개 or re.search(싸개끝, 첫몸):
@@ -7377,6 +7551,9 @@ def _결정대상맞춤(낸, s, t, 확인, x=None):
         낸 = [w for w in 낸 if not (w.startswith("숫자 「") or w.startswith("값 · 결정 말 「"))]
         if not 값:
             머 = tuple(w for w in 까닭경보설정().get("지킴때뺄조각") or [] if isinstance(w, str) and w)
+            if len((t or {}).get("행") or []) > 1:
+                # 고침 37회(판정 23회차 한섬). 여러 행 줄은 결정 값이 한 행의 지금 값이어도 다른 행을 바꾸는 말일 수 있다. 행을 짚은 조각(「13번 35 「이자부부채」」)은 남긴다
+                머 = tuple(w for w in 머 if not w.startswith("13번"))
             낸 = [w for w in 낸 if not (머 and w.startswith(머))]
     return list(dict.fromkeys(낸 + 결 + 값))
 
@@ -7797,7 +7974,8 @@ def _단위맞춤(s, 가=None):
                 v = float(m.group(2).replace(",", "")) * float(e["배"])
             except (ValueError, IndexError):
                 return m.group(0)
-            return "%s%s%s" % (m.group(1) or "", "%.10g" % v, e.get("단위") or "")
+            앞 = re.match(r"\s*", m.group(0)).group(0)      # 고침 37회. 꼴 머리 빈칸(「반영해 231.5 퍼밀」)을 지운 채 붙이지 않는다
+            return "%s%s%s%s" % (앞, m.group(1) or "", "%.10g" % v, e.get("단위") or "")
         try:
             s = re.sub(e["꼴"], 바꿈, s)
         except re.error:
@@ -7819,8 +7997,10 @@ def _기각가림(s, t, x=None):
     if not 가 or not t:
         return s, t
     s = _단위맞춤(s, 가)
+    s = _이중부정바꿈(s, 가)                            # 고침 37회. 「X 로 바꾸지 않는다는 안은 기각」 · 「X 를 버리지 않는다」 는 X 를 고른 말로 고쳐 적는다
     t2 = dict(t)
     갈 = t.get("갈래")
+    버림 = []                                           # 고침 37회. 지금 값을 버리는 말(기각 · 부정의 대상이 지금 값)
     경 = 까닭경보설정()
     try:
         기 = re.compile("|".join("(?:%s)" % w for w in _꼴목록(가.get("기각꼴")))) if _꼴목록(가.get("기각꼴")) else None
@@ -7834,13 +8014,16 @@ def _기각가림(s, t, x=None):
     if 갈 == "분류" and not t.get("스위치"):
         표 = _분류이름표34()
         지 = {_붙임(w) for w in _확인값들(t)}
+        행값 = [{_붙임(v)} for _n, v, _w in (t.get("행") or []) if v]
+        전지 = set.intersection(*행값) if 행값 else 지      # 여러 행 줄은 모든 행의 지금 값일 때만 「지금 값을 버리는 말」 로 본다
         덮 = s
         for k in sorted(표, key=len, reverse=True):
             if not k:
                 continue
             꼴k = r"\s*".join(re.escape(c) for c in k)
             for m in re.finditer(꼴k, 덮):
-                후.append((m.start(), m.end(), bool({_붙임(w) for w in 표[k]} & 지)))
+                든 = {_붙임(w) for w in 표[k]}
+                후.append((m.start(), m.end(), bool(든 & 지), bool(든 & 전지)))
             덮 = re.sub(꼴k, lambda q: "\0" * len(q.group(0)), 덮)
     elif 갈 in ("숫자", "못세움") or (갈 == "구조" and isinstance(t.get("값"), (int, float)) and not isinstance(t.get("값"), bool)):
         값 = [v for v in ((t.get("값") or []) if 갈 == "숫자" else ([t.get("값")] if 갈 == "구조" else [])) if isinstance(v, (int, float)) and not isinstance(v, bool)]
@@ -7854,15 +8037,64 @@ def _기각가림(s, t, x=None):
             끝 = i + len(보)
             a0, _b0 = _문장자리(s, i, 끝)
             자 = _대상자리값(s[a0:끝], 값, t.get("자리말") or [], 경) if len(값) > 1 else []
-            후.append((i, 끝, bool(값) and _수맞음(g, 수, 자 or 값, 경, 보)))      # 자리 말(TV)이 있으면 그 자리 값과 견준다
+            맞 = bool(값) and _수맞음(g, 수, 자 or 값, 경, 보)
+            후.append((i, 끝, 맞, 맞))      # 자리 말(TV)이 있으면 그 자리 값과 견준다
+    try:
+        같 = re.compile(가["같음꼴"]) if isinstance(가.get("같음꼴"), str) and 가["같음꼴"] else None
+    except re.error:
+        같 = None
     if 기:
-        for a, b, 지금 in sorted(후, reverse=True):
-            m = None if 지금 else 기.match(s, b)
+        try:
+            바꿈말 = re.compile(가["지금버림뺄말"]) if isinstance(가.get("지금버림뺄말"), str) and 가["지금버림뺄말"] else None
+        except re.error:
+            바꿈말 = None
+        for a, b, 지금, 전지금 in sorted(후, reverse=True):
+            m = 기.match(s, b)
             if m and 이중 and 이중.match(s[m.end():]):
                 m = None                                # 「X 로 두지 않을 까닭이 없다」 는 X 를 정한 말이다(판단값 `이중부정꼴`)
+            if not m and not 지금 and 같:
+                m = 같.match(s, b)                       # 고침 37회. 「6.6주 곧 46일」 의 앞 값은 뒤 값을 바꿔 적은 말이다(판단값 `가림.같음꼴`)
+            if m and m.end() > b and 지금:
+                # 고침 37회(판정 23회차 N23-1 · 제일기획 N23-2). 기각 · 부정의 대상이 지금 값이면 지금 값을 버리는 결정이다. 가리지 않고 경보 재료로 남긴다
+                # (「46일로 두자는 안은 받지 않았다 · 27.5% 는 받지 않는다 · 비영업자산이라는 판단을 버렸다」). 「X 로 바꾸지 않는다」 따위 바꿈 말 부정은 뺀다(판단값 `가림.지금버림뺄말`)
+                if 전지금 and not (바꿈말 and 바꿈말.search(s[b:m.end()])):
+                    버림.insert(0, "지금 값을 버리는 말 「%s」" % re.sub(r"\s+", " ", s[a:m.end()]).strip()[:40])
+                continue
             if m and m.end() > b:
                 s = s[:a] + "□" * (m.end() - a) + s[m.end():]
     행들 = _줄행들(t)
+    수머 = 가.get("수줄행머리꼴") if isinstance(가.get("수줄행머리꼴"), str) and 가.get("수줄행머리꼴") else None
+    if 수머 and 갈 in ("숫자", "구조") and x is not None:
+        # 고침 37회(판정 23회차 오뚜기 헛 까닭경보). 숫자 줄 글의 「13번 10 은 50일로 둔다 · 매출채권(10)은 50일」 은 다른 행 말이다.
+        # 줄 글이 그 행 번호를 말하지 않으면 조각(판단값 `가림.행조각끝꼴` 까지)을 가린다
+        줄글 = "%s" % (x.get("글") or "")
+        끝꼴0 = 가.get("행조각끝꼴") if isinstance(가.get("행조각끝꼴"), str) and 가.get("행조각끝꼴") else r"[.!?;\n]"
+        try:
+            for m in reversed(list(re.finditer(수머, s))):
+                n = m.group("n") or m.group("n2")
+                if re.search(r"(?:13번\s*%s|\(\s*%s\s*\))(?!\d)" % (n, n), 줄글):
+                    continue
+                e = re.search(끝꼴0, s[m.end():])
+                b = m.end() + (e.start() if e else len(s) - m.end())
+                if not re.search(r"\d", s[m.end():b]):
+                    continue                            # 수 없는 조각(「13번 43 은 이자부부채로 둔다」)은 이 줄 항목의 다른 결정일 수 있어 남긴다
+                if not any(z[2] and not (m.start() <= z[0] < b) for z in 후):
+                    continue                            # 조각 밖에 지금 값이 없으면 그 조각이 이 줄 값을 말한 것일 수 있어 남긴다(경보 쪽)
+                s = s[:m.start()] + "□" * (b - m.start()) + s[b:]
+        except (re.error, IndexError):
+            pass
+    if 행들 and len(행들) > 1 and isinstance(가.get("각각꼴"), str) and 가.get("각각꼴"):
+        # 고침 37회(판정 23회차 한섬). 「35 · 37 은 각각 운전자본, 이자부부채로 둔다」 는 행마다 견줘 모두 지금 값이면 가린다
+        행지 = {"%s" % k: _붙임(v) for k, v, _w in t.get("행") or [] if v}
+        표 = _분류이름표34()
+        try:
+            for m in reversed(list(re.finditer(가["각각꼴"], s))):
+                rs = re.findall(r"\d{1,3}", m.group("rows"))
+                vs = [w.strip() for w in re.split(r"[,·]|\s(?:와|과|및)\s", m.group("vals")) if w.strip()]
+                if len(rs) == len(vs) and all(r in 행지 and 행지[r] in ({_붙임(w) for w in 표.get(_붙임(v), set())} | {_붙임(v)}) for r, v in zip(rs, vs)):
+                    s = s[:m.start()] + "□" * (m.end() - m.start()) + s[m.end():]
+        except (re.error, IndexError, KeyError):
+            pass
     if 행들:
         머 = 가.get("행머리꼴") if isinstance(가.get("행머리꼴"), str) else None
         try:
@@ -7872,11 +8104,24 @@ def _기각가림(s, t, x=None):
                 맨 = r"(?<![\d.,%%A-Za-z-])(?P<n>%s)\s*(?:은|는|행은|행도)(?=\s)" % "|".join(re.escape(r) for r in sorted(행들, key=len, reverse=True))
                 머들 += [m for m in re.finditer(맨, s) if not any(q.start() <= m.start() < q.end() for q in 머들)]
                 머들.sort(key=lambda q: q.start())
+            끝꼴 = 가.get("행조각끝꼴") if isinstance(가.get("행조각끝꼴"), str) and 가.get("행조각끝꼴") else r"[.!?;\n]|,\s*(?=(?:13번\s*)?\d{1,3}\s*(?:은|는|행|번))"
+            옮꼴 = 가.get("행옮김꼴") if isinstance(가.get("행옮김꼴"), str) and 가.get("행옮김꼴") else None
             for m in reversed(머들):
                 n = m.group("n")
                 뒤 = s[m.end():]
-                e = re.search(r"[.!?;\n]|,\s*(?=(?:13번\s*)?\d{1,3}\s*(?:은|는|행|번))", 뒤)
+                # 고침 37회(판정 23회차 N23-1). 조각은 쉼표 · 「이고」 · 다음 행 말 · 「이 행」 에서 끊는다(판단값 `가림.행조각끝꼴`). 같은 문장의 이 행 결정을 가리지 않는다
+                e = re.search(끝꼴, 뒤)
                 b = m.end() + (e.start() if e else len(뒤))
+                # 「13번 42 는 이자부부채, 13 도 마찬가지」 처럼 뒤 말이 조각 값을 이 줄의 행으로 옮기면(판단값 `가림.행옮김꼴`) 조각을 그 행 말로 읽는다
+                문끝 = re.search(r"[.!?;\n]", s[b:])
+                옮 = re.match(옮꼴, s[b:b + (문끝.start() if 문끝 else len(s) - b)]) if 옮꼴 else None
+                옮행 = None
+                if 옮:
+                    w = re.sub(r"\s+", "", 옮.group("n"))
+                    옮행 = w if w in 행들 else (행들[0] if (not w.isdigit() and len(행들) == 1) else None)
+                if 옮행 and 옮행 != n:
+                    s = s[:m.start("n")] + 옮행 + s[m.end("n"):]
+                    continue
                 if n in 행들 and not (len(행들) > 1 and _행조각맞음(s[m.end():b], n, t)):
                     continue
                 s = s[:m.start()] + "□" * (b - m.start()) + s[b:]
@@ -7892,11 +8137,40 @@ def _기각가림(s, t, x=None):
             except (re.error, IndexError):
                 참 = []
             참 = list(dict.fromkeys(참))
+            if not 참 and isinstance(가.get("모든행꼴"), str) and 가["모든행꼴"]:
+                try:
+                    if re.search(가["모든행꼴"], s):
+                        참 = list(행들)         # 고침 37회(판정 23회차 한섬). 「두 행 모두 운전자본으로 둔다」 는 행마다 견준다(판단값 `가림.모든행꼴`)
+                except re.error:
+                    pass
             if len(참) == 1:
                 t2["가리킨행"] = 참[0]
             elif len(참) > 1:
                 t2["가리킨행들"] = 참
+    if 버림:
+        t2["가림경보"] = list(dict.fromkeys(버림))
     return s, t2
+
+
+def _이중부정바꿈(s, 가=None):
+    """고침 37회(판정 23회차 이중부정 비켜감). 판단값 `가림.이중부정바꿈` [{꼴, 바꿈}]. 꼴의 이름 묶음 j(조사) · v(동사 줄기)를 「j v-ㄴ다」 로 고쳐 적는다
+    (「50일로 바꾸지 않는다는 안은 기각」 을 「50일로 바꾼다」, 「24.2% 를 버리지 않는다」 를 「24.2% 를 둔다」). 긍정으로 읽은 뒤 종전 판별이 대상을 견준다."""
+    가 = _가림설정() if 가 is None else 가
+
+    def 끝(v):
+        v = (v or "").strip()
+        for 줄, 붙 in (("하", "한다"), ("기", "긴다"), ("꾸", "꾼다"), ("두", "둔다"), ("쓰", "쓴다"), ("리", "린다"), ("추", "춘다"), ("이", "인다")):
+            if v.endswith(줄):
+                return v[:-len(줄)] + 붙
+        return "둔다"
+    for e in 가.get("이중부정바꿈") or []:
+        if not (isinstance(e, dict) and isinstance(e.get("꼴"), str) and e["꼴"]):
+            continue
+        try:
+            s = re.sub(e["꼴"], lambda m: "%s %s" % (m.groupdict().get("j") or "", e.get("바꿈") or 끝(m.groupdict().get("v"))), s)
+        except (re.error, IndexError):
+            continue
+    return s
 
 
 def _행조각맞음(조각, n, t):

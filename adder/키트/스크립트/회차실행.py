@@ -688,6 +688,26 @@ def _원천명령(판):
     return a
 
 
+def _원천앞(판):
+    """미국 고침 2회: US 원천 조립 앞에 sec_부문 을 돌린다. sec_부문 은 정기 공시 XBRL 인스턴스를 `_raw/xbrl` 에 받고(받아 둔 것은 다시 받지 않는다)
+    `_raw/부문매출.json` 을 낸다. sec_원천 은 그 인스턴스로 이중 주식의 클래스별 기말 주식수를 더해 97 을 채운다.
+    sec_부문 이 발견(1)이나 실패로 끝나도 원천 조립은 이어 돈다(97 은 가중평균 기본으로 대신하고 주의를 낸다). 출력은 원천 단계 로그에 잇는다.
+    국내(KR)는 아무것도 하지 않는다."""
+    if 판.국가 != "US" or not 판.F:
+        return
+    인자 = ["sec_부문.py", "--기준일", 판.F]
+    if not os.path.isfile(os.path.join(판.도구, 인자[0])):
+        return
+    로그 = os.path.join(판.폴더, 작업곳, "로그", "원천.txt")
+    if os.path.isfile(로그):
+        with io.open(로그, "a", encoding="utf-8") as f:
+            f.write("# 앞: %s\n" % " ".join(인자))
+    r = 도구돌기(판, 인자, 로그=로그 if os.path.isfile(로그) else None)
+    if os.path.isfile(로그):
+        with io.open(로그, "a", encoding="utf-8") as f:
+            f.write("# 앞 끝: sec_부문 rc %s. 원천 조립을 이어 돈다\n# 원천: %s\n" % (r["rc"], " ".join(_원천명령(판))))
+
+
 def _원천해당(판):
     if 판.국가 not in ("KR", "US"):
         return "관할을 모른다 — --국가 KR|US"
@@ -1987,7 +2007,7 @@ def 단계표():
     둘째 = 둘("요약글") + 둘("붓기") + 둘("마감") + 둘("대조")
     return [
         단계("원천", "A2 원천 조립 도구(dart_원천 · sec_원천) — 보정본이 있으면 보호",
-             명령=_원천명령, 해당=_원천해당, raw전체=True,
+             명령=_원천명령, 해당=_원천해당, raw전체=True, 앞=_원천앞,
              입력=lambda 판: ([("_raw/companyfacts.json", "파일", True)] if 판.국가 == "US" else []),
              산출=lambda 판: ["_raw/원천_조립.json"], 보호=lambda 판: ["_raw/원천_조립.json"], 보호표지=_A2보정표지, 별명=("A2",)),
         단계("IR", "최신 실적 IR 묶음 받기(IR묶음 — 미국 8-K 2.02 첨부 · 국내 잠정실적 · 기업설명회) — 콜 전사 · 읽음 표지는 이어 적는다(1.1.11)",
@@ -2426,6 +2446,27 @@ def 실행(판, 단계들, 고른, 다시=(), 새로=False, 엄격=False, 보기
 
 
 def _시세행(판):
+    """`_raw/종가_*.json`(시세창구 산출 · rows [[YYYYMMDD, 값]])과 `레터_주가.csv`(「주가」 단계 산출 · date,close) 가운데 평가기준일 T 이하 마지막 행.
+    반환 (파일 이름, 날 YYYY-MM-DD, 값) | None. 미국시험 2회차 새 결함 7: 레터_주가.csv 가 있는데 「시세 파일 대조 없음」 으로 적고 근거 날짜를 T 로 둬
+    요약이 T 를 종가일로 찍었다(실제는 T 앞 거래일 종가)."""
+    낸 = _시세행json(판)
+    try:
+        if 판.도구 not in sys.path:
+            sys.path.insert(0, 판.도구)
+        import 장부                                                     # noqa: PLC0415
+        d = 장부.주가읽기(판.상("레터_주가.csv")) if 판.있나("레터_주가.csv") else None
+    except Exception:                                                  # noqa: BLE001
+        d = None
+    T = ("%s" % (판.T or ""))[:10]
+    행 = [r for r in ((d or {}).get("줄") or []) if len(T) == 10 and "%s" % r[0] <= T]
+    if 행:
+        r = max(행, key=lambda r: "%s" % r[0])
+        if 낸 is None or "%s" % r[0] > 낸[1]:
+            낸 = ("레터_주가.csv", "%s" % r[0], float(r[1]))
+    return 낸
+
+
+def _시세행json(판):
     """`_raw/종가_*.json`(시세창구 산출 · rows [[YYYYMMDD, 값]]) 가운데 평가기준일 T 이하 마지막 행. 반환 (파일 이름, 날 YYYY-MM-DD, 값) | None."""
     T = ("%s" % (판.T or "")).replace("-", "")
     if len(T) != 8:

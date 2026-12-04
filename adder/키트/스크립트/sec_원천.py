@@ -132,6 +132,18 @@ RAW = os.path.join(ROOT, "_raw")
                  "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterest"
                  "AndIncomeLossFromEquityMethodInvestments")),
     72: (False, ("IncomeTaxExpenseBenefit",)),
+    # 영업외 · 순이익 · 이자비용 · 현금흐름 소계(2026-12-04 미국시험 2회 결함 5). 행 뜻은 한국판 dart_원천 의 같은 행과 같다:
+    #   67 금융수익 · 68 금융비용 · 69 지분법손익 · 70 기타영업외손익 · 74 지배기업소유주 귀속 순이익 · 75 이자비용(단독)
+    #   · 79 영업활동현금흐름 · 82 투자활동현금흐름 · 83 재무활동현금흐름. 73(당기순이익)은 스캐폴드 수식(71 − 72)이라 두지 않는다.
+    #   부호는 공시 그대로다(비용 태그는 양수, 지분법 · 기타 손익은 이익이 양수, 투자 · 재무 현금흐름은 유출이 음수).
+    #   이자 순액 태그(InterestIncomeExpenseNonoperatingNet 등)는 67 · 68 어느 쪽에도 그대로 넣지 않는다(아래 「이자 순액」 셈만)
+    67: (False, ("InvestmentIncomeInterest", "InvestmentIncomeInterestAndDividend", "InterestIncomeOther",
+                 "InterestAndOtherIncome")),
+    68: (False, ("InterestExpenseNonoperating", "InterestExpense", "InterestAndDebtExpense", "InterestExpenseDebt")),
+    69: (False, ("IncomeLossFromEquityMethodInvestments",)),
+    70: (False, ("OtherNonoperatingIncomeExpense",)),
+    74: (False, ("NetIncomeLoss",)),
+    75: (False, ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense")),
     # DepreciationAndAmortization 도 표준이다 — 실측(V): 이 태그만 있어 77 이 비었다.
     77: (False, ("DepreciationDepletionAndAmortization",
                  "DepreciationAmortizationAndAccretionNet",
@@ -142,6 +154,12 @@ RAW = os.path.join(ROOT, "_raw")
                  "PaymentsToAcquireOtherPropertyPlantAndEquipment",
                  "PaymentsToAcquireCommercialRealEstate")),
     81: (False, ("PaymentsToAcquireIntangibleAssets",)),
+    79: (False, ("NetCashProvidedByUsedInOperatingActivities",
+                 "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations")),
+    82: (False, ("NetCashProvidedByUsedInInvestingActivities",
+                 "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations")),
+    83: (False, ("NetCashProvidedByUsedInFinancingActivities",
+                 "NetCashProvidedByUsedInFinancingActivitiesContinuingOperations")),
 }
 
 # ── 20-F(IFRS) 폴백 표 — us-gaap 에서 못 찾은 행만 이 표로 다시 찾는다 ──────
@@ -181,6 +199,14 @@ IFRS흐름표 = {
     66: (False, ("ProfitLossFromOperatingActivities",)),
     71: (False, ("ProfitLossBeforeTax",)),
     72: (False, ("IncomeTaxExpenseContinuingOperations",)),
+    67: (False, ("FinanceIncome",)),
+    68: (False, ("FinanceCosts",)),
+    69: (False, ("ShareOfProfitLossOfAssociatesAndJointVenturesAccountedForUsingEquityMethod",)),
+    74: (False, ("ProfitLossAttributableToOwnersOfParent",)),
+    75: (False, ("InterestExpense",)),
+    79: (False, ("CashFlowsFromUsedInOperatingActivities",)),
+    82: (False, ("CashFlowsFromUsedInInvestingActivities",)),
+    83: (False, ("CashFlowsFromUsedInFinancingActivities",)),
     77: (False, ("DepreciationExpense", "DepreciationAndAmortisationExpense")),
     78: (False, ("AmortisationExpense", "AmortisationIntangibleAssetsOtherThanGoodwill")),
     80: (False, ("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",)),
@@ -221,8 +247,10 @@ def 통화감지(facts):
     48: "순확정급여부채", 49: "이연법인세부채", 51: "장기미지급금", 53: "기타비유동부채",
     55: "부채총계", 56: "자본총계",
     57: "비지배지분", 62: "매출액", 63: "매출원가", 65: "판매비와관리비",
-    66: "영업이익", 71: "법인세비용차감전순이익", 72: "법인세비용",
-    77: "감가상각비", 78: "무형자산상각비", 80: "유형자산 취득", 81: "무형자산 취득",
+    66: "영업이익", 67: "금융수익", 68: "금융비용", 69: "지분법손익", 70: "기타영업외손익",
+    71: "법인세비용차감전순이익", 72: "법인세비용", 74: "지배기업소유주 귀속 순이익", 75: "이자비용(단독)",
+    77: "감가상각비", 78: "무형자산상각비", 79: "영업활동현금흐름", 80: "유형자산 취득", 81: "무형자산 취득",
+    82: "투자활동현금흐름", 83: "재무활동현금흐름",
     95: "발행주식총수", 96: "자기주식수", 97: "유통주식수",
 }
 
@@ -292,7 +320,12 @@ _기본문턱 = {
                "UnrecognizedTaxBenefits", "Undiscounted", "NotYetRecognized", "UndistributedEarnings", "ResidualValue",
                "CashCashEquivalentsRestrictedCash", "OperatingLeaseLiability", "FinanceLeaseLiability"),
     "분할의심띠": (0.6, 1.6),
+    "주식수가중대조띠": (0.9, 1.1),
+    "영업외대조허용": (0.002,),
 }
+
+
+_수문턱 = ("분할의심띠", "주식수가중대조띠", "영업외대조허용")
 
 
 def _문턱(키):
@@ -300,7 +333,10 @@ def _문턱(키):
     try:
         d = json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sec_원천문턱.json"), encoding="utf-8"))
         v = (d.get(키) or {}).get("값")
-        if isinstance(v, list) and v and len(v) == len(_기본문턱[키]) if 키 == "분할의심띠" else isinstance(v, list) and v:
+        if 키 in _수문턱:
+            if isinstance(v, list) and len(v) == len(_기본문턱[키]) and all(isinstance(x, (int, float)) for x in v):
+                return tuple(float(x) for x in v)
+        elif isinstance(v, list) and v:
             return tuple(v)
     except Exception:                                        # noqa: BLE001: 없으면 기본값
         pass
@@ -310,6 +346,8 @@ def _문턱(키):
 _미배분제외 = _문턱("미배분제외")
 _미배분제외말 = _문턱("미배분제외말")
 _분할띠 = _문턱("분할의심띠")
+_가중띠 = _문턱("주식수가중대조띠")
+_영업외허용 = _문턱("영업외대조허용")[0]
 # 표면 묶음 줄이 품는 몫 — `LongTermInvestments`(Equity and other investments)는 지분법 · 지분증권 · 채무증권을 한 줄로 낸다.
 # 그 안의 몫이 20 · 27 · 28 · 29 로 이미 잡혀 있을 수 있어, **그 행들의 부분집합을 뺀 나머지**를 29 에 더하는 꼴까지 맞대 본다
 # (품은 행의 값은 그대로 두어 지분법 몫이 20 에 남는다).
@@ -350,9 +388,56 @@ def _고르기(us, 후보, 뽑기, 통화="USD"):
     return 합, 쓴것
 
 
-def 조립(cf, 기준일들, 흐름기간들):
+_클래스축 = "us-gaap:StatementClassOfStockAxis"
+_보통주구성 = {"us-gaap:StatementEquityComponentsAxis": "us-gaap:CommonStockMember"}
+
+
+def 클래스주식(폴더):
+    """`폴더`(보통 `_raw/xbrl`)에 받아 둔 정기 공시 XBRL 인스턴스에서 **주식 클래스별 기말 유통주식수**: ({날: {멤버: (값, 접수번호, decimals)}}, 쓴 파일들).
+
+    companyfacts 는 차원 없는 사실만 실어 이중 주식(Class A/B) 회사의 기말 주식수가 없다(실측 NKE: 2015 뒤로 없음).
+    인스턴스의 `CommonStockSharesOutstanding` 가운데 맥락 차원이 주식 클래스 축 하나뿐이거나(재무상태표 표면) 그 축 + 자본 구성요소 축의
+    보통주 멤버(자본변동표)일 때만 받는다. 다른 축이 붙은 사실은 클래스 안의 분해라 받지 않는다. 같은 (날 · 멤버)는 늦은 접수번호가 이긴다.
+    차원 파싱은 `sec_부문.차원파싱` 을 그대로 쓴다. 폴더가 없거나 못 읽으면 빈 것."""
+    낸, 파일들 = {}, []
+    if not 폴더 or not os.path.isdir(폴더):
+        return 낸, 파일들
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import sec_부문 as _부                                   # noqa: PLC0415
+    except Exception:                                        # noqa: BLE001: 없으면 이 길을 건너뛴다
+        return 낸, 파일들
+    for 이름 in sorted(os.listdir(폴더)):
+        if not 이름.lower().endswith(".xml") or 이름.lower().endswith("_lab.xml"):
+            continue
+        try:
+            파 = _부.차원파싱(open(os.path.join(폴더, 이름), "rb").read())
+        except Exception:                                    # noqa: BLE001: 깨진 파일은 건너뛴다
+            continue
+        접 = 이름[:-4]
+        쓴 = False
+        for x in 파["사실"]:
+            if x["개념"] != "us-gaap:CommonStockSharesOutstanding" or (x.get("단위") or "").lower() != "shares":
+                continue
+            c = 파["맥락"].get(x["맥락"]) or {}
+            if c.get("시작") is not None or c.get("형식차원") or not c.get("끝"):
+                continue
+            차 = dict(c.get("차원") or {})
+            클 = 차.pop(_클래스축, None)
+            if not 클 or (차 and 차 != _보통주구성):
+                continue
+            칸 = 낸.setdefault(c["끝"], {})
+            if 클 not in 칸 or 칸[클][1] < 접:
+                칸[클] = (float(x["값"]), 접, x.get("decimals"))
+            쓴 = True
+        if 쓴:
+            파일들.append(이름)
+    return 낸, 파일들
+
+
+def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     """`기준일들` 은 잔액 날짜들, `흐름기간들` 은 같은 수의 (시작, 끝). 열 수는 `_직전` 이 정한다(기본 셋 · `--해수` 로 늘린다).
-    열 이름 D · E · F … 는 워크북 13번의 실적 열 차례다."""
+    열 이름 D · E · F … 는 워크북 13번의 실적 열 차례다. `xbrl폴더` 는 받아 둔 인스턴스 자리(없으면 `_raw/xbrl`). 이중 주식 클래스 합에만 쓴다."""
     n = len(기준일들)
     열글 = "DEFGHIJKLMNOP"
     us = (cf.get("facts") or {}).get("us-gaap") or {}
@@ -703,6 +788,34 @@ def 조립(cf, 기준일들, 흐름기간들):
         return 자산 - 자본
     _채우기(55, _부채, "자산총계 − 자본총계(비지배 포함)")
 
+    # **이중 주식(Class A/B): 클래스별 기말 주식수의 합** (2026-12-04 미국시험 2회 결함 2, NKE).
+    #   companyfacts 에는 클래스 축이 붙은 사실이 없어 97 이 비고, 옛 판은 가중평균 기본 + 희석을 더한 2,967.8M 을 넣었다(실제 약 1,483M).
+    #   클래스 합은 **서로 다른 주식의 합이라 맞는 합**이다. 기본 · 희석 가중평균은 같은 주식을 두 번 센 것이라 더하지 않는다(아래 가중 길).
+    #   받아 둔 인스턴스(`_raw/xbrl`, sec_부문 · sec_xbrl보충 이 받는다)에 그 날 클래스가 둘 이상일 때만 쓴다. 표지(dei)보다 먼저 본다:
+    #   이중 주식 회사의 차원 없는 dei 는 한 클래스 값이거나 낡았다(실측 NKE: 2015 Class B 855M)
+    클표, 클파일 = 클래스주식(xbrl폴더 if xbrl폴더 is not None else os.path.join(RAW, "xbrl"))
+    클쓴 = {}
+
+    def _클래스합(i):
+        날 = 기준일들[i]
+        칸 = 클표.get(날)
+        if not 칸:
+            가 = sorted((abs(_일수(d, 날)), d) for d in 클표 if abs(_일수(d, 날)) <= 근접)
+            칸 = 클표.get(가[0][1]) if 가 else None
+        if not 칸 or len(칸) < 2:
+            return None
+        클쓴[i] = 칸
+        return sum(v[0] for v in 칸.values())
+    if 97 in 못찾음 or any(x is None for x in (원천.get("97") or [None] * n)):
+        _채우기(97, _클래스합, "주식 클래스별 기말 유통주식수의 합(받아 둔 XBRL 인스턴스의 CommonStockSharesOutstanding · 주식 클래스 축 · "
+                              "재무상태표 반올림 단위 그대로)")
+    if 클쓴:
+        주의.append("**97행 유통주식수를 주식 클래스별 기말 주식수의 합으로 채웠습니다**: %s. 클래스가 다른 주식이라 더한 값입니다. "
+                   "재무상태표 표시 단위(대개 백만 주)로 반올림된 값이니 정밀한 분모는 10-Q 표지 클래스별 주식수로 맞추십시오(인스턴스 %s)"
+                   % (" · ".join("%s열 %s" % (열글[i], " + ".join("%s %s" % (m.split(":")[-1].replace("Member", ""), format(int(v[0]), ","))
+                                                                for m, v in sorted(칸.items())))
+                                 for i, 칸 in sorted(클쓴.items())), " · ".join(클파일)))
+
     # 유통주식수 — `dei` 네임스페이스의 표지 값이 가장 정확하다(10-K 표지의 그 숫자다).
     dei = (cf.get("facts") or {}).get("dei") or {}
     def _주식(i):
@@ -735,15 +848,91 @@ def 조립(cf, 기준일들, 흐름기간들):
     # **이중 주식 구조면 클래스별로 갈려 집계에서 빠진다.** 실측(META): dei 에
     # `EntityPublicFloat` 만 있고 주식수가 없다. 그때는 가중평균을 쓰되 **그것이
     # 기말 유통주식수가 아니라는 사실을 밝힌다** — 주당가치의 분모라 차이가 값에 얹힌다.
+    #   (2026-12-04 미국시험 2회 결함 2) 옛 판은 기본 · 희석 두 태그를 `_고르기` 합산으로 더해 NKE 97 이 2,967.8M(기본 1,483.6M + 희석 1,484.2M)이 됐다.
+    #   기본과 희석은 같은 주식을 두 번 센 것이다. **기본을 쓰고 기본이 없는 열만 희석을 쓴다. 둘을 더하지 않는다.** 두 값은 `가중주식` 에 따로 낸다
+    가중 = {"기본": [], "희석": [], "태그": {"기본": [], "희석": []}}
+    for i in range(n):
+        뽑 = 흐름뽑기(*흐름기간들[i])
+        b, bt = None, []
+        for t in ("WeightedAverageNumberOfSharesOutstandingBasic", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"):
+            b, bt = _고르기(us, (t,), 뽑)
+            if b is not None:
+                break
+        d, dt = _고르기(us, ("WeightedAverageNumberOfDilutedSharesOutstanding",), 뽑)
+        가중["기본"].append(b)
+        가중["희석"].append(d)
+        for k, tt in (("기본", bt), ("희석", dt)):
+            가중["태그"][k] = sorted(set(가중["태그"][k]) | set(tt))
+    희석씀 = []
+
     def _가중주식(i):
-        v, _t = _고르기(us, ("WeightedAverageNumberOfSharesOutstandingBasic",
-                           "WeightedAverageNumberOfDilutedSharesOutstanding"),
-                      흐름뽑기(*흐름기간들[i]))
-        return v
+        if 가중["기본"][i] is not None:
+            return 가중["기본"][i]
+        if 가중["희석"][i] is not None:
+            희석씀.append(i)
+        return 가중["희석"][i]
     if 97 in 못찾음:
         _채우기(97, _가중주식,
-              "**가중평균** 주식수 — 이중 주식 구조라 클래스별로 갈려 "
-              "기말 유통주식수를 못 잡았습니다. 기말 수와 다르니 표지에서 확인하십시오")
+              "**가중평균 기본** 주식수(기본이 없는 열만 희석). 클래스별로 갈려 "
+              "기말 유통주식수를 못 잡았습니다. 기말 수와 다르니 표지에서 확인하십시오. 기본과 희석은 더하지 않았습니다")
+        if 희석씀:
+            주의.append("**97행 %s열은 가중평균 기본 주식수가 없어 희석 주식수를 썼습니다**. 희석은 기본보다 크게 잡히는 분모입니다"
+                       % "·".join(열글[i] for i in 희석씀))
+    # 97 이 기간 가중평균 기본과 크게 벌어지면 알린다(값은 그대로): 클래스 합의 빠진 클래스 · 기본과 희석의 중복 같은 것이 그 자리에 선다
+    for i, v in enumerate(원천.get("97") or []):
+        b = 가중["기본"][i] if i < len(가중["기본"]) else None
+        if v and b and not (_가중띠[0] <= v / b <= _가중띠[1]):
+            주의.append("**97행 %s열 유통주식수 %s 가 같은 기간 가중평균 기본 주식수 %s 의 %.2f배입니다.** 클래스가 빠졌거나 두 번 셌거나, "
+                       "기간 중 분할 · 대량 자사주 매입이 있었습니다. 10-Q 표지와 재무상태표로 확인하십시오(값은 고치지 않았습니다)"
+                       % (열글[i], format(int(v), ","), format(int(b), ","), v / b))
+
+    # ── **이자 순액만 있는 회사** (2026-12-04 미국시험 2회 결함 5, NKE) ──────────────────────
+    #   손익 표면 줄이 「Interest expense (income), net」 하나라 이자비용 태그가 없다(InterestIncomeExpenseNonoperatingNet = 이자수익 − 이자비용).
+    #   67(이자수익 태그)이 같은 열에 있으면 68 · 75 = 67 − 순액 으로 셈한다(재무제표의 셈이다). 67 이 없으면 순액을 어느 쪽에도 넣지 않고 알린다
+    _순이자태그 = ("InterestIncomeExpenseNonoperatingNet", "InterestIncomeExpenseNet")
+    순이자 = []
+    for i in range(n):
+        v, t = None, []
+        for _t in _순이자태그:
+            v, t = _고르기(us, (_t,), 흐름뽑기(*흐름기간들[i]), 통화)
+            if v is not None:
+                break
+        순이자.append((v, t[0] if t else None))
+
+    def _이자셈(i):
+        net, _t = 순이자[i]
+        수 = _값(67, i)
+        if net is None or 수 is None or 수 - net <= 0:
+            return None
+        return 수 - net
+    if any(v is not None for v, _t in 순이자):
+        for 행 in (68, 75):
+            _채우기(행, _이자셈, "67 이자수익 − 이자 순액(%s, 수익이 양수인 순액)"
+                  % " · ".join(sorted({t for _v, t in 순이자 if t})))
+        못 = [i for i in range(n) if 순이자[i][0] is not None and _값(68, i) is None]
+        if 못:
+            주의.append("**68 · 75행 %s열: 이자 순액(%s)만 있고 이자수익 태그가 없어 금융수익 · 금융비용으로 가르지 않았습니다.** "
+                       "10-K/10-Q 의 이자 주석(Interest expense, Interest income)으로 나눠 적으십시오(순액은 행에 넣지 않았습니다)"
+                       % ("·".join(열글[i] for i in 못), " · ".join("%s열 %s" % (열글[i], format(int(순이자[i][0]), ",")) for i in 못)))
+
+    # ── **영업외 대조**: 66 + 67 − 68 + 69 + 70 = 71 인지 본다(값은 고치지 않는다) ─────────────────
+    #   US 손익은 영업외 줄이 회사마다 다르게 묶인다. 닫히지 않으면 67~70 에 매핑 안 된 영업외 줄이 있다는 뜻이라 알리기만 한다.
+    #   71 의 표준 태그가 지분법손익 앞 소계일 수 있어 69 를 빼고도 맞댄다
+    영업외대조 = []
+    for i in range(n):
+        영, 세전 = _값(66, i), _값(71, i)
+        if None in (영, 세전) or all(_값(r, i) is None for r in (67, 68, 69, 70)):
+            continue
+        합 = 영 + (_값(67, i) or 0.0) - (_값(68, i) or 0.0) + (_값(70, i) or 0.0)
+        지 = _값(69, i) or 0.0
+        허 = max(1.0, abs(세전) * _영업외허용)
+        맞음 = any(abs(세전 - (합 + x)) <= 허 for x in (지, 0.0))
+        영업외대조.append({"열": 열글[i], "소계": "영업외: 66 + 67 − 68 + 69 + 70 = 71", "공시": 세전, "행합": 합 + 지,
+                       "차": 세전 - (합 + 지), "결과": "일치" if 맞음 else "불일치"})
+    if any(x["결과"] != "일치" for x in 영업외대조):
+        주의.append("**영업외 행(67~70)이 법인세차감전(71)과 닫히지 않습니다**: %s. 매핑 안 된 영업외 줄(외환 · 투자 손익 · 연금 비용 등)이 있거나 "
+                   "66 이 계산값입니다. 행을 메우지 않았습니다. 원문 손익계산서의 영업외 줄로 확인하십시오"
+                   % " · ".join("%s열 차 %s" % (x["열"], format(int(x["차"]), ",")) for x in 영업외대조 if x["결과"] != "일치"))
 
     # ── **리스 겹침** — 17행이 금융리스를 이미 품었는지 본다 ───────────
     if any("FinanceLeaseRightOfUseAsset" in t for t in 태그.get("17", [])):
@@ -958,8 +1147,10 @@ def 조립(cf, 기준일들, 흐름기간들):
             % (len(소계보정), " · ".join("%s열 %d행 %s %s %s" % (열글[i], 자리, "+" if 방 == "더함" else "−",
                                                            format(int(금), ","), t)
                                         for i, _n, 자리, 방, t, 금 in 소계보정)))
+    소계대조 += 영업외대조
     # 법인세 줄의 단순 불일치(지분법 · 중단영업 · 비지배 몫)는 13번 행 문제가 아니라 소계 어긋남에 세지 않는다 — 부호 반전만 따로 알린다
-    어긋난 = [x for x in 소계대조 if x["결과"] != "일치" and not (x["소계"].startswith("법인세") and x["결과"] == "불일치")]
+    #   영업외 대조도 같다(위에서 따로 알렸다)
+    어긋난 = [x for x in 소계대조 if x["결과"] != "일치" and not (x["소계"].startswith(("법인세", "영업외")) and x["결과"] == "불일치")]
     if 어긋난:
         주의.append(
             "**소계와 행 합이 %d곳 어긋납니다** — %s. 13번 행에 매핑 안 된 표면 줄이 있거나 두 번 센 줄이 "
@@ -1066,7 +1257,9 @@ def 조립(cf, 기준일들, 흐름기간들):
             "빈필수": 빈필수,
             "빈필수이름": {str(r): 행이름.get(r, "?") for r in 빈필수},
             "주의": 주의, "통화": 통화, "소계대조": 소계대조, "미배분": 미배분,
-            "잔액일": 기준일들, "흐름기간": 흐름기간들}
+            "잔액일": 기준일들, "흐름기간": 흐름기간들,
+            "가중주식": 가중,
+            "주식수클래스": {열글[i]: {m: v[0] for m, v in sorted(칸.items())} for i, 칸 in sorted(클쓴.items())}}
 
 
 def 회사분기말들(cf):
@@ -1212,7 +1405,7 @@ def main():
     결산일 = _결산일평가(a.기준일, 결산월) is not None
     if 결산일:
         print("재무기준일 %s 이 회계연도 말입니다: 결산일 평가 꼴(실적 %d열 연간 · 반기 · 잔여 열 없음)" % (a.기준일, len(잔액일)))
-    out = 조립(cf, 잔액일, 흐름기간)
+    out = 조립(cf, 잔액일, 흐름기간, os.path.join(os.path.dirname(os.path.abspath(a.입력)), "xbrl"))
     out["결산일평가"] = 결산일
     # **기준일이 회사의 분기 종료일인가 — 태그 경보보다 먼저 본다** (2026-10-16, S1 리뷰).
     # 1월 결산 회사(NVDA · CRM)를 6/30 으로 돌리면 셋째 열이 통째로 비고 「태그 끊김」이 일곱 줄 뜬다 — 태그가 아니라

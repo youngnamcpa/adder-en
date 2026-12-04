@@ -18,6 +18,8 @@
   재무기준일 분기 10-Q · 10-K 가 (F, T] 에 제출됐으면 그 배당 선언 문단과 후속사건(Subsequent Events) 주석도 읽는다(같은 배당은 8-K 와 하나로).
   8-K 첨부는 「ex」 뒤 다섯 글자 안에 「99」 가 오는 이름(「ex_99…htm」 포함 · IR묶음.py 와 같다)로 고른다. 사건 꼴 글(배당 · 매입 · 분할 · 발행 · 전환)이 (F, T] 를
   가리키는데 금액을 못 세웠거나 원문을 못 읽었으면 확인 불가로 남긴다(완전 false · 조용히 0 이 되지 않는다).
+  배당을 8-K 로 내지 않는 회사(보도자료만): companyfacts 에 정기 배당 이력(분기 주당 선언 · 지급)이 있는데 (F, T] 선언을 공시에서 못 찾으면
+  배당 확인 불가로 남긴다(133 빈칸). 직전 분기 주당 · 재무기준일 미지급배당은 추정 안내일 뿐 값을 대신 넣지 않는다(문턱 `정기배당…`).
   국가를 주지 않으면 가정 메타.국가, --회사 · --ticker 중 하나만 있으면 그쪽, 메타.표시통화 USD 면 US, 그 밖은 KR 이다.
 
 판정 규칙(회사 · 업종 이름 없음)
@@ -822,6 +824,12 @@ _기본문턱 = {
     "표지주식수최대경과일": 400,
     "같은배당날짜": ["지급일", "기준일", "결정일"],
     "첨부꼴": r"ex[\w\-]{0,5}99",
+    "정기배당태그": ["CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid"],
+    "미지급배당태그": ["DividendsPayableCurrent", "DividendsPayableCurrentAndNoncurrent"],
+    "분기기간일": [75, 105],
+    "정기배당이력일": 400,
+    "정기배당최소분기": 3,
+    "정기배당기대최소일": 0,
 }
 
 
@@ -836,6 +844,11 @@ def _문턱맞나(키, v):
             return bool(v) and all(isinstance(x, list) and len(x) == 2 and all(isinstance(y, str) and y for y in x) and re.compile(x[1]) for x in v)
         if 키 == "같은배당날짜":
             return bool(v) and all(x in ("지급일", "기준일", "결정일") for x in v)
+        if 키 in ("정기배당태그", "미지급배당태그"):
+            return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
+        if 키 == "분기기간일":
+            return (isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in v)
+                    and v[0] <= v[1])
     except (re.error, TypeError):
         return False
     return False
@@ -935,6 +948,45 @@ def 표지주식수(cf, T):
     return 합, 끝, next((x.get("accn") for x in xs if x["end"] == 끝), None)
 
 
+def 정기배당이력(cf, F):
+    """companyfacts us-gaap 정기 배당 이력을 읽어 {"분기수", "분기끝"[], "주당", "주당끝", "태그", "미지급", "미지급끝", "미지급태그"} | None. 네트워크 0 · 순수.
+    문턱 `정기배당태그` 의 주당 값 가운데 기간이 `분기기간일` 안이고 끝이 F(+결산주차여유일) 이하 · F − `정기배당이력일` 이후이며 값 > 0 인 것의
+    서로 다른 분기끝이 `정기배당최소분기` 이상이면 정기로 본다(이력이 모자라면 None). 미지급은 `미지급배당태그` 의 F 앞뒤 결산주차여유일 안 값(참고)."""
+    g = (((cf or {}).get("facts") or {}).get("us-gaap") or {})
+    Fd = datetime.date.fromisoformat(F)
+    위 = (Fd + datetime.timedelta(days=문턱["결산주차여유일"])).isoformat()
+    아래 = (Fd - datetime.timedelta(days=문턱["정기배당이력일"])).isoformat()
+    짧, 긺 = 문턱["분기기간일"]
+    for 태그 in 문턱["정기배당태그"]:
+        xs = []
+        for u, v in ((g.get(태그) or {}).get("units") or {}).items():
+            if not u.upper().startswith("USD"):
+                continue
+            for x in v:
+                try:
+                    길이 = (datetime.date.fromisoformat(x["end"]) - datetime.date.fromisoformat(x["start"])).days
+                    값 = float(x["val"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if 짧 <= 길이 <= 긺 and 아래 <= x["end"] <= 위 and 값 > 0:
+                    xs.append((x["end"], x.get("filed") or "", 값))
+        끝들 = sorted({x[0] for x in xs})
+        if len(끝들) < 문턱["정기배당최소분기"]:
+            continue
+        마 = max(xs)                                                      # 가장 늦은 분기끝 · 그 가운데 늦게 제출된 값
+        낸 = {"분기수": len(끝들), "분기끝": 끝들, "주당": 마[2], "주당끝": 마[0], "태그": 태그, "미지급": None, "미지급끝": None, "미지급태그": None}
+        F아래 = (Fd - datetime.timedelta(days=문턱["결산주차여유일"])).isoformat()
+        for 미태그 in 문턱["미지급배당태그"]:
+            ys = [(y["end"], y.get("filed") or "", float(y["val"])) for vv in ((g.get(미태그) or {}).get("units") or {}).values() for y in vv
+                  if F아래 <= (y.get("end") or "") <= 위 and isinstance(y.get("val"), (int, float))]
+            if ys:
+                m = max(ys)
+                낸.update(미지급=m[2], 미지급끝=m[0], 미지급태그=미태그)
+                break
+        return 낸
+    return None
+
+
 def _미국배당사건(d, 행, F, T, 주식수):
     반, 날, 표 = 배당판정(d.get("결정일"), d.get("기준일"), d.get("지급일"), F, T)
     s = _사건("배당", "결정", 행, 날짜=날, 근거={"주당": d["주당"], "지급일": d.get("지급일"), "기준일": d.get("기준일"),
@@ -960,12 +1012,14 @@ def _같은배당(a, b):
     return any(x.get(k) and x.get(k) == y.get(k) for k in 문턱["같은배당날짜"])
 
 
-def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=None):
+def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=None, 배당이력=None):
     """팔K들 = [{"accession", "제출일", "글", "항목", "못읽음"}] · 정기들 = [{"accession", "제출일", "양식", "글", "못읽음"}]
     (재무기준일 분기 10-Q · 10-K 가운데 (F, T] 에 제출된 것: 배당 선언 문단 · 후속사건 주석) 을 읽어 (사건[], 확인불가[], 사람이적는다[]) 를 낸다. 네트워크 0.
-    사건 꼴 글(배당 · 매입 · 분할 · 발행 · 전환)이 (F, T] 를 가리키는데 금액을 세운 사건이 없으면 확인 불가로 남긴다(조용히 0 이 되지 않게)."""
+    사건 꼴 글(배당 · 매입 · 분할 · 발행 · 전환)이 (F, T] 를 가리키는데 금액을 세운 사건이 없으면 확인 불가로 남긴다(조용히 0 이 되지 않게).
+    배당이력(`정기배당이력`)이 있는데 (F, T] 배당 선언 · 배당 확인 불가가 하나도 없으면 배당 확인 불가를 남긴다(8-K 로 배당을 안 내는 회사)."""
     시작앞 = (datetime.date.fromisoformat(F) - datetime.timedelta(days=앞창)).isoformat()
     사건, 확인불가, 꼴들 = [], [], []
+    사람이적는다추가 = None
     for k in sorted(팔K들 or [], key=lambda x: (x.get("제출일") or "", x.get("accession") or "")):
         제 = k.get("제출일") or ""
         if not 제 or 제 > T or 제 < 시작앞:
@@ -1033,12 +1087,27 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
                 확인상태="확인 불가: %s 꼴 글이 (F, T] 를 가리키는데 금액 · 주식수를 세우지 못했다%s: 「%s」"
                         % (x["종류"], "(후속사건 주석)" if x.get("후속") else "", x["문장"][:200]))
         사건.append(s)
+    # 정기 배당 이력이 있는데 (F, T] 선언을 공시에서 못 찾았다: 0 이 아니라 확인 불가(값은 사람이 회사 발표로 적는다)
+    if 배당이력 and not 선언 and not any(s.get("종류") == "배당" and (s.get("반영") is True or (s.get("확인상태") or "").startswith("확인 불가")) for s in 사건):
+        추정 = "직전 분기 주당 %s USD(%s · %s 분기)" % (배당이력["주당"], 배당이력["태그"], 배당이력["주당끝"])
+        if 배당이력.get("미지급"):
+            추정 += " · 재무기준일 미지급배당 %s USD(%s · %s: 직전 선언 1회 총액에 가깝다)" % (_글수(배당이력["미지급"]), 배당이력["미지급태그"], 배당이력["미지급끝"])
+        글 = ("확인 불가: XBRL 에 정기 배당 이력(분기 %d 번, 끝 %s)이 있는데 (F, T] 배당 선언을 8-K · 정기보고서에서 찾지 못했다"
+              "(보도자료로만 낼 수 있다). 사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다. 추정(참고, 값으로 넣지 않음): %s"
+              % (배당이력["분기수"], 배당이력["분기끝"][-1], 추정))
+        if (datetime.date.fromisoformat(T) - datetime.date.fromisoformat(F)).days >= 문턱["정기배당기대최소일"]:
+            사건.append(_사건("배당", "결과", {"rcept_no": None, "rcept_dt": T, "report_nm": "XBRL 정기 배당 이력(companyfacts)"},
+                            날짜=T, 확인상태=글, 근거=dict(배당이력)))
+        else:
+            사람이적는다추가 = 글
     for s in 사건:
         if (s.get("확인상태") or "").startswith("확인 불가"):
             확인불가.append({"접수번호": s.get("접수번호"), "제목": s.get("제목"), "종류": s.get("종류"), "까닭": s.get("확인상태")})
     사람 = ["자기주식 매입 — (F, T] 분기의 10-Q Part II Item 2 월별 매입 표는 대개 평가기준일 뒤에 제출된다(사람이 회사 발표 · 다음 10-Q 로 132 · 135 를 적는다)",
           "주식 보상 행사 · ESPP · 전환사채 전환 — 8-K 에 수량이 오지 않는다(사람이 Form 4 · 다음 10-Q 로 131 · 134 를 적는다)",
           "등록 공모(424B · S-3) 신주 발행 — 납입이 (F, T] 면 사람이 공모 결과로 131 · 134 를 적는다"]
+    if 사람이적는다추가:
+        사람.append("배당: (F, T] 가 문턱 정기배당기대최소일보다 짧아 확인 불가로 세우지 않았다. " + 사람이적는다추가[len("확인 불가: "):])
     사건.sort(key=lambda s: (s.get("날짜") or "9999", s.get("접수번호") or ""))
     return 사건, 확인불가, 사람
 
@@ -1164,7 +1233,7 @@ def 미국(티커, F, T, raw, 오프라인=False):
     if 주 and 끝 and 끝 < (datetime.date.fromisoformat(F) - datetime.timedelta(days=문턱["표지주식수최대경과일"])).isoformat():
         낸["경보"].append("표지 주식수(dei)가 %s 것뿐이다(문턱 표지주식수최대경과일): 배당 총액을 그 수로 세지 않는다(여러 종류 주식이면 사람이 적는다)" % 끝)
         주 = None
-    사건, 확인불가, 사람 = 미국모으기(팔K, F, T, (주, 끝) if 주 else None, 정기들=정기)
+    사건, 확인불가, 사람 = 미국모으기(팔K, F, T, (주, 끝) if 주 else None, 정기들=정기, 배당이력=정기배당이력(cf, F))
     셈.update({"8-K": len(팔K), "정기보고서": len(정기)})
     낸.update(사건=사건, 확인불가=확인불가, 사람이적는다=사람, 셈=셈)
     return 낸

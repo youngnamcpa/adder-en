@@ -23,6 +23,7 @@
      (산출 해시가 지금 파일과 같을 때), 산출 안 `가정해시` 가 지금 가정과 같으면 그것으로 정한다. 회차실행이 다시 짓지 않는 산출
      (보호 산출, 진행판에 지은 단계가 없는 산출)은 이 도구가 `_raw/닫힘검사.json` 의 `신선도.기억` 에 적어 둔 가정 값 해시와 견줘
      가정 값이 바뀌었을 때만 줄을 세운다. 지문이 없는 옛 산출은 종전처럼 수정 시각으로 본다
+     회차 안에서 이 도구 뒤 단계(신호 끝 · 기법재료 · 요약글 · 넘긴몫 등)가 곧 다시 지을 산출은 낡음에 세지 않고 `뒤에지음` 에 적는다(고침 37회)
 종료 코드 — 0 경보 없음 · 1 경보 있음 · 2 입력 오류. 회사 · 업종 이름이 코드에 없다.
 """
 from __future__ import annotations
@@ -319,6 +320,62 @@ def _자기지문같나(j, 지):
     return None
 
 
+def _뒤에지을(진행판, 가정키, 지):
+    """고침 37회 N23-3. 같은 회차에서 이 도구(닫힘검사) 뒤에 다시 지어질 `_raw` 산출. 낸다: {이름: 지을 단계}.
+    회차실행은 닫힘검사를 「신호」 단계(신호돌리기 뒤 단계) 안에서 돌린다. 그 뒤의 끝 단계 도구(DCF적합성 · 갭해석 · 안정성장 등)와
+    뒤 단계(기법재료 · 요약글 · 넘긴몫 등)의 산출은 이 회차가 곧 다시 짓는다. 지금 가정으로 앞 단계가 돌았을 때만(진행판의 바로 앞
+    단계 입력 지문이 지금 가정과 같을 때만) 뺀다. 가정만 고치고 닫힘검사를 따로 돌리면 앞 단계 지문이 달라 빼지 않는다.
+    보호 산출(회차실행이 덮지 않는다)은 빼지 않는다."""
+    단계들 = (진행판 or {}).get("단계") if isinstance(진행판, dict) else None
+    if not isinstance(단계들, dict):
+        return {}
+    try:
+        import 회차실행 as _회                     # noqa: PLC0415
+        차례 = []
+        for s in _회.단계표():
+            if s.이름 not in 차례:
+                차례.append(s.이름)
+    except Exception:                                # noqa: BLE001
+        차례 = list(단계들.keys())
+    나rel = "_raw/닫힘검사.json"
+
+    def 쓰는(rec):
+        산출 = rec.get("산출") if isinstance(rec.get("산출"), dict) else {}
+        자동 = rec.get("자동산출") if isinstance(rec.get("자동산출"), list) else []
+        return set(산출) | set(자동)
+    나단 = next((n for n in 차례 if isinstance(단계들.get(n), dict) and 나rel in 쓰는(단계들[n])), None)
+    if not 나단:
+        return {}
+    앞 = [n for n in 차례[:차례.index(나단)] if isinstance(단계들.get(n), dict)
+         and 단계들[n].get("상태") in ("통과", "발견") and isinstance(단계들[n].get("입력"), dict) and 단계들[n]["입력"].get(가정키)]
+    if not 앞 or _진행판지문같나(단계들[앞[-1]]["입력"][가정키], 지) is not True:
+        return {}
+    try:                                             # 같은 단계 안에서 신호돌리기가 닫힘검사 뒤에 돌리는 도구
+        단계차례 = ("준비", "앞", "뒤", "끝")
+        줄 = 신호파일.단계읽기()["도구"]
+        키 = {x["산출"]: (단계차례.index(x["단계"]) if x.get("단계") in 단계차례 else -1, x.get("차례") or 0) for x in 줄}
+        내키 = 키.get("닫힘검사.json")
+    except Exception:                                # noqa: BLE001
+        키, 내키 = {}, None
+    낸 = {}
+    for i, n in enumerate(차례):
+        rec = 단계들.get(n)
+        if not isinstance(rec, dict) or i < 차례.index(나단):
+            continue
+        판정 = rec.get("마지막판정") if isinstance(rec.get("마지막판정"), dict) else {}
+        보호산출 = 판정.get("보호산출") if isinstance(판정.get("보호산출"), dict) else {}
+        if rec.get("상태") == "보호" or 보호산출:
+            continue
+        for rel in 쓰는(rec):
+            if not rel.startswith("_raw/") or rel == 나rel or "/" in rel[5:]:
+                continue
+            이름 = rel[5:]
+            if n == 나단 and not (내키 and 키.get(이름) and 키[이름] > 내키):
+                continue
+            낸.setdefault(이름, n)
+    return 낸
+
+
 def 신선도검사(가정, 가정경로, 신):
     if not 가정경로:
         return {"건너뜀": "가정 경로 없음"}
@@ -337,6 +394,7 @@ def 신선도검사(가정, 가정경로, 신):
         진행판 = json.load(io.open(os.path.join(폴더, "진행판.json"), encoding="utf-8"))
     except (OSError, ValueError):
         진행판 = None
+    뒤에지을 = _뒤에지을(진행판, 가정키, 지)       # 고침 37회 N23-3. 같은 회차에서 이 도구 뒤에 다시 지을 산출
     옛기억 = {}
     try:
         옛 = json.load(io.open(os.path.join(raw, "닫힘검사.json"), encoding="utf-8"))
@@ -344,7 +402,7 @@ def 신선도검사(가정, 가정경로, 신):
     except (OSError, ValueError, AttributeError):
         옛기억 = {}
     새기억 = {}
-    낡음, 사후, 본, 근거 = [], [], 0, {}
+    낡음, 사후, 본, 근거, 뒤에지음 = [], [], 0, {}, []
     for p in sorted(glob.glob(os.path.join(raw, "*.json"))):
         이름 = os.path.basename(p)
         if 이름 == "닫힘검사.json":
@@ -382,7 +440,10 @@ def 신선도검사(가정, 가정경로, 신):
                 새기억[이름] = {"sha": 지금sha, "가정값해시": 지["값"]}
         if 판정 is None:
             판정, 근거[이름] = 시각낡음, "시각"
-        if 판정:
+        if 판정 and 이름 in 뒤에지을:
+            뒤에지음.append(이름)
+            근거[이름] = "%s · 뒤에 지음:%s" % (근거.get(이름), 뒤에지을[이름])
+        elif 판정:
             낡음.append(이름)
         조 = j.get("조회일") if isinstance(j.get("조회일"), str) else None       # 사후 정보는 바깥 자료를 조회한 날로만 본다(도구가 만든 날이 아니다)
         if 조 and 기준일:
@@ -396,7 +457,8 @@ def 신선도검사(가정, 가정경로, 신):
         신("가정 뒤에 안 돌린 도구", "_raw", len(낡음), 0, "가정 파일이 이 재료보다 새것이다 — %s. 가정이 바뀐 뒤 다시 돌리지 않았다(엔진 값을 읽는 도구면 낡은 신호다)" % " · ".join(낡음[:8]), "참고")
     if 사후:
         신("평가기준일 뒤 자료", "_raw", len(사후), 신선도일수, "평가기준일 %s 보다 %d일 넘게 뒤에 조회한 재료 — %s. 기준일 뒤 정보(사후 정보)가 가정에 섞이지 않았는지 본다" % (기준일, 신선도일수, " · ".join(사후[:6])), "참고")
-    return {"본파일": 본, "낡음": 낡음, "사후": 사후, "근거": 근거,
+    return {"본파일": 본, "낡음": 낡음, "사후": 사후, "근거": 근거, "뒤에지음": 뒤에지음,
+            "뒤에지음뜻": "지금 가정으로 이 도구 앞 단계까지 돈 회차에서, 이 도구 뒤 단계가 다시 지을 산출. 낡음 줄에 세지 않는다",
             "기억": {"뜻": "회차실행이 다시 짓지 않는 산출(보호 · 지은 단계 없음)의 내용 해시와 그때 새것으로 본 가정 값 해시. 다음 닫힘검사가 견준다", "파일": 새기억}}
 
 
