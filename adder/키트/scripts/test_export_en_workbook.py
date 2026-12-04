@@ -249,6 +249,99 @@ class ClosePriceTextTests(unittest.TestCase):
         self.assertNotIn("Closing price on the valuation date", en)
 
 
+class BetweenDatesEvidenceTests(unittest.TestCase):
+    """Sheet 13 evidence the US kit fixes write: open capital transaction lines (공시채움 ⑦ with 사이자본거래.py),
+    what a 0 rests on, the unconfirmed closing-price date and the US share counts (공시채움 ⑤-1)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 사이자본거래 as S  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.S, cls.F = S, F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def open_cell(self, line, reasons):
+        return "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길(line, "C"), reasons.strip()[:300])
+
+    def test_unresolved_first_cell(self):
+        en = self.tr("[미해결] %s: (F, T] 사건 확인 불가로 비움 · 사이자본거래.py · %s" % ("배당 지급 현금", self.F.도구표지))
+        self.assertTrue(en.startswith("[Unresolved] Dividends paid in cash: (F, T] events unverifiable, left blank"))
+
+    def test_open_line_names_the_english_closing_marks(self):
+        why = ("확인 불가: XBRL 에 정기 배당 이력(분기 5 번, 끝 2026-08-31)이 있는데 (F, T] 배당 선언을 8-K · 정기보고서에서 찾지 못했다"
+               "(보도자료로만 낼 수 있다). 사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다. 추정(참고, 값으로 넣지 않음): "
+               "직전 분기 주당 0.41 USD(CommonStockDividendsPerShareDeclared · 2026-08-31 분기)")
+        en = self.tr(self.open_cell("133", why))
+        self.assertIn('"Human confirmed: <source>"', en)
+        self.assertIn('"Confirmed none: <source>"', en)
+        self.assertIn("sheet 13 line 133", en)
+        self.assertIn("latest quarter 0.41 USD per share", en)
+
+    def test_reason_cut_at_300_characters_ends_with_dots(self):
+        why = ("확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다. 근거: "
+               "XBRL PaymentsForRepurchaseOfCommonStock 분기 매입 5번(끝 2026-08-29, 직전 분기 2,200,000,000 USD) · "
+               "표지 주식수가 재무기준일 발행주식수보다 적다(389,200,000, 2026-09-18 대 391,000,000, 2026-08-29). "
+               "사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 매입 표로 132 · 135 를 적는다(직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)")
+        self.assertGreater(len(why), 300)
+        en = self.tr(self.open_cell("132", why))
+        self.assertTrue(en.endswith("..."))
+        self.assertIn("389,200,000 at 2026-09-18 vs 391,000,000 at 2026-08-29", en)
+
+    def test_several_reasons_with_accession_numbers(self):
+        why = ("0001234567-26-000001 확인 불가: 배당 꼴 글이 (F, T] 를 가리키는데 금액 · 주식수를 세우지 못했다(후속사건 주석): "
+               "「On October 1, 2026, the Board declared a dividend.」 /  확인 불가: 8-K 원문을 읽지 못했다(글 없음)")
+        en = self.tr(self.open_cell("133", why))
+        self.assertIn("0001234567-26-000001 Unverifiable: dividend-type text points to (F, T]", en)
+        self.assertIn("could not be read (no text)", en)
+
+    def test_unknown_reason_is_not_made_up(self):
+        ko = self.F.대시빼기(self.open_cell("131", "확인 불가 \u2014 유상증자 납입(2026-10-01)의 결과 공시가 평가기준일까지 없다(사람이 원문으로)"))
+        self.assertTrue(E.KO_RE.search(E.translate_text(ko, self.B)))
+
+    def test_zero_rests_on_a_search_or_on_no_search(self):
+        self.assertEqual(self.tr("도구 채움 · 확인한 사건 없음: (F, T] 공시 목록에 해당 사건 없음"),
+                         "Auto-populated; no event found: no matching event in the (F, T] filings")
+        with open(os.path.join(E.KIT_SCRIPTS, "사이자본거래.py"), encoding="utf-8") as f:
+            src = f.read()
+        for why in E.NOT_SEARCHED_EN:
+            self.assertIn(why, src)                      # the kit still writes this sentence
+            self.assertTrue(self.tr("도구 채움 · 찾지 않음: " + why).startswith("Auto-populated; not searched: "))
+        en = self.tr("[공시] 자기주식 취득 현금 \u2014 (F, T] 2026-08-29 ~ 2026-11-18 금액 찾지 않음 · 사이자본거래.py · 공시채움.py")
+        self.assertIn("2026-08-29 to 2026-11-18, amounts not searched", en)
+
+    def test_unconfirmed_close_date_cell(self):
+        en = self.tr("2026-11-18(시세 파일 대조 없음, 평가기준일을 적음. 거래일 미확인)")
+        self.assertTrue(en.startswith("2026-11-18 (valuation date entered"))
+        self.assertIn("trading day is unconfirmed", en)
+
+    def test_us_share_counts(self):
+        en = self.tr("[기본값] 발행주식총수: A2 원천_조립(sec_원천) 가중평균 기본 주식수(기간 2025-12-01~2026-08-29 · 기말 주식수가 아님) "
+                     "/ C 1,234,000(10-Q 2026-08-29) / 공시채움.py")
+        self.assertTrue(en.startswith("[Default] Total shares issued: A2 source table"))
+        en = self.tr("기본값 · 사람 확인 대기 · 단위 주(환산배율로 나누지 않음). 빈칸만 채웠다. 다르면 사람이 13번 95 에 바로 적는다"
+                     "(공시채움은 적힌 값을 덮지 않는다). 가중평균 주식수는 기말 주식수가 아니다. 10-Q · 10-K 표지 주식수로 고친다")
+        self.assertIn("sheet 13 line 95", en)
+        self.assertIn("not period-end shares", en)
+
+    def test_english_closing_marks_close_the_line(self):
+        def 가정(mark):
+            return {"원천": {"133": {"C": 0.0}}, "원천근거": {"133": ["x", "2026-11-18", mark, None]}}
+        for mark in ("사람 확인: 회사 발표", "없음 확인: 10-Q", "Human confirmed: press release 2026-11-20",
+                     "Confirmed none: 10-Q filed 2026-12-01", "human confirmed: x"):
+            self.assertTrue(self.S.사람닫음(가정(mark), "133", "C"), mark)
+        for mark in ("확인 불가: 빈칸. 닫는 길: 「사람 확인: 출처」", "Unverifiable: Human confirmed", ""):
+            self.assertFalse(self.S.사람닫음(가정(mark), "133", "C"), mark)
+        self.assertFalse(self.S.사람닫음({"원천": {"133": {}}, "원천근거": {"133": ["x", "", "Human confirmed: x", None]}}, "133", "C"))
+
+
 class KeptListTests(_Fixture):
     """Korean the check allows is listed by cell address, in the result and in `notes` (the close record keeps notes)."""
 
