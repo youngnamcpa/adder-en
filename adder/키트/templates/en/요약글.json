@@ -129,6 +129,7 @@
   "누계말": "year-to-date ({x})",
   "잔여말": "remaining-period ({x})",
   "반기단절": "The comparison window includes a change in consolidation scope ({단절}). {효}. Matching the same-period-last-year path (`잔여기간.py`) can carry the scope-change effect in the year-to-date figure into the remaining period, so it is not recommended. Check the remaining-period evidence with growth rates on a like-for-like scope (for example, excluding the acquired company's revenue)",
+  "반기편입크기모름": "The comparison window includes a change in consolidation scope ({단절}). {효}. The size of the {해} acquisition is not known, so it cannot be told whether this gap comes from the scope change. Measure the size from the acquired company's contributed revenue (business combination note), or set the remaining-period evidence by reading growth excluding the acquired company's revenue together with the same-period-last-year path from `python 스크립트/잔여기간.py 가정.json`",
   "반기편입일모름": "Which growth rate carries the scope-change effect depends on the acquisition date (acquisition date not confirmed)",
   "반기기본": "Check seasonality and the evidence for the remaining period, or compare with the same-period-last-year path using `python 스크립트/잔여기간.py 가정.json`",
   "부분기간자리": "Partial-period placeholder: {{{자표}}} in {자리}.{k} is a {표기} ({개월}-month) value, but its sentence names no period, so it reads as an annual value. State the period in the sentence (for example 1H26, or January to June 2026)"

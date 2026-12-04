@@ -91,6 +91,16 @@ class 말:
         return (self.t.get(구획) or {}).get(v, v)
 
 
+def _괄호맞음(v):
+    """둥근 괄호가 짝을 이루는가(닫는 괄호가 먼저 오지 않고 수가 같다)."""
+    n = 0
+    for ch in v:
+        n += 1 if ch == "(" else (-1 if ch == ")" else 0)
+        if n < 0:
+            return False
+    return n == 0
+
+
 class 옮김:
     """「진단」 꼴로 한국어 문장을 그 언어로 옮긴다(맞는 꼴이 없으면 None)."""
 
@@ -177,7 +187,7 @@ class 옮김:
 
     def _값(self, v, 종류):
         if 종류 == "그대로":
-            return v
+            return v if _괄호맞음(v) else None    # 판정 8회차 J6-4. 괄호가 어긋난 값은 뒤 마디를 삼킨 것이라 맞춤이 아니다
         if 종류 == "짧은" and any(x in v for x in (" · ", " \u2014 ", " / ", "; ")):
             return None
         if 종류 == "목록":
