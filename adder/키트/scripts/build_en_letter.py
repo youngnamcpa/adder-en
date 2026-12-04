@@ -15,6 +15,7 @@ import importlib
 import io
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +44,47 @@ def _fmt_pct(x, decimals=1):
         return str(x)
 
 
+class _Sections:
+    """Section headings numbered in the order they are written (an optional section leaves no gap)."""
+
+    def __init__(self):
+        self.n = 0
+
+    def head(self, title: str) -> str:
+        self.n += 1
+        return f"## {self.n}. {title}"
+
+
+def _anchor_text(P: dict) -> str:
+    """The reported period the forecast starts from. With a year-to-date column at the financial data date (`9M26A`) that
+    column is the anchor and the last full fiscal year is named beside it; otherwise the last full fiscal year."""
+    at = P.get("자리") or {}
+    fy_last = at.get("FY실적.끝") or ""
+    ytd = at.get("누계") or ""
+    if ytd and ytd != fy_last:
+        return f"`{ytd}` reported year-to-date anchor (last full fiscal year `{fy_last}`)"
+    return f"`{fy_last}` reported anchor"
+
+
+def _close_price(A: dict, P: dict, val_date: str):
+    """(closing price, label for its column) from source line 99 at the valuation-date column, or (None, val_date).
+    The label names a trading date only when the evidence (원천근거 99) says the price matched a price file
+    (`회차실행.py --종가`: `<file> <date> 종가와 같음`); a price given with `--종가` and no price file is labelled as entered."""
+    col = (P.get("자리") or {}).get("기준일")
+    line = (A.get("원천") or {}).get("99") if isinstance(A.get("원천"), dict) else None
+    v = line.get(col) if isinstance(line, dict) and col else None
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return None, val_date
+    ev = (A.get("원천근거") or {}).get("99") if isinstance(A.get("원천근거"), dict) else None
+    first = ev[0] if isinstance(ev, list) and ev and isinstance(ev[0], str) else ""
+    m = re.search(r"\((\S+\.(?:csv|json)) (\d{4}-\d{2}-\d{2}) 종가와 같음\)", first)
+    if m:
+        return float(v), f"{m.group(2)} close"
+    if "시세 파일 대조 없음" in first:
+        return float(v), f"as entered for {val_date}; date not checked against a price file"
+    return float(v), val_date
+
+
 def build_english_memo(assump_path: str, workbook_path: str | None = None, out_md: str | None = None) -> tuple[str, str]:
     with io.open(assump_path, encoding="utf-8") as f:
         A = json.load(f)
@@ -69,13 +111,15 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     fy_last = P["자리"].get("FY실적.끝") or ""
     fc_end = P["자리"].get("예측.끝") or ""
 
-    # Close price at valuation date if present in 관측 / 원천
-    close_px = None
-    obs = A.get("관측") or {}
-    for k_cand in ("종가", "평가기준일종가", "주가"):
-        if isinstance(obs.get(k_cand), (int, float)):
-            close_px = float(obs[k_cand])
-            break
+    # Close price at the valuation date: line 99 of the source block (13. Source_financials) in the valuation-date column,
+    # else an older 관측 / 1.요약 entry. Its date is stated only when the evidence matched it to a price file.
+    close_px, close_label = _close_price(A, P, val_date)
+    if close_px is None:
+        obs = A.get("관측") or {}
+        for k_cand in ("종가", "평가기준일종가", "주가"):
+            if isinstance(obs.get(k_cand), (int, float)):
+                close_px = float(obs[k_cand])
+                break
     if close_px is None:
         s13 = (Ra.get("1.요약") or {})
         if isinstance(s13.get("현재주가"), (int, float)):
@@ -95,7 +139,8 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     lines.append("")
 
     # 1. Executive Summary Table
-    lines.append("## 1. Scenario Valuation Summary")
+    sec = _Sections()
+    lines.append(sec.head("Scenario Valuation Summary"))
     lines.append("")
     lines.append("| Metric | Bear Case | Base Case | Bull Case |")
     lines.append("|---|---:|---:|---:|")
@@ -109,7 +154,7 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
 
     lines.append(f"| **Fair Value per Share ({currency})** | {vps_row[0]} | {vps_row[1]} | {vps_row[2]} |")
     if close_px is not None:
-        lines.append(f"| Market Close ({val_date}) | {_fmt_num(close_px, 2, sym)} | {_fmt_num(close_px, 2, sym)} | {_fmt_num(close_px, 2, sym)} |")
+        lines.append(f"| Market Close ({close_label}) | {_fmt_num(close_px, 2, sym)} | {_fmt_num(close_px, 2, sym)} | {_fmt_num(close_px, 2, sym)} |")
     lines.append(f"| Operating Value ({unit_en}) | {opv_row[0]} | {opv_row[1]} | {opv_row[2]} |")
     lines.append(f"| Equity Value ({unit_en}) | {eqv_row[0]} | {eqv_row[1]} | {eqv_row[2]} |")
     lines.append(f"| Terminal WACC | {wacc_row[0]} | {wacc_row[1]} | {wacc_row[2]} |")
@@ -120,7 +165,7 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
 
     # 2. Core Thesis & Narrative
     if any(isinstance(v, str) and v.strip() for v in narr.values()):
-        lines.append("## 2. Business Narrative & Key Drivers")
+        lines.append(sec.head("Business Narrative & Key Drivers"))
         lines.append("")
         for key in ("정체성", "한줄", "우위", "그러나", "가격"):
             txt = (narr.get(key) or "").strip()
@@ -129,17 +174,17 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
         lines.append("")
 
     # 3. Value Bridge (Base / Active Case)
-    lines.append(f"## 3. Enterprise-to-Equity Value Bridge ({active_en} Case)")
+    lines.append(sec.head(f"Enterprise-to-Equity Value Bridge ({active_en} Case)"))
     lines.append("")
     s_sum = Ra.get("요약") or {}
-    lines.append(f"- **Forecast Horizon**: `{fy_last}` reported anchor through `{fc_end}`, followed by steady-state terminal period.")
+    lines.append(f"- **Forecast Horizon**: {_anchor_text(P)} through `{fc_end}`, followed by steady-state terminal period.")
     lines.append(f"- **Operating Value**: {_fmt_num(s_sum.get('영업가치'), 1)} ({unit_en})")
     lines.append(f"- **Equity Value at Valuation Date**: {_fmt_num(s_sum.get('주주가치'), 1)} ({unit_en})")
     lines.append(f"- **Implied Fair Value per Share**: **{_fmt_num(s_sum.get('주당가치'), 2, sym)}**")
     lines.append("")
 
     # 4. How to Inspect & Stress-Test the Workbook
-    lines.append("## 4. Auditing & Updating Assumptions in Excel")
+    lines.append(sec.head("Auditing & Updating Assumptions in Excel"))
     lines.append("")
     lines.append(f"Open `{wb_name}` in Microsoft Excel:")
     lines.append("1. **`1. Value_per_share`**: Review the scenario bridge, implied multiples, and key driver summary.")
