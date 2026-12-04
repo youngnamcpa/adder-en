@@ -150,6 +150,38 @@ def 시트라벨말(한글이름, 언어):
     return _글(_시트라벨[언어].get(re.sub(r"\s+", "", "%s" % 한글이름)))
 
 
+_한글 = re.compile(r"[\uac00-\ud7a3]")
+
+
+def 꼬리말(한글이름, 언어):
+    """「<영어 이름> <한국어 꼬리>」 꼴(「Total revenue 판매량 증가율」 · 「Cost of sales (excl. D&A) (매출액 대비)」)의 영어 말(2026-12-05 미국시험 3회).
+    구분 · 경비 이름은 회사가 영어로 적었고 꼬리만 도구의 한국어다. 꼬리의 영어는 시트라벨에서 같은 꼬리로 끝나는 줄(「매출 구분 1 판매량 증가율」
+    · 「경비 1 (매출액 대비)」 …) 둘 이상의 영어 말이 함께 끝나는 낱말 묶음으로 읽는다(목록을 박지 않는다). 한글이 없는 이름은 그대로. 못 찾으면 ""."""
+    글 = ("%s" % (한글이름 or "")).strip()
+    if 언어 == "ko" or not 글:
+        return ""
+    if not _한글.search(글):
+        return 글
+    시트라벨말("x", 언어)                                      # 표를 읽어 둔다
+    낱 = 글.split()
+    i = next((j for j, w in enumerate(낱) if _한글.search(w)), None)
+    if not i or any(_한글.search(w) for w in 낱[:i]):
+        return ""
+    앞, 꼬리 = " ".join(낱[:i]), re.sub(r"\s+", "", "".join(낱[i:]))
+    짝 = [v for k, v in _시트라벨.get(언어, {}).items() if k.endswith(꼬리) and len(k) > len(꼬리)]
+    if len(짝) < 2:
+        return ""
+    끝 = [w.split(" ") for w in 짝]
+    공 = []
+    for 묶 in zip(*(x[::-1] for x in 끝)):
+        if len(set(묶)) != 1:
+            break
+        공.append(묶[0])
+    if not 공 or any(len(x) <= len(공) for x in 끝):
+        return ""
+    return "%s %s" % (앞, " ".join(공[::-1]))
+
+
 # ── 숫자 꼴(영어) ─────────────────────────────────────────────────────────
 def _부호(글, v, 양수도=False):
     if v < 0:
@@ -291,6 +323,8 @@ class 맥:
                     except Exception:                         # noqa: BLE001
                         pass
             말 = next((v for v in (_글(원고표.get(k)) or _글(표.get(k)) or 시트라벨말(k, self.언어) for k in 후보 if k) if v), "")
+        if not 말:                                            # 2026-12-05 미국시험 3회: 한글 없는 이름(Sales-to-Capital)은 그대로, 「영어 이름 + 한국어 꼬리」 는 꼬리만 옮긴다
+            말 = 꼬리말(한글이름, self.언어)
         if 말:
             return 이름(말)
         번호 = [("%s" % x).replace("A-", "") for x in (대상 or [])]
@@ -1131,7 +1165,9 @@ def _iso날(v):
 def 종가날짜(m, 종):
     """결론.가격 문장의 종가일(미국시험 2회차 새 결함 7). 평가기준일 T 를 그대로 찍으면 T 가 거래일이 아니거나 장 마감 전이면
     종가일과 다르다(NKE: T 12-04, 종가는 12-03). 차례: (1) 가정 옆 시세 파일(레터_주가.csv · _raw/종가_*.json)의 T 이하 마지막 행 값이
-    종가와 같으면 그 날 (2) 가정 원천근거 99 둘째 칸(기준일)이 T 이하 날짜면 그 날 (3) T. 시세 파일 마지막 행이 종가와 다르면 알림을 남긴다."""
+    종가와 같으면 그 날 (2) 가정 원천근거 99 둘째 칸(기준일)이 T 이하 날짜면 그 날 (3) T. 시세 파일 마지막 행이 종가와 다르면 알림을 남긴다.
+    (2026-12-05 미국시험 3회) 시세 파일 대조가 없으면(99 근거가 「대조 없음」 을 적었거나 근거 날짜도 없어 T 로 떨어질 때) 날짜를 단정하지 않는다.
+    그때는 날짜 대신 「평가기준일(날, 거래일 미확인)」 꼴의 글을 낸다(날짜말 이 날짜 아닌 글은 그대로 둔다)."""
     T = _iso날(m.메타.get("평가기준일"))
     if not T:
         return m.메타.get("평가기준일")
@@ -1162,9 +1198,17 @@ def 종가날짜(m, 종):
                      % (종, " · ".join(다름)))
     근 = ((m.가정.get("원천근거") or {}).get("99")) if isinstance(m.가정.get("원천근거"), dict) else None
     근날 = _iso날(근[1]) if isinstance(근, list) and len(근) > 1 else None
-    if 근날 and 근날 <= T:
+    대조없음 = isinstance(근, list) and any("대조 없음" in ("%s" % x) for x in 근[:2] if x)
+    if 근날 and 근날 <= T and not 대조없음:
         return 근날
-    return T
+    return 미확인종가날(근날 if (근날 and 근날 <= T) else T, m.언어)
+
+
+def 미확인종가날(날, 언어):
+    """시세 파일과 대조하지 않은 종가일: 날짜를 단정하지 않는 글."""
+    if 언어 == "ko":
+        return "평가기준일(%s, 시세 파일과 대조하지 않아 거래일 미확인)" % 장부.날짜말(날)
+    return "the valuation date (%s; not checked against a price file, so the trading day is unconfirmed)" % 날짜말(날, 언어)
 
 
 def _결론(m):

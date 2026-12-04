@@ -4,8 +4,9 @@
 The check (`self_check`) runs after every export and its verdict is the exit code (0 pass, 1 fail, 2 could not
 recalculate):
   * Korean left in text or formula cells that the kit wrote (must be 0). Cells that carry the author's own
-    Korean text from the assumptions file, unfilled template guidance, or titles quoted from a Korean filing are
-    listed by address instead.
+    Korean text from the assumptions file, unfilled template guidance, titles quoted from a Korean filing, or only kit
+    file names, flags and setting keys are listed by address instead (in the result and in `notes`, which the close
+    record keeps).
   * Korean in sheet names, defined names, comments, data validation and custom properties (must be 0).
   * Hyperlinks, formulas and defined names that name a sheet the workbook does not have (must be 0).
   * Both workbooks recalculated (LibreOffice, or Excel on Windows): every number, boolean, error and blank must
@@ -31,7 +32,9 @@ BUNDLE_PATH = os.path.join(HERE, "en_workbook_bundle.json")
 KO_RE = re.compile(r"[가-힣「」『』]")
 # Kit file names and command flags are Korean identifiers in both editions (`스크립트/회차실행.py --종가`): they are
 # names a reader types, not prose. The self-check does not count them as Korean text.
-IDENT_RE = re.compile(r"(?:[\w가-힣./-]*[가-힣][\w가-힣./-]*\.(?:py|json|md|txt|xlsx)\b|스크립트/|--[가-힣][\w가-힣]*)")
+# A kit setting key in backticks (`거친범위.비현금편입문턱`, a key of the kit's settings JSON) is the same kind of name.
+IDENT_RE = re.compile(r"(?:[\w가-힣./-]*[가-힣][\w가-힣./-]*\.(?:py|json|md|txt|xlsx|csv)\b|스크립트/|--[가-힣][\w가-힣]*"
+                      r"|`[\w가-힣]*[가-힣][\w가-힣]*(?:\.[\w가-힣]+)+`)")
 ROMAN_RE = re.compile(r"^([IVXLCDM]+)\.\s+(.+)$")
 
 VAR_CODE_MAP = {
@@ -305,8 +308,13 @@ STRUCTURED_REGEXES += [
                + "; ".join(x.strip() for x in re.split(r"\s*[·;]\s*", m.group(4)))),
     (re.compile(r"^\[공시\]\s*손익계산서 매출액\(13번\s*(\d+)\)\s*[·;]\s*(.+)$"),
      r"[Filing] Income statement revenue (sheet 13 line \1); \2"),
+    # 회차실행.py 종가채우기: `--종가` without a price file. The date next to it is the valuation date, not a checked trading date
     (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\(시세 파일 대조 없음\(조회처\s*[·;]\s*조회일을 근거 첫 칸에 더한다\)\)\s*[·;]\s*(.+)$"),
-     r"[Observed] Closing price on the valuation date \1 (not matched to a price file; add the source and the date to the first evidence cell); \2"),
+     r"[Observed] Closing price \1 as entered for the valuation date, not matched to a price file, so its trading date "
+     r"is not checked (add the source and the date to the first evidence cell); \2"),
+    # 회차실행.py 종가채우기: `--종가` matched to the last row on or before the valuation date of a price file
+    (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\((\S+\.(?:csv|json)) (\d{4}-\d{2}-\d{2}) 종가와 같음\)\s*[·;]\s*(.+)$"),
+     r"[Observed] Closing price for the valuation date \1 (same as the \3 close in \2); \4"),
     (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\((.+?)\)\s*[·;]\s*(.+)$"),
      lambda m: f"[Observed] Closing price on the valuation date {m.group(1)} ({_TR(m.group(2))}); {m.group(3)}"),
     (re.compile(r"^도구 채움\s*[·;]\s*\(F, T\] 공시 목록에 해당 사건 없음$"),
@@ -545,6 +553,252 @@ STRUCTURED_REGEXES = [
     (re.compile(rx.pattern.replace(r"\s*[—:-]\s*", r"\s*(?:[—:-]|,)\s*"), rx.flags), rep)
     for rx, rep in STRUCTURED_REGEXES
 ]
+
+
+# ── 13. Source_financials: between-dates capital transactions left open (공시채움 ⑦ with 사이자본거래.py) ──────────
+# A reason the tool could not verify is written into the third evidence cell of lines 131 to 135, cut at 300
+# characters. Each reason is read as a run of fragments: a literal ("L", Korean, English), a value ("V", regex,
+# English format or function) or an optional group ("O", [fragments]). A reason the cut ends inside is translated up
+# to the cut and ends with "...". A reason that matches no template stays Korean, so the check reports it.
+_DATE = r"\d{4}-\d{2}-\d{2}"
+_NUM = r"-?\d(?:[\d,]*\d)?(?:\.\d+)?|\?"
+_TAG = r"[A-Za-z][\w:-]*"
+_EVENT_KIND_EN = {"배당": "dividend", "자기주식취득": "share repurchase", "주식분할": "stock split", "증자": "share issue",
+                  "전환": "conversion", "행사": "exercise", "교환": "exchange"}
+
+
+def _L(ko, en):
+    return ("L", ko, en)
+
+
+def _V(rx, en="{}"):
+    return ("V", re.compile(rx), en)
+
+
+def _O(*frags):
+    return ("O", list(frags), None)
+
+
+_BASIS_BUY = [
+    _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: repurchases in "), _L(" 분기 매입 ", ""), _V(r"\d+", "{} quarters"),
+       _L("번(끝 ", " (last "), _V(_DATE), _L(", 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD)", " USD)")),
+    _O(_L(" · ", "; ")),
+    _O(_L("표지 주식수가 재무기준일 발행주식수보다 적다(", "cover share count below the shares outstanding at the financial date ("),
+       _V(_NUM), _L(", ", " at "), _V(_DATE), _L(" 대 ", " vs "), _V(_NUM), _L(", ", " at "), _V(_DATE), _L(")", ")")),
+]
+_BASIS_ISSUE = [
+    _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: inflows in "), _L(" 분기 유입 ", ""), _V(r"\d+", "{} quarters"),
+       _L("번(끝 ", " (last "), _V(_DATE), _L(", 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD)", " USD)")),
+    _O(_L(" · ", "; ")),
+    _O(_L("표지 주식수가 재무기준일 발행주식수보다 많다(", "cover share count above the shares outstanding at the financial date ("),
+       _V(_NUM), _L(", ", " at "), _V(_DATE), _L(" 대 ", " vs "), _V(_NUM), _L(", ", " at "), _V(_DATE), _L(")", ")")),
+]
+CAPTX_REASONS = [
+    # 사이자본거래.py 미국모으기: regular dividend history in XBRL, no (F, T] declaration found
+    [_L("확인 불가: XBRL 에 정기 배당 이력(분기 ", "Unverifiable: XBRL shows a regular dividend history ("), _V(r"\d+", "{} quarters"),
+     _L(" 번, 끝 ", ", last "), _V(_DATE),
+     _L(")이 있는데 (F, T] 배당 선언을 8-K · 정기보고서에서 찾지 못했다(보도자료로만 낼 수 있다). ",
+        ") but no (F, T] dividend declaration was found in 8-Ks or periodic reports (it may be announced by press release only). "),
+     _L("사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다. ",
+        "Enter the declaration, record and payment dates and the total from the company announcement. "),
+     _L("추정(참고, 값으로 넣지 않음): ", "Estimate (reference only, not entered as a value): "),
+     _L("직전 분기 주당 ", "latest quarter "), _V(_NUM), _L(" USD(", " USD per share ("), _V(_TAG), _L(" · ", ", quarter ended "),
+     _V(_DATE), _L(" 분기)", ")"),
+     _O(_L(" · 재무기준일 미지급배당 ", "; dividends payable at the financial date "), _V(_NUM), _L(" USD(", " USD ("), _V(_TAG),
+        _L(" · ", ", "), _V(_DATE), _L(": 직전 선언 1회 총액에 가깝다)", "; close to one declared total)"))],
+    # regular share repurchases or a fall in the cover share count, no (F, T] repurchase established
+    [_L("확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다. 근거: ",
+        "Unverifiable: share repurchases may have continued in (F, T], but the amount and the share count could not be "
+        "established from filings. Basis: "),
+     *_BASIS_BUY,
+     _L(". 사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 매입 표로 132 · 135 를 적는다(직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)",
+        ". Enter lines 132 and 135 from the company announcement or the monthly repurchase table in Part II Item 2 of the "
+        "next 10-Q (the latest quarter's value is a reference for an estimate only, not entered as a value)")],
+    # regular share issues (exercises, ESPP, treasury reissues) or a rise in the cover share count
+    [_L("확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행 같은 주식 발행이 (F, T] 에도 이어졌을 수 있는데 금액 · 주식수를 공시에서 세우지 못했다. 근거: ",
+        "Unverifiable: share issues such as stock award exercises, ESPP purchases and treasury share reissues may have "
+        "continued in (F, T], but the amount and the share count could not be established from filings. Basis: "),
+     *_BASIS_ISSUE,
+     _L(". 사람이 다음 10-Q 현금흐름표 · 자본변동표(또는 Form 4)로 131 · 134 를 적는다(현금 없는 RSU 가득은 134 만, "
+        "직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)",
+        ". Enter lines 131 and 134 from the cash flow statement and the statement of equity in the next 10-Q (or Form 4) "
+        "(RSU vesting without cash goes to line 134 only; the latest quarter's value is a reference for an estimate only, "
+        "not entered as a value)")],
+    [_L("확인 불가: 8-K 원문을 읽지 못했다(", "Unverifiable: the 8-K original could not be read ("),
+     _V(r"[^)]*", lambda x: "no text" if x == "글 없음" else x), _L(")", ")")],
+    [_L("확인 불가: ", "Unverifiable: the "), _V(r"\S+", "{} original could not be read ("), _L(" 원문을 읽지 못했다(", ""),
+     _V(r"[^)]*", lambda x: "no text" if x == "글 없음" else x),
+     _L("): 후속사건 주석 · 배당 선언을 사람이 본다", "); review the subsequent-events note and dividend declarations by hand")],
+    [_L("확인 불가: ", "Unverifiable: "), _V(r"[가-힣]+", lambda x: "%s-type text" % _EVENT_KIND_EN.get(x, x)),
+     _L(" 꼴 글이 (F, T] 를 가리키는데 금액 · 주식수를 세우지 못했다",
+        " points to (F, T] but the amount and the share count could not be established"),
+     _O(_L("(후속사건 주석)", " (subsequent-events note)")), _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
+    [_L("확인 불가: 주당 ", "Unverifiable: "), _V(_NUM, "{} USD per share was read but there is no cover share count"),
+     _L(" 달러는 읽었으나 표지 주식수가 없다(총액을 못 셈)", " (total not computed)")],
+    [_L("확인 불가: 같은 배당을 ", "Unverifiable: "), _V(r"\S+"), _L(" 와 ", " and "), _V(r"\S+"),
+     _L(" 가 다르게 적었다(사람이 원문으로)", " state the same dividend differently (check the originals by hand)")],
+    [_L("확인 불가: 8-K Item 3.02(미등록 지분 매각): 수량 · 금액을 사람이 원문으로 적는다",
+        "Unverifiable: 8-K Item 3.02 (unregistered sale of equity): enter the quantity and the amount from the original by hand")],
+    [_L("확인 불가: SEC_CONTACT_EMAIL 이 없고 _raw/submissions.json 도 없다",
+        "Unverifiable: no SEC_CONTACT_EMAIL and no _raw/submissions.json")],
+]
+
+
+def _run_frags(frags, s: str, pos: int, out: list):
+    """Match `frags` from `pos`. Returns (pos, cut): cut is True when `s` ended inside a fragment. None if no match."""
+    for kind, ko, en in frags:
+        if pos >= len(s) and kind != "O":
+            return pos, True
+        if kind == "L":
+            if s.startswith(ko, pos):
+                out.append(en)
+                pos += len(ko)
+            elif ko.startswith(s[pos:]):
+                return len(s), True
+            else:
+                return None
+        elif kind == "V":
+            m = ko.match(s, pos)
+            if not m or m.end() == pos:
+                return None
+            out.append(en(m.group(0)) if callable(en) else en.format(m.group(0)))
+            pos = m.end()
+        else:
+            sub = []
+            got = _run_frags(ko, s, pos, sub) if pos < len(s) else None
+            if got is not None and got[0] > pos:
+                out.extend(sub)
+                pos = got[0]
+                if got[1]:
+                    return pos, True
+    return pos, False
+
+
+def _tr_captx_reason(piece: str, last: bool):
+    """One unverified-event reason (`<accession> 확인 불가: …`) in English, or None."""
+    piece = piece.strip()
+    m = re.match(r"^(\S+)\s+(?=확인 불가)", piece)
+    acc, body = (m.group(1), piece[m.end():]) if m else ("", piece)
+    for frags in CAPTX_REASONS:
+        out = []
+        got = _run_frags(frags, body, 0, out)
+        if got is None or got[0] != len(body) or (got[1] and not last):
+            continue
+        en = "".join(out).rstrip() + ("..." if got[1] else "")
+        return (acc + " " + en) if acc else en
+    return None
+
+
+def _tr_captx_reasons(s: str):
+    """`reason / reason / …` (사이자본거래.줄합계 빈칸까닭) in English, or None when a reason is not known."""
+    pieces = [p for p in _split_top(s.strip(), " / ") if p.strip()]
+    out = [_tr_captx_reason(p, i == len(pieces) - 1) for i, p in enumerate(pieces)]
+    return None if not out or any(x is None for x in out) else " / ".join(out)
+
+
+# 사이자본거래.닫는길: how a person closes an open line (the closing marks also accept "Human confirmed" / "Confirmed none")
+CLOSE_PATH_RE = re.compile(r"13번 (\d+) 기준일 열\(([^)]+)\)에 회사 발표 · 다음 10-Q 의 값을 적고\(사건이 없으면 0\) 원천근거\.(\d+) 셋째 칸을 "
+                           r"「사람 확인: 출처」\(사건이 없으면 「없음 확인: 출처」\)로 적는다")
+
+
+def _tr_close_path(m) -> str:
+    return (f"enter the value from the company announcement or the next 10-Q in the valuation-date column ({m.group(2)}) of "
+            f"sheet 13 line {m.group(1)} (0 if there was no event) and start the third evidence entry for line {m.group(3)} in "
+            f'the assumptions file with "Human confirmed: <source>" ("Confirmed none: <source>" if there was no event)')
+
+
+def _repl_open_captx(m):
+    reasons = _tr_captx_reasons(m.group(2)) if m.group(2).strip() else ""
+    if reasons is None:
+        return m.group(0)
+    close = CLOSE_PATH_RE.fullmatch(m.group(1))
+    if not close:
+        return m.group(0)
+    return (f"Unverifiable: left blank (the engine reads a blank as 0). To close: {_tr_close_path(close)}. "
+            f"Reason: {reasons}")
+
+
+def _repl_partly_unverifiable(m):
+    reasons = _tr_captx_reasons(m.group(1))
+    return m.group(0) if reasons is None else "; partly unverifiable: " + reasons
+
+
+NOT_SEARCHED_EN = {
+    "주식 보상 행사 · ESPP · 공모 발행 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 발행 이력 · 표지 주식수 증가 근거 없음)":
+        "amounts of stock award exercises, ESPP purchases and public offerings are not searched in filings (no 8-K event "
+        "text, no regular issue history in XBRL, no rise in the cover share count)",
+    "자기주식 매입 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 매입 이력 · 표지 주식수 감소 근거 없음)":
+        "share repurchase amounts are not searched in filings (no 8-K event text, no regular repurchase history in XBRL, "
+        "no fall in the cover share count)",
+}
+
+# 공시채움 ⑤-1: US share counts (sheet 13 lines 95 and 96) from the A2 source table of sec_원천.py
+SHARE_HOW = [
+    (re.compile(r"^us-gaap:(\w+)\(재무상태표\)$"), r"us-gaap:\1 (balance sheet)"),
+    (re.compile(r"^주식 클래스별 기말 유통주식수의 합\(XBRL 인스턴스 · 주식 클래스 축\)$"),
+     "sum of period-end shares outstanding by share class (XBRL instance, share class axis)"),
+    (re.compile(r"^dei:(\w+)\(보고서 표지\)$"), r"dei:\1 (report cover)"),
+    (re.compile(r"^가중평균 (기본|희석) 주식수\(기간 (\S+?)~(\S+?) · 기말 주식수가 아님\)$"),
+     lambda m: f"weighted average {'basic' if m.group(1) == '기본' else 'diluted'} shares (period {m.group(2)} to "
+               f"{m.group(3)}; not period-end shares)"),
+    (re.compile(r"^주식수 행$"), "share rows"),
+]
+
+
+def _tr_share_how(s: str) -> str:
+    out = []
+    for p in _split_top(s, " · "):
+        p = p.strip()
+        for rx, rep in SHARE_HOW:
+            if rx.match(p):
+                p = rx.sub(rep, p)
+                break
+        out.append(p)
+    return "; ".join(out)
+
+
+def _repl_share_first(m):
+    label = "[Default]" if m.group(1) == "기본값" else "[Filing]"
+    what = "Total shares issued" if m.group(2) == "발행주식총수" else "Treasury shares"
+    cols = "; ".join(x.strip() for x in _split_top(m.group(4), " · "))
+    return f"{label} {what}: A2 source table (sec_원천.py) {_tr_share_how(m.group(3))} / {cols} / {m.group(5)}"
+
+
+def _repl_share_check(m):
+    head = "Default; awaiting human review" if m.group(1).startswith("기본값") else "Auto-populated; for human review"
+    tail = (". Weighted-average shares are not period-end shares; correct them with the 10-Q or 10-K cover share count"
+            if m.group(3) else "")
+    return (f"{head}; unit: shares (not divided by the conversion factor). Only blank cells were filled. If the count "
+            f"differs, enter it directly on sheet 13 line {m.group(2)} (공시채움.py does not overwrite entered values){tail}")
+
+
+US3_REGEXES = [
+    # 공시채움 ⑦: an unverified line left blank, first and third evidence cells
+    (re.compile(r"^\[미해결\]\s*(.+?):\s*\(F, T\] 사건 확인 불가로 비움\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
+     lambda m: f"[Unresolved] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: (F, T] events unverifiable, left blank; "
+               f"{m.group(2)}; {m.group(3)}"),
+    (re.compile(r"^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)\. 닫는 길: (.+?)\. 까닭: (.*)$", re.S), _repl_open_captx),
+    # 공시채움 ⑦: what a 0 rests on, a search that found no event or a line the US path does not search
+    (re.compile(r"^도구 채움\s*·\s*확인한 사건 없음: \(F, T\] 공시 목록에 해당 사건 없음$"),
+     "Auto-populated; no event found: no matching event in the (F, T] filings"),
+    (re.compile(r"^도구 채움\s*·\s*찾지 않음: (.+)$"),
+     lambda m: ("Auto-populated; not searched: " + NOT_SEARCHED_EN[m.group(1)]) if m.group(1) in NOT_SEARCHED_EN else m.group(0)),
+    (re.compile(r"^\[공시\]\s*(.+?):\s*\(F, T\]\s*(\S+)\s*~\s*(\S+)\s*금액 찾지 않음\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
+     lambda m: f"[Filing] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: (F, T] {m.group(2)} to {m.group(3)}, amounts not "
+               f"searched; {m.group(4)}; {m.group(5)}"),
+    (re.compile(r"(?<=\S) · 일부 확인 불가(?: \u2014|:) (.+)$", re.S), _repl_partly_unverifiable),
+    # 회차실행.py 종가채우기 without a price file: the second evidence cell of line 99 keeps the valuation date unconfirmed
+    (re.compile(r"^(\d{4}-\d{2}-\d{2})\(시세 파일 대조 없음, 평가기준일을 적음\. 거래일 미확인\)$"),
+     r"\1 (valuation date entered; not matched to a price file, so the trading day is unconfirmed)"),
+    # 공시채움 ⑤-1: US share counts from A2
+    (re.compile(r"^\[(공시|기본값)\]\s*(발행주식총수|자기주식수):\s*A2 원천_조립\(sec_원천\)\s*(.+?)\s*/\s*(.+?)\s*/\s*(\S+\.py)$"),
+     _repl_share_first),
+    (re.compile(r"^(도구 채움 · 사람 확인|기본값 · 사람 확인 대기) · 단위 주\(환산배율로 나누지 않음\)\. 빈칸만 채웠다\. "
+                r"다르면 사람이 13번 (\d+) 에 바로 적는다\(공시채움은 적힌 값을 덮지 않는다\)"
+                r"(\. 가중평균 주식수는 기말 주식수가 아니다\. 10-Q · 10-K 표지 주식수로 고친다)?$"),
+     _repl_share_check),
+]
+STRUCTURED_REGEXES = US3_REGEXES + STRUCTURED_REGEXES
 
 
 def _tr_cost_diag(line_no: str, body: str) -> str:
@@ -927,7 +1181,85 @@ def _driver_sentences() -> list:
     return [p for p in _DRV_PAIRS if p[0]]
 
 
+# ── acquisition-year clauses (동인진단 `_편입가름` · 사업결합 편입 해, 거친바퀴 `_판단출처`) ──────────────────────
+ACQ_HEADS = [
+    (re.compile(r"^편입 해와 그 앞 해 뺌\(편입 뒤 구조로 잼\):\s*(.+)$", re.S),
+     lambda m, items: "acquisition year and the years before it left out (measured on the post-acquisition structure): " + items),
+    (re.compile(r"^편입 해 못 뺌\(남는 해 (\d+)\):\s*(.+)$", re.S),
+     lambda m, items: f"acquisition years not left out ({m.group(1)} years would remain): " + items),
+    (re.compile(r"^편입 해 뺌:\s*(.+)$", re.S), lambda m, items: "acquisition years left out: " + items),
+]
+
+
+def _tr_acq_part(p: str):
+    """One part of `<FY> 사업결합(<parts>)`: the cash paid, the PP&E added, or the threshold. None if not known."""
+    p = p.strip()
+    m = re.match(r"^현금 취득 (-?[\d,.]+)$", p)
+    if m:
+        return f"cash paid for acquisitions {m.group(1)}"
+    m = re.match(r"^유형자산 사업결합 편입 (-?[\d,.]+)\(토지 · 건설중 뺀 종류 합(?:\. 변동표 합계 (-?[\d,.]+))?\)$", p)
+    if m:
+        return (f"PP&E added through business combinations {m.group(1)} (sum of asset classes excluding land and "
+                f"construction in progress" + (f"; roll-forward total {m.group(2)})" if m.group(2) else ")"))
+    m = re.match(r"^전년 매출의 (\d+)% 이상\. 판단값 (`[^`]+`)$", p)
+    if m:
+        return f"at least {m.group(1)}% of prior-year revenue; threshold {m.group(2)}"
+    return None
+
+
+def _tr_acq_item(item: str):
+    """`FY2009A 사업결합(현금 취득 1,583, 전년 매출의 5% 이상. 판단값 `…`)` in English, or None."""
+    m = re.match(r"^(FY\d{4}A) 사업결합\((.+)\)$", item.strip(), re.S)
+    if not m:
+        return None
+    parts = []
+    for chunk in _split_top(m.group(2), ", "):
+        for p in _split_top(chunk, " · "):
+            en = _tr_acq_part(p)
+            if en is None:
+                return None
+            parts.append(en)
+    return f"{m.group(1)} business combination ({'; '.join(parts)})"
+
+
+def _tr_acq_clause(clause: str):
+    """An acquisition-year clause (without its leading ` · `) in English, or None."""
+    clause = clause.strip()
+    m = re.match(r"^편입 전 해 포함\(([^()]+)\)$", clause)
+    if m:
+        return "range includes years before an acquisition (%s)" % ", ".join(x.strip() for x in m.group(1).split("·"))
+    for rx, build in ACQ_HEADS:
+        m = rx.match(clause)
+        if m:
+            items = [_tr_acq_item(x) for x in _split_top(m.group(m.lastindex), " · ")]
+            if any(x is None for x in items):
+                return None
+            return build(m, "; ".join(items))
+    return None
+
+
+def _split_acq(s: str):
+    """(text with the acquisition-year clause taken out, English clause) or None. The clause runs from ` · 편입` to the next
+    `, ` outside brackets (동인진단 then goes on with the range reason) or to the end."""
+    i = s.find(" · 편입 ")
+    if i < 0:
+        return None
+    tail = s[i + 3:]
+    pieces = _split_top(tail, ", ")
+    clause, rest = pieces[0], ", ".join(pieces[1:])
+    en = _tr_acq_clause(clause)
+    if en is None:
+        return None
+    return s[:i] + ((", " + rest) if rest else ""), en
+
+
 def translate_text(s: str, B: dict) -> str:
+    if KO_RE.search(s) and " · 편입 " in s and s not in B["cells"]:
+        cut = _split_acq(s)
+        if cut is not None:
+            head = translate_text(cut[0], B)
+            if not KO_RE.search(IDENT_RE.sub("", head)):
+                return f"{head}; {cut[1]}"
     if s in B["values"]:
         return B["values"][s]
     if s in B["units"]:
@@ -1692,6 +2024,8 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
     kept_author     cells kept in Korean because they carry text the author wrote in the assumptions file (listed)
     kept_template_guidance  cells that still carry the Korean guidance of the kit's assumption template (listed)
     kept_quoted_source      cells whose only Korean is quoted from a Korean source document (「…」, a filing title)
+    kept_kit_names          cells whose only Korean is kit file names, command flags and setting keys (`공시채움.py`)
+    notes                   the translator's notes, then one `Kept in Korean (…)` note per kind above with every address
     korean_other    Korean in sheet names, defined names, comments, data validation, custom properties
     broken_links    hyperlinks, formulas or defined names that name a sheet the workbook does not have
     recalc          both workbooks recalculated; every computed number, boolean, error and blank must match
@@ -1699,7 +2033,7 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
     wb = openpyxl.load_workbook(dst_path)
     src = openpyxl.load_workbook(src_copy)
     names = set(wb.sheetnames)
-    ko_cells, kept, kept_tpl, kept_quote, other, broken, wrong = [], [], [], [], [], [], []
+    ko_cells, kept, kept_tpl, kept_quote, kept_ident, other, broken, wrong = [], [], [], [], [], [], [], []
     for idx, ws in enumerate(wb.worksheets):
         sws = src.worksheets[idx] if idx < len(src.worksheets) else None
         if sws is not None and B is not None:
@@ -1729,6 +2063,8 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
                             kept_quote.append(addr)
                         else:
                             ko_cells.append(f"{addr}: {v[:90]!r}")
+                    elif KO_RE.search(v) and not v.startswith("="):
+                        kept_ident.append(addr)
                     if v.startswith("="):
                         for m in SHEET_REF_RE.finditer(v):
                             sh = m.group(1).replace("''", "'")
@@ -1764,8 +2100,8 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
     except AttributeError:
         pass
     res = {"korean_cells": ko_cells, "mistranslated": wrong, "kept_author": kept, "kept_template_guidance": kept_tpl, "kept_quoted_source": kept_quote,
-           "korean_other": other, "broken_links": broken,
-           "notes": list(notes)}
+           "kept_kit_names": kept_ident, "korean_other": other, "broken_links": broken,
+           "notes": list(notes) + kept_notes(kept, kept_tpl, kept_quote, kept_ident)}
     if recalc_check:
         tmp = tempfile.mkdtemp(prefix="adder_en_check_")
         try:
@@ -1782,6 +2118,25 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
         res["recalc"] = {"status": "skipped", "reason": "not requested"}
     res["ok"] = not (ko_cells or wrong or other or broken) and res["recalc"].get("status") == "same"
     return res
+
+
+KEPT_KINDS = [
+    ("kept_author", "text the author wrote in the assumptions file"),
+    ("kept_template_guidance", "assumption-template guidance the author left in place"),
+    ("kept_quoted_source", "quoted from a Korean source document"),
+    ("kept_kit_names", "kit file names, command flags and setting keys only"),
+]
+KEPT_NOTE_HEAD = "Kept in Korean ("
+
+
+def kept_notes(*lists) -> list:
+    """The Korean the check allows, one note per kind with every cell address. The close record (`워크북마감` 영문점검
+    결과) keeps `notes`, so the allowed Korean stays listed by cell address after the export."""
+    out = []
+    for (key, what), cells in zip(KEPT_KINDS, lists):
+        if cells:
+            out.append(f"{KEPT_NOTE_HEAD}{what}): {len(cells)} cells: " + ", ".join(cells))
+    return out
 
 
 def format_check(res: dict, limit: int = 25) -> list:
@@ -1808,6 +2163,10 @@ def format_check(res: dict, limit: int = 25) -> list:
         g = res["kept_quoted_source"]
         L.append("  Kept in Korean (quoted from a Korean source document): %d cells" % len(g))
         L.append("    " + ", ".join(g[:limit]) + (" ..." if len(g) > limit else ""))
+    if res.get("kept_kit_names"):
+        g = res["kept_kit_names"]
+        L.append("  Kept in Korean (kit file names, command flags and setting keys only): %d cells" % len(g))
+        L.append("    " + ", ".join(g[:limit]) + (" ..." if len(g) > limit else ""))
     L.append("  Korean elsewhere (names, comments, validation, properties): %d" % len(res["korean_other"]))
     L += ["    " + x for x in res["korean_other"][:limit]]
     L.append("  Broken links: %d" % len(res["broken_links"]))
@@ -1818,7 +2177,8 @@ def format_check(res: dict, limit: int = 25) -> list:
         L.append("  Recalculation parity (%s): %s, %d cells differ" % (rc.get("engine"), rc.get("status"), rc.get("cells_differing", 0)))
         L += ["    " + x for x in rc.get("shown", [])[:limit]]
     for n in res.get("notes") or ():
-        L.append("  Note: " + n)
+        if not n.startswith(KEPT_NOTE_HEAD):          # listed above (in full in the JSON result and the close record)
+            L.append("  Note: " + n)
     return L
 
 
@@ -1830,6 +2190,65 @@ def _dv_message(val: str, T: "Translator") -> str:
         if val.startswith(ko) and ko.endswith(": "):
             return en + ", ".join(T.const(x.strip()) for x in val[len(ko):].split(","))
     return translate_text(val, T.B)
+
+
+# ── 0. Summary after translation ────────────────────────────────────────────
+# 회차실행.py 종가채우기 wrote the closing price from `--종가` without a price file to match: its date is the valuation date
+UNMATCHED_CLOSE_RE = re.compile(r"^\[관측\]\s*평가기준일 종가\s*[\d.,]+\(시세 파일 대조 없음")
+SUMMARY_CLOSE_DATE_RE = re.compile(r"The closing price on ((?:January|February|March|April|May|June|July|August|September|October|"
+                                   r"November|December) \d{1,2}, \d{4}), ")
+# 요약글.py writes `the assumption on line A-30` when it has no English name for a driver (이름대체 · 이름대체여럿)
+SUMMARY_LINE_RE = re.compile(r"\bthe assumptions? on lines? (A-\d+(?:(?:, | and )A-\d+)*)")
+
+
+def _line_labels(ws12) -> dict:
+    """{line number: English row label} from the translated 12. Assumptions sheet (column A `A-030`, column B label)."""
+    out = {}
+    if ws12 is None:
+        return out
+    for row in ws12.iter_rows(min_col=1, max_col=2):
+        a, b = row[0].value, row[1].value
+        if isinstance(a, str) and isinstance(b, str) and b.strip() and not KO_RE.search(b):
+            m = re.fullmatch(r"A-0*(\d+)", a.strip())
+            if m:
+                out.setdefault(int(m.group(1)), b.strip())
+    return out
+
+
+def summary_fixups(wb, close_unmatched: bool) -> int:
+    """0. Summary text from the English summary record, set right before the delivery:
+    * a driver named by its line number (`the assumption on line A-30`) takes the row label of that line on
+      12. Assumptions_scenarios, when every line in the phrase has an English label there;
+    * `The closing price on <date>` says the date was not checked when the closing price came from `--종가` with no
+      price file (the date is then the valuation date, not a trading date read from a file).
+    Returns the number of cells changed."""
+    s0 = next((ws for ws in wb.worksheets if ws.title.startswith("0.")), None)
+    s12 = next((ws for ws in wb.worksheets if ws.title.startswith("12.")), None)
+    if s0 is None:
+        return 0
+    labels = _line_labels(s12)
+
+    def names(m):
+        nums = [int(x) for x in re.findall(r"A-(\d+)", m.group(1))]
+        got = [labels.get(n) for n in nums]
+        if not nums or any(g is None for g in got):
+            return m.group(0)
+        return got[0] if len(got) == 1 else ", ".join(got[:-1]) + " and " + got[-1]
+
+    n = 0
+    for row in s0.iter_rows():
+        for c in row:
+            v = c.value
+            if not isinstance(v, str) or v.startswith("="):
+                continue
+            nv = SUMMARY_LINE_RE.sub(names, v)
+            if close_unmatched:
+                nv = SUMMARY_CLOSE_DATE_RE.sub(
+                    r"The closing price entered for the valuation date (\1; not matched to a price file), ", nv)
+            if nv != v:
+                c.value = nv
+                n += 1
+    return n
 
 
 # ── conversion ──────────────────────────────────────────────────────────────
@@ -1851,11 +2270,14 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
         wb = openpyxl.load_workbook(src_copy)
 
         # pass 1: every formula, conditional format and validation formula, so text cells and constants move together
+        close_unmatched = False
         for ws in wb.worksheets:
             for row in ws.iter_rows():
                 for c in row:
                     if isinstance(c.value, str) and c.value.startswith("="):
                         T.scan(c.value, ws.title)
+                    elif isinstance(c.value, str) and UNMATCHED_CLOSE_RE.match(c.value):
+                        close_unmatched = True
             for cf in ws.conditional_formatting:
                 for rule in cf.rules:
                     for x in rule.formula or ():
@@ -1934,6 +2356,8 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
                                 cell.number_format = fmt
                     else:
                         cells_rng.number_format = fmt
+
+        summary_fixups(wb, close_unmatched)
 
         for ws in wb.worksheets:
             if ws.title in B["sheets"]:

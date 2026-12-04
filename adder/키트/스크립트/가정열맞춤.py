@@ -412,7 +412,9 @@ def _도장알림(가정경로, g, 바뀐, 도구):
 
 # 2026-12-03 결함대장 26. 템플릿의 근거 · 원천근거 · 방향선언 견본이 남은 채로 붓기에 가면 13번 시트에 「(출처)」 자리표시가 찍히고
 #   쓰지 않는 줄의 근거 · 방향선언이 붓기 잔여로 남는다. 어떤 키가 견본인지 이름으로 알린다(고치지 않는다)
-견본블록 = ("근거", "원천근거", "방향선언")
+# 미국시험 3회차 결함 3. WACC근거(3번 시트 근거 칸)도 본다. 그 템플릿 꼴은 「(출처: …)」 · 「(비고: …)」 라 위 머리로 못 잡는다.
+#   머리를 넓히면 사실 글 「(출처: 블룸버그)」 도 걸리므로, 템플릿의 같은 블록 글과 칸 하나가 통째로 같으면 자리표시로 본다(`틀글`)
+견본블록 = ("근거", "원천근거", "방향선언", "WACC근거")
 자리표시머리 = ("(출처)", "(어디서)", "(무엇을)", "(비고)", "(기준일 \u2014", "(기준일:", "(도착점짓기가")   # 「(기준일:」 = 대한유화 8차 결함 12 뒤 템플릿 꼴(옛 꼴도 둔다)
 
 
@@ -486,10 +488,12 @@ def 미사용값(g):
 
 def 견본남음(g, 곳=None):
     """가정 dict 를 받아 [{"블록", "키", "까닭"}] 를 낸다. 견본 = ① 글에 템플릿 자리표시 머리(「(출처)」 등)가 남음
-    ② 근거 · 원천근거가 어느 템플릿의 같은 키와 통째로 같음 ③ 방향선언이 템플릿과 같고 그 줄에 값이 없음(쓰지 않는 줄)."""
+    ② 근거 · 원천근거 · WACC근거가 어느 템플릿의 같은 키와 통째로 같음 ③ 방향선언이 템플릿과 같고 그 줄에 값이 없음(쓰지 않는 줄)."""
     if not isinstance(g, dict):
         return []
     틀들 = _템플릿들(곳 or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    틀글 = {블: {_틀꼴(x.strip()) for t in 틀들.values() for v in ((t.get(블) or {}).values() if isinstance(t.get(블), dict) else ())
+               for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x.strip().startswith("(")} for 블 in 견본블록}
     out = []
     밖, 축 = 열어긋남(g)
     if 밖:
@@ -505,7 +509,7 @@ def 견본남음(g, 곳=None):
             if 키.startswith("_"):
                 continue
             글들 = [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
-            표 = [x for x in 글들 if x.strip().startswith(자리표시머리)]
+            표 = [x for x in 글들 if x.strip().startswith(자리표시머리) or _틀꼴(x.strip()) in 틀글.get(블, ())]
             같은틀 = [n for n, t in 틀들.items() if isinstance(t.get(블), dict) and 키 in t[블] and _틀꼴(t[블][키]) == _틀꼴(v)]
             if 표:
                 out.append({"블록": 블, "키": 키, "까닭": "자리표시 「%s」" % 표[0][:24]})
@@ -589,7 +593,7 @@ def main():
     ap.add_argument("--재무기준일", default=None, metavar="YYYY-MM-DD",
                     help="메타.재무기준일 을 이 날로 적는다(평가기준일 전에 제출된 마지막 정기보고서의 기간 끝 · 비우면 평가기준일)")
     ap.add_argument("--견본", action="store_true",
-                    help="열은 옮기지 않고 템플릿 견본이 남은 근거 · 원천근거 · 방향선언 키를 이름으로 알린다(붓기 앞 점검 · 남으면 종료코드 1)")
+                    help="열은 옮기지 않고 템플릿 견본이 남은 근거 · 원천근거 · 방향선언 · WACC근거 키를 이름으로 알린다(붓기 앞 점검 · 남으면 종료코드 1)")
     a = ap.parse_args()
     if a.견본:
         try:

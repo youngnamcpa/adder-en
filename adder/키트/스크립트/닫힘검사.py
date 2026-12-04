@@ -24,6 +24,9 @@
      (보호 산출, 진행판에 지은 단계가 없는 산출)은 이 도구가 `_raw/닫힘검사.json` 의 `신선도.기억` 에 적어 둔 가정 값 해시와 견줘
      가정 값이 바뀌었을 때만 줄을 세운다. 지문이 없는 옛 산출은 종전처럼 수정 시각으로 본다
      회차 안에서 이 도구 뒤 단계(신호 끝 · 기법재료 · 요약글 · 넘긴몫 등)가 곧 다시 지을 산출은 낡음에 세지 않고 `뒤에지음` 에 적는다(고침 37회)
+     고침 38회(판정 24회차 N24-4). 회차실행이 다시 짓지 않는 산출은 판단값 `닫힘검사돌기밖산출`(자체검사문턱.json)의 「그 도구가 읽는 가정 칸」
+     값이 바뀌었을 때만 줄을 세운다(기억에 칸마다 값 해시). 줄 글에는 산출마다 닫는 길(다시 짓는 명령, 사람 확정판이면 그 사실과 닫는 법)을 적는다.
+     보고 그대로 둘 산출은 `--본것 <산출 이름>` 으로 적어 둔다(기억을 지금 가정으로 고친다)
 종료 코드 — 0 경보 없음 · 1 경보 있음 · 2 입력 오류. 회사 · 업종 이름이 코드에 없다.
 """
 from __future__ import annotations
@@ -34,9 +37,11 @@ import glob
 import importlib
 import io
 import json
+import fnmatch
 import math
 import os
 import sys
+import unicodedata
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -376,7 +381,58 @@ def _뒤에지을(진행판, 가정키, 지):
     return 낸
 
 
-def 신선도검사(가정, 가정경로, 신):
+def _돌기밖설정():
+    """판단값 `닫힘검사돌기밖산출`(자체검사문턱.json). 회차실행 돌기가 다시 짓지 않는 산출마다 그 도구가 읽는 가정 칸과 닫는 길. 못 읽으면 {}."""
+    try:
+        d = json.load(io.open(os.path.join(여기, "자체검사문턱.json"), encoding="utf-8"))
+        v = (d.get("닫힘검사돌기밖산출") or {}).get("값")
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _돌기밖찾기(설, 이름):
+    """산출 이름(NFC)에 맞는 설정 한 칸. 이름 그대로, 없으면 「*」 꼴(종가_*_시세창구.json). 없으면 None."""
+    이름 = unicodedata.normalize("NFC", 이름)
+    for 꼴, v in 설.items():
+        if isinstance(v, dict) and unicodedata.normalize("NFC", 꼴) == 이름:
+            return v
+    for 꼴, v in 설.items():
+        if isinstance(v, dict) and "*" in 꼴 and fnmatch.fnmatchcase(이름, unicodedata.normalize("NFC", 꼴)):
+            return v
+    return None
+
+
+def _읽는칸해시(가정, 지, 칸들):
+    """도구가 읽는 가정 칸마다 값 해시 {칸: h}. 「*」 는 가정 값 전체(엔진을 돌리는 도구). 점 경로가 없으면 빈 값으로 해시한다."""
+    import hashlib                                   # noqa: PLC0415
+    낸 = {}
+    for 칸 in 칸들 or ():
+        if 칸 == "*":
+            낸[칸] = 지["값"]
+            continue
+        o = 가정
+        for k in ("%s" % 칸).split("."):
+            o = o.get(k) if isinstance(o, dict) else None
+        낸[칸] = hashlib.sha256(json.dumps(o, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()[:16]
+    return 낸
+
+
+def _닫는길(이름, 설, 바뀐):
+    """낡은 돌기 밖 산출 하나의 닫는 길 글."""
+    if 바뀐 and "*" in 바뀐:
+        머리 = "%s(가정 값 전체를 읽는 도구)" % 이름
+    else:
+        머리 = "%s(읽는 가정 칸 %s 바뀜)" % (이름, " · ".join(바뀐)) if 바뀐 else 이름
+    본 = "`python 스크립트/닫힘검사.py 가정.json --본것 %s`" % 이름
+    if 설 and 설.get("다시"):
+        return "%s: 다시 짓는 명령 `%s`" % (머리, 설["다시"])
+    if 설 and 설.get("닫는길"):
+        return "%s: %s. 보고 그대로 두려면 %s" % (머리, 설["닫는길"], 본)
+    return "%s: 회차실행 돌기가 다시 짓지 않는다. 지은 도구를 다시 돌리거나, 보고 그대로 두려면 %s" % (머리, 본)
+
+
+def 신선도검사(가정, 가정경로, 신, 본것=()):
     if not 가정경로:
         return {"건너뜀": "가정 경로 없음"}
     raw = os.path.join(os.path.dirname(os.path.abspath(가정경로)), "_raw")
@@ -403,6 +459,8 @@ def 신선도검사(가정, 가정경로, 신):
         옛기억 = {}
     새기억 = {}
     낡음, 사후, 본, 근거, 뒤에지음 = [], [], 0, {}, []
+    돌밖, 밖낡음 = _돌기밖설정(), {}                # 고침 38회 N24-4. 돌기 밖 산출의 읽는 칸 · 닫는 길
+    본것 = {unicodedata.normalize("NFC", ("%s" % x).replace("\\", "/").split("/")[-1]) for x in 본것 or ()}
     for p in sorted(glob.glob(os.path.join(raw, "*.json"))):
         이름 = os.path.basename(p)
         if 이름 == "닫힘검사.json":
@@ -431,13 +489,33 @@ def 신선도검사(가정, 가정경로, 신):
             판정, 근거[이름] = False, "가정해시"
         if 판정 is None and 진행판 and (보호 or not 있음):
             # 회차실행이 다시 짓지 않는 산출. 시각은 가정을 같은 내용으로 다시 써도 낡아 보인다. 이 도구가 지난번에 적은 가정 값 해시와 견준다
+            # 고침 38회(N24-4). 판단값에 그 도구가 읽는 가정 칸이 있으면 그 칸들의 값 해시로 견준다(안 읽는 칸이 바뀌면 줄이 없다)
+            설 = _돌기밖찾기(돌밖, 이름)
+            키해 = _읽는칸해시(가정, 지, 설["읽는칸"]) if (설 and isinstance(설.get("읽는칸"), list)) else None
             k = 옛기억.get(이름) if isinstance(옛기억.get(이름), dict) else None
-            if k and k.get("sha") == 지금sha and k.get("가정값해시"):
-                판정, 근거[이름] = (시각낡음 and k["가정값해시"] != 지["값"]), "기억"
-                새기억[이름] = k if 판정 else {"sha": 지금sha, "가정값해시": 지["값"]}
+            옛키 = k.get("읽는칸해시") if (k and isinstance(k.get("읽는칸해시"), dict)) else None
+            새것 = {"sha": 지금sha, "가정값해시": 지["값"], "읽는칸해시": 키해}
+            if unicodedata.normalize("NFC", 이름) in 본것:
+                판정, 근거[이름] = False, "본것"            # 사람이 보고 그대로 둔다(`--본것`)
+                새기억[이름] = 새것
+            elif k and k.get("sha") == 지금sha and k.get("가정값해시"):
+                if 키해 is not None and (not 키해 or (옛키 is not None and set(옛키) == set(키해))):
+                    바뀐 = sorted(x for x in 키해 if 옛키.get(x) != 키해[x]) if 키해 else []
+                    판정, 근거[이름] = (시각낡음 and bool(바뀐)), "기억(읽는 칸)"
+                else:
+                    바뀐 = None                                 # 읽는 칸을 모르거나 옛 기억이라 칸별 해시가 없다
+                    판정, 근거[이름] = (시각낡음 and k["가정값해시"] != 지["값"]), "기억"
+                새기억[이름] = k if 판정 else 새것
+                if 판정:
+                    밖낡음[이름] = (설, 바뀐)
+            elif 키해 == {}:
+                판정, 근거[이름] = False, "가정 안 읽음"       # 판단값이 가정 칸을 읽지 않는다고 적은 도구
+                새기억[이름] = 새것
             else:
                 판정, 근거[이름] = 시각낡음, "시각(첫 기억)"
-                새기억[이름] = {"sha": 지금sha, "가정값해시": 지["값"]}
+                새기억[이름] = 새것
+                if 판정:
+                    밖낡음[이름] = (설, None)
         if 판정 is None:
             판정, 근거[이름] = 시각낡음, "시각"
         if 판정 and 이름 in 뒤에지을:
@@ -454,17 +532,22 @@ def 신선도검사(가정, 가정경로, 신):
             if d > 기준일 + datetime.timedelta(days=신선도일수):
                 사후.append("%s(%s)" % (이름, d.isoformat()))
     if 낡음:
-        신("가정 뒤에 안 돌린 도구", "_raw", len(낡음), 0, "가정 파일이 이 재료보다 새것이다 — %s. 가정이 바뀐 뒤 다시 돌리지 않았다(엔진 값을 읽는 도구면 낡은 신호다)" % " · ".join(낡음[:8]), "참고")
+        글 = "가정 파일이 이 재료보다 새것이다(%s). 가정이 바뀐 뒤 다시 돌리지 않았다(엔진 값을 읽는 도구면 낡은 신호다)" % " · ".join(낡음[:8])
+        닫는 = [_닫는길(n, *밖낡음[n]) for n in 낡음 if n in 밖낡음]
+        if 닫는:
+            글 += ". 회차실행 돌기가 다시 짓지 않는 산출의 닫는 길: " + "; ".join(닫는)
+        신("가정 뒤에 안 돌린 도구", "_raw", len(낡음), 0, 글, "참고")
     if 사후:
         신("평가기준일 뒤 자료", "_raw", len(사후), 신선도일수, "평가기준일 %s 보다 %d일 넘게 뒤에 조회한 재료 — %s. 기준일 뒤 정보(사후 정보)가 가정에 섞이지 않았는지 본다" % (기준일, 신선도일수, " · ".join(사후[:6])), "참고")
     return {"본파일": 본, "낡음": 낡음, "사후": 사후, "근거": 근거, "뒤에지음": 뒤에지음,
+            "돌기밖낡음": {n: {"바뀐칸": b, "닫는길": _닫는길(n, s, b)} for n, (s, b) in 밖낡음.items() if n in 낡음},
             "뒤에지음뜻": "지금 가정으로 이 도구 앞 단계까지 돈 회차에서, 이 도구 뒤 단계가 다시 지을 산출. 낡음 줄에 세지 않는다",
-            "기억": {"뜻": "회차실행이 다시 짓지 않는 산출(보호 · 지은 단계 없음)의 내용 해시와 그때 새것으로 본 가정 값 해시. 다음 닫힘검사가 견준다", "파일": 새기억}}
+            "기억": {"뜻": "회차실행이 다시 짓지 않는 산출(보호 · 지은 단계 없음)의 내용 해시와 그때 새것으로 본 가정 값 해시 · 읽는 칸 값 해시. 다음 닫힘검사가 견준다", "파일": 새기억}}
 
 
 # ────────────────────────────────────────────────────────────── 조립
 
-def 분석(가정, 가정경로=None, 격자=True):
+def 분석(가정, 가정경로=None, 격자=True, 본것=()):
     신호 = []
 
     def 신(종류, 대상, 값, 문턱, 글, 등급="참고"):
@@ -488,7 +571,7 @@ def 분석(가정, 가정경로=None, 격자=True):
             낸["격자"] = {"건너뜀": "격자를 못 냈다 — %s" % ("%s" % e)[:120]}
     else:
         낸["격자"] = {"건너뜀": "--격자없이"}
-    낸["신선도"] = 신선도검사(가정, 가정경로, 신)
+    낸["신선도"] = 신선도검사(가정, 가정경로, 신, 본것)
     # master check — 이 도구 + 신호 파일 목록의 경보
     raw = os.path.join(os.path.dirname(os.path.abspath(가정경로)), "_raw") if 가정경로 else None
     파일들 = 신호파일.읽기(raw) if raw else []
@@ -539,6 +622,8 @@ def main():
     ap.add_argument("가정")
     ap.add_argument("--낼")
     ap.add_argument("--격자없이", action="store_true")
+    ap.add_argument("--본것", action="append", default=[], metavar="산출이름",
+                    help="회차실행이 다시 짓지 않는 _raw 산출을 사람이 보고 그대로 둔다(기억을 지금 가정으로 고친다). 여러 번 줄 수 있다")
     a = ap.parse_args()
     if not os.path.exists(a.가정):
         print("가정 파일이 없다: %s" % a.가정)
@@ -548,7 +633,7 @@ def main():
     except ValueError as e:
         print("가정 JSON 파손 — %s" % e)
         return 입력오류
-    낸, 까 = 분석(가정, a.가정, 격자=not a.격자없이)
+    낸, 까 = 분석(가정, a.가정, 격자=not a.격자없이, 본것=a.본것)
     if 낸 is None:
         print("입력 오류 — %s" % 까)
         return 입력오류
