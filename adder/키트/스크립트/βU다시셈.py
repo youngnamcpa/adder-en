@@ -148,8 +148,9 @@ def _요약(d, 꼴, 공통, ERP):
             if z.get("βU_담보부제외") and z.get("현금비중") is not None:
                 z["βU_현금보정"] = _보정(z["βU"], z["현금비중"])
         요["핵심_담보부제외대조"] = 조립세방식([z for z in 대조 if z.get("βU_현금보정") is not None], 공통, "βU_현금보정", "현금비중")
+    _예비 = [z for z in 표 if z.get("구분") == "예비"]                 # 2026-12-03 넥센 5차 18번: 「포함_예비」 병기
     for 이름, 묶음 in (("핵심", 핵), ("전체", 표)):
-        요[이름]["본값규칙"] = 본.요약(묶음, 공통, ERP)
+        요[이름]["본값규칙"] = 본.요약(묶음, 공통, ERP, 예비=_예비 if 이름 == "핵심" else None)
         if 꼴 == "KR":
             상장 = [dict(z, βL=z["βL_상장지수"]) for z in 묶음 if not z.get("본값제외") and z.get("βL_상장지수") is not None]
             for z in 상장:
@@ -224,6 +225,8 @@ def 축소다시(d, 이동=None, 사전지역=None, 서열W=None, 겹=None):
     if 종류(d) == "병합" and isinstance(bv.get("세겹"), dict):
         bv["세겹"]["축소규칙"] = 축
     bv["축소"] = 축
+    if isinstance(bv.get("산업대조"), dict) and bv["산업대조"].get("★"):     # 2026-12-03 넥센 5차 18번: ±30% 판정이 값에 어떻게 쓰이는지
+        bv["산업대조"]["쓰임"] = 본.산업대조쓰임(bv["산업대조"], 축, bv.get("기본값규칙") or "축소")
     if (bv.get("기본값규칙") or "축소") == "축소" and 축.get("적용") and isinstance(핵, dict) and 핵:
         if "기본값_옛규칙" not in 핵:
             핵["기본값_옛규칙"] = 핵.get("기본값")
@@ -448,6 +451,12 @@ def main(argv=None):
     print("축소 — %s" % 축.get("까닭"))
     if 축.get("적용"):
         print("  사후 %.4f · w %.3f%s" % (축["사후"], 축["w"], " · ★" if 축.get("★") else ""))
+    if 축.get("경보"):
+        print("  ※ " + 축["경보"])
+    if 본.적은동종글(축):
+        print("  적은 동종: " + 본.적은동종글(축))
+    if ((d.get("본값") or {}).get("산업대조") or {}).get("쓰임"):
+        print("  산업 βU 대조(★): " + d["본값"]["산업대조"]["쓰임"])
     if 축.get("서열"):
         s = 축["서열"]
         print("  서열 — Ke %.2f%% · 세전 Kd %.2f%% · 차 %.2f%%p%s" % (s["Ke"] * 100, s["Kd"] * 100, s["차"] * 100,

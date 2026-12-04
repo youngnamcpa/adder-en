@@ -577,6 +577,32 @@ def 조립(cf, 기준일들, 흐름기간들):
                            "메우지 않습니다)" % ("·".join("DEF"[i] for i in range(3) if 셋[i] is None), 기준))
             if 77 in 못찾음 and any(v is not None for v in 셋):
                 못찾음.remove(77)
+            # 77 이 상각 합계 꼴이고 78(무형자산상각)이 따로 잡혔으면 77 에서 78 을 뺀다 — 엔진은 실적 상각을 77 + 78 로 더하므로
+            #   합계를 그대로 두면 무형상각이 두 번 실린다(국내는 77 + 78 = 유형 · 사용권 · 무형 상각 전부. 동인원천의 579 도 같은 합계 태그다).
+            #   78 이 77 보다 작은 열에서만 뺀다(78 ≥ 77 이면 두 태그의 범위가 달라 합계 − 부분이 아니다 — 그대로 두고 적는다)
+            합계꼴 = ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+                    "DepreciationAmortizationAndAccretionNet")
+            칠팔 = list(원천.get("78") or [None, None, None])
+            if 기준 in 합계꼴 and any(v is not None for v in 칠팔):
+                뺀값 = list(원천["77"])
+                뺀열, 못뺀열 = [], []
+                for i in range(3):
+                    if 뺀값[i] is None or 칠팔[i] is None:
+                        continue
+                    if 0 <= 칠팔[i] < 뺀값[i]:
+                        뺀값[i] = 뺀값[i] - 칠팔[i]
+                        뺀열.append(i)
+                    else:
+                        못뺀열.append(i)
+                if 뺀열:
+                    주의.append("**77행에서 78행(무형자산상각)을 뺐습니다** — 기준 태그 `%s` 는 현금흐름표 상각 합계라 78 을 담고 있습니다. "
+                               "엔진이 77 + 78 로 더하므로 그대로 두면 무형상각이 두 번 실립니다. 77 = 합계 − 78: %s(%s열)"
+                               % (기준, " / ".join("—" if v is None else format(int(v), ",") for v in 뺀값),
+                                  "·".join("DEF"[i] for i in 뺀열)))
+                    원천["77"] = 뺀값
+                if 못뺀열:
+                    주의.append("**77행(`%s`)과 78행의 범위를 확인하십시오** — %s열은 78 이 77 이상이라 합계 − 부분으로 보지 않고 그대로 두었습니다"
+                               % (기준, "·".join("DEF"[i] for i in 못뺀열)))
             if 기준 in ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                       "DepreciationAmortizationAndAccretionNet") and \
                     all(v is None for v in (원천.get("78") or [None] * 3)):

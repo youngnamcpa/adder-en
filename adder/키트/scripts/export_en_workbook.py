@@ -475,9 +475,45 @@ DYNAMIC_SUBS = [
 ]
 
 
+def _kit_labels(bundle: dict) -> dict:
+    """Whole-cell English labels that the kit's generator ships in `templates/en/` (`시트라벨.json` 글 and the
+    0. Summary frame in `요약시트.json`). Used only after the bundle's own maps, so bundle translations win.
+    Labels that formulas compare against (식글 · 식글그대로) and engine enum values are left out, except the
+    display-only "why off" reasons of 15. Checks."""
+    tdir = os.path.join(os.path.dirname(HERE), "templates")
+    out: dict = {}
+    try:
+        with io.open(os.path.join(tdir, "en", "시트라벨.json"), encoding="utf-8") as f:
+            lab = json.load(f)
+        skip = set(lab.get("식글") or {}) | set(lab.get("식글그대로") or {})
+        out.update({k: v for k, v in (lab.get("글") or {}).items() if k not in skip})
+        # 15. Checks "why off" reasons (`꺼짐: …`) are display-only formula results; no formula compares against them
+        out.update({k: v for k, v in (lab.get("식글") or {}).items() if k.startswith("꺼짐")})
+    except (OSError, ValueError):
+        pass
+    try:
+        with io.open(os.path.join(tdir, "ko", "요약시트.json"), encoding="utf-8") as f:
+            ko = json.load(f).get("틀") or {}
+        with io.open(os.path.join(tdir, "en", "요약시트.json"), encoding="utf-8") as f:
+            en = json.load(f).get("틀") or {}
+        for rid, cols in ko.items():
+            for col, txt in (cols or {}).items():
+                tr = (en.get(rid) or {}).get(col)
+                if isinstance(txt, str) and isinstance(tr, str) and txt != tr:
+                    out.setdefault(txt, tr)
+    except (OSError, ValueError):
+        pass
+    for k in list(out):
+        if k in bundle.get("values", {}) or not KO_RE.search(k):
+            del out[k]
+    return out
+
+
 def load_bundle():
     with io.open(BUNDLE_PATH, encoding="utf-8") as f:
-        return json.load(f)
+        B = json.load(f)
+    B["kit_labels"] = _kit_labels(B)
+    return B
 
 
 def _eok_usd_repl(m):
@@ -511,6 +547,8 @@ def translate_text(s: str, B: dict) -> str:
         return B["units"][s]
     if s in B["cells"]:
         return B["cells"][s]
+    if s in B.get("kit_labels", {}):
+        return B["kit_labels"][s]
 
     m = ROMAN_RE.match(s)
     if m and m.group(2) in B["section_titles"]:

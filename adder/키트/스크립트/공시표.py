@@ -40,19 +40,54 @@ def 글정리(s):
     return re.sub(r"\s+", " ", s.replace("　", " ").replace("\xa0", " ")).strip()
 
 
+_수몸re = re.compile(r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
+_쉼표소수re = re.compile(r"([0-9]{1,3}),([0-9]{1,2})")
+
+
+def _벗기기(c):
+    """칸 글을 (음수인가, 몸 글)로. 바깥 괄호 · 「△」 · 「-」 · 「▲」 를 벗긴다(▲ 는 음수 표지가 아니다). 「%」 는 뗀다."""
+    c = (c or "").strip().replace(" ", "").rstrip("%")
+    음 = False
+    for _ in range(3):
+        if len(c) >= 2 and c[0] == "(" and c[-1] == ")":
+            음, c = True, c[1:-1]
+        elif c[:1] in ("△", "-", "－"):
+            음, c = True, c[1:]
+        elif c[:1] == "▲":
+            c = c[1:]
+        else:
+            break
+    return 음, c
+
+
 def 수(c):
-    """칸 글 → 수. 괄호 · 「△」 · 「-」 앞 = 음수, 「-」 · 「－」 한 글자 = 0, 「%」 는 떼고 그대로(30.5% → 30.5). 수가 아니면 None."""
+    """칸 글을 수로. 괄호 · 「△」 · 「-」 앞 = 음수, 「-」 · 「－」 한 글자 = 0, 「%」 는 떼고 그대로(30.5% 는 30.5). 수가 아니면 None.
+
+    7차 결함 10(6차 남은 일): 옛 정규식은 두 가지를 틀렸다. 첫째, 안쪽 선택 괄호가 닫는 괄호를 먹어 「(3,122)」 를 3122(양수)로 읽었다.
+    둘째, 쉼표 뒤 자릿수를 보지 않아 원문 오타 「90,95%」(90.95%)를 9095 로 읽었다. 이제 바깥 괄호를 먼저 벗기고, 쉼표는 세 자리 묶음만
+    받는다. 세 자리 묶음이 아닌 쉼표는 수가 아니다(None). 쉼표를 소수점으로 쓴 오타 후보는 `쉼표소수` 가 따로 짚는다."""
     if c is None:
         return None
-    c = c.strip().replace(" ", "")
-    if c in ("-", "－", "—", "–"):
+    c0 = c.strip().replace(" ", "")
+    if c0 in ("-", "－", "\u2014", "\u2013"):
         return 0.0
-    c = c.rstrip("%")
-    m = re.fullmatch(r"(\()?([△▲\-－])?\(?([0-9][0-9,]*(?:\.[0-9]+)?)\)?(\))?", c)
+    음, 몸 = _벗기기(c0)
+    if not _수몸re.fullmatch(몸):
+        return None
+    v = float(몸.replace(",", ""))
+    return -v if 음 else v
+
+
+def 쉼표소수(c):
+    """쉼표를 소수점으로 쓴 오타 후보(「90,95%」 · 「65,66」)을 소수로 읽은 값(90.95). 그런 꼴이 아니면 None.
+    값을 정하지 않는다. 부르는 쪽이 범위(가동률 0~100% 같은)를 보고 쓸지 정하고, 썼으면 경보를 단다."""
+    if c is None:
+        return None
+    음, 몸 = _벗기기(c)
+    m = _쉼표소수re.fullmatch(몸)
     if not m:
         return None
-    v = float(m.group(3).replace(",", ""))
-    음 = bool(m.group(1) and m.group(4)) or (m.group(2) in ("△", "-", "－"))
+    v = float("%s.%s" % (m.group(1), m.group(2)))
     return -v if 음 else v
 
 
@@ -176,7 +211,16 @@ def 읽기(경로):
         return _캐시[경로]
     if not os.path.exists(경로):
         return None
-    t = io.open(경로, encoding="utf-8", errors="ignore").read()
+    원 = io.open(경로, "rb").read()
+    try:
+        t = 원.decode("utf-8")
+    except UnicodeDecodeError:
+        # 2026-12-03 결함 19: 2022년 이전 DART 원문 XML 가운데 머리는 utf-8 이라 적고 몸은 EUC-KR(cp949)인 것이 있다(아세아시멘트 사업2021).
+        # utf-8 로 억지로 읽으면 한글이 깨져 표 제목 · 머리를 못 읽고, 그 해 가동률 · 능력 · 판가 표가 통째로 빠진다
+        try:
+            t = 원.decode("cp949")
+        except UnicodeDecodeError:
+            t = 원.decode("utf-8", errors="ignore")
     문 = {"경로": 경로, "형식판": None, "문서이름": None, "기간": None, "표": [], "글": []}
     m = re.search(r"<FORMULA-VERSION[^>]*>([^<]*)<", t)
     문["형식판"] = m.group(1).strip() if m else None

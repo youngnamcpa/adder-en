@@ -50,7 +50,7 @@ COMP_AVG = "A20000"  # 평가사 평균(`23.1.9~)
 
 HEADERS = {
     "Content-Type": "application/xml; charset=UTF-8",
-    "User-Agent": "Mozilla/5.0",
+    "User-Agent": "DCF-research/1.0",
     "Referer": "https://www.kofiabond.or.kr/",
 }
 
@@ -68,10 +68,12 @@ def _post(fn: str, dto: str, timeout: int = 20, tries: int = 4) -> ET.Element:
     """서버가 연속 호출에서 연결을 끊는 일이 있어 몇 번 다시 시도한다."""
     body = _envelope(fn, dto).encode("utf-8")
     last = None
+    점검 = False
     for i in range(tries):
         try:
             r = SESSION.post(URL, data=body, headers=HEADERS, timeout=timeout)
             r.raise_for_status()
+            점검 = "점검" in (r.text or "")[:4000]             # 시스템 점검 때는 안내 화면(HTML)을 200 으로 돌려준다(2026-11-29 실측)
             return ET.fromstring(r.content)
         except (requests.exceptions.RequestException, ET.ParseError) as e:
             last = e
@@ -80,7 +82,8 @@ def _post(fn: str, dto: str, timeout: int = 20, tries: int = 4) -> ET.Element:
     msg = [
         "금융투자협회 조회가 %d번 다 실패했습니다." % tries,
         "  마지막 오류: %s" % type(last).__name__,
-        "  잠시 뒤 다시 돌려 보시고, 계속 실패하면 사이트 규격이 바뀐 것일 수 있습니다.",
+        ("  채권정보센터가 시스템 점검 안내 화면을 돌려주고 있습니다. 점검이 끝난 뒤 다시 돌리십시오." if 점검
+         else "  잠시 뒤 다시 돌려 보시고, 계속 실패하면 사이트 규격이 바뀐 것일 수 있습니다."),
         "  값을 비슷한 것으로 메우지 말고 확인 불가로 두십시오.",
     ]
     raise SystemExit(chr(10).join(msg))

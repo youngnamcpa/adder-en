@@ -60,7 +60,7 @@ import urllib.request
 
 sys.stdout.reconfigure(encoding="utf-8")
 PEER = os.environ.get("DCF_PEER_CACHE") or os.path.join(os.getcwd(), "_raw", "peers")      # main() 이 --캐시 로 바꿀 수 있다 · 사슬은 환경변수로(손개입 개선 1)
-머리 = {"User-Agent": "Mozilla/5.0"}
+머리 = {"User-Agent": "DCF-research/1.0"}
 창년 = 5                                                # main() 이 --창년 으로 바꾼다
 
 
@@ -80,7 +80,9 @@ def 캐시창(줄, 기준일, 창=None):
     끝 = 날들[-1]
     if 끝 > 기준일:
         return False, "마지막 주 %s 가 기준일 %s 뒤 — 다른 기준일 창" % (끝, 기준일)
-    if (기준일 - 끝).days >= 7:
+    # 2026-11-29 — 공식 창구의 주봉은 다 끝난 주만 준다(기준일이 든 주가 덜 끝났으면 그 앞 주가 마지막이다 · 기준일 뒤의 종가를 섞지 않는다).
+    # 그래서 마지막 주의 월요일은 기준일보다 많게는 열흘 남짓 앞이다. 종전 문턱 7일을 14일로 넓힌다
+    if (기준일 - 끝).days >= 14:
         return False, "마지막 주 %s 가 기준일 %s 보다 %d일 이르다 — 옛 기준일 창" % (끝, 기준일, (기준일 - 끝).days)
     뒤 = 날들[-8:]
     if sum(1 for d in 뒤 if d.weekday() == 0) <= len(뒤) / 2:
@@ -101,27 +103,25 @@ def 캐시창(줄, 기준일, 창=None):
 
 
 def 야후주봉(티커, 기준일, 창=None):
-    끝 = datetime.datetime.combine(기준일 + datetime.timedelta(days=1), datetime.time())
-    시작 = 끝 - datetime.timedelta(days=365 * (창 or 창년) + 14)
-    u = ("https://query1.finance.yahoo.com/v8/finance/chart/%s?" % urllib.parse.quote(티커)
-         + urllib.parse.urlencode(dict(period1=int(시작.timestamp()), period2=int(끝.timestamp()),
-                                       interval="1wk", events="div,splits")))
-    d = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=머리), timeout=30).read().decode())
-    r = d["chart"]["result"][0]
-    ts = r["timestamp"]
-    지표 = r["indicators"]
-    수정 = (지표.get("adjclose") or [{}])[0].get("adjclose")
-    종가 = 지표["quote"][0]["close"]
-    값 = 수정 if (총수익 and 수정 and any(v is not None for v in 수정)) else 종가
-    통화 = r.get("meta", {}).get("currency")
-    줄 = []
-    for t, v in zip(ts, 값):
-        if v is None:
-            continue
-        d8 = time.strftime("%Y%m%d", time.gmtime(t))
-        if d8 <= 기준일.strftime("%Y%m%d"):
-            줄.append([d8, round(float(v), 6)])
-    return 줄, 통화, ("adjclose" if 값 is 수정 else "close")
+    # 2026-11-29 — 종전 창구(query1.finance.yahoo.com)는 robots.txt 가 자동 접근을 금지한다. 공식 창구(`시세창구.py` — Alpha Vantage)에서 받는다.
+    # 함수 이름은 부르는 쪽 때문에 그대로 둔다. 주 라벨은 종전처럼 그 주 월요일이다(캐시 판정 `캐시창` 이 본다).
+    # 지수는 무료 공식 창구가 없다 — S&P 500(^GSPC)은 그것을 따르는 상장지수펀드로 대신하고 그 사실을 통화 칸 곁에 적는다. 그 밖의 지수 · 미국 밖 종목은 받지 못한다.
+    import 시세창구 as _창                                       # noqa: PLC0415
+    시작 = 기준일 - datetime.timedelta(days=365 * (창 or 창년) + 14)
+    부, 까 = 시작.strftime("%Y%m%d"), 기준일.strftime("%Y%m%d")
+    받는 = 티커
+    if 티커.startswith("^"):
+        if 티커.upper() not in _창.지수대신:
+            raise _창.받기실패("지수 %s 를 주는 공식 창구가 없다" % 티커)
+        받는 = _창.지수대신[티커.upper()][0]
+    if 총수익:
+        rows, 꼴 = _창.미국주별총수익(받는, 부, 까), "adjclose"
+        rows = _창.주봉(rows, 라벨="월요일")
+    else:
+        주, _사건 = _창.미국주별(받는, 부, 까)                  # 무료 키의 일봉은 최근 100거래일뿐이라 주봉 계열을 받는다
+        rows, 꼴 = _창.주봉(주, 라벨="월요일"), "close"
+    줄 = [[d, round(float(c), 6)] for d, c in rows if d <= 까]
+    return 줄, "USD", 꼴
 
 
 def main():

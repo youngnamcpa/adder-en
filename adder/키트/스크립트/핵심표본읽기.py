@@ -85,7 +85,9 @@ def 구분표(h):
         for x in h:
             k = 열쇠(x)
             if k:
-                표.setdefault(k, {"구분": "핵심", "슬롯": (x.get("슬롯") if isinstance(x, dict) else "") or "",
+                # 2026-12-03 3차 4번 — 사슬이 편 목록(`_사슬명단_*.json`)은 줄마다 `구분` 을 단다. 있으면 그것을 쓰고, 없으면 종전처럼 핵심
+                g = x.get("구분") if isinstance(x, dict) and x.get("구분") in ("핵심", "예비", "운영동종전용") else "핵심"
+                표.setdefault(k, {"구분": g, "슬롯": (x.get("슬롯") if isinstance(x, dict) else "") or "",
                                 "목적": _목적(x), "시장": 시장(x) if isinstance(x, dict) else None,
                                 "행": x if isinstance(x, dict) else {"티커": k}})
         return 표
@@ -116,6 +118,14 @@ def 구분표(h):
             g = g if g in ("핵심", "예비", "운영동종전용") else "컷통과"
             표[k] = {"구분": g, "슬롯": (행.get("슬롯") or ""), "목적": _목적(행), "시장": 시장(행), "행": 행}
     return 표
+
+
+def 목록구분없음(h):
+    """목록 꼴인데 어느 줄에도 `구분`(핵심 · 예비 · 운영동종전용)이 없으면 True. 이때 구분표는 모든 줄을 핵심으로 센다(2026-12-03 3차 4번)."""
+    h = 목록꼴(h)
+    if not isinstance(h, list):
+        return False
+    return not any(isinstance(x, dict) and x.get("구분") in ("핵심", "예비", "운영동종전용") for x in h)
 
 
 def 명단(h, 구분들=("핵심", "예비"), 시장_=None):

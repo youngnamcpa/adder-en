@@ -57,7 +57,55 @@ from . import 등록, wacc as _wacc, 가치 as _가치  # noqa: E402
 # 따로 읽는다 — 직접 · 능력 경로의 기준일 판매량) / 실적 열: 성과급 지급률 510(인건비.py 가 실적 분해에 읽는다)
 기준일받는 = ({"%d" % (600 + 10 * s + 1) for s in (1, 2, 3, 4, 5)} | {"%d" % (669 + 2 * j) for j in range(1, 16)}
          | {"%d" % (1000 + 100 * s + j) for s in (1, 2, 3, 4, 5) for j in range(1, 16)})      # R1a(K2) — 라인 배분율(평가기준일 열의 기말 능력 몫)
-실적받는 = {"510"}
+실적받는 = {"510"} | {"%d" % (669 + 2 * j) for j in range(1, 16)}    # 2차 결함 32 — 라인 기말 생산능력의 실적 열(4번 230+j 에 보일 뿐 값에 닿지 않는다)
+실적받는 |= {"%d" % (668 + 2 * j) for j in range(1, 16)}            # 넥센 5차 결함 35. 라인 기간 평균 능력의 실적 열(4번 210+j 에 보일 뿐)
+
+
+# 넥센 5차 결함 23. 구조 조건이 맞을 때만 워크북 12번에 칸이 서는 한 값 가정 {번호: (구조가 칸을 세우나, 조건 글)}
+조건칸 = {"852": (lambda g: (((g.get("구조") or {}).get("환율") or {}).get("경로") or "없음") != "없음", "구조.환율.경로 ≠ 없음")}
+
+
+def _TV칸없는줄():
+    """넥센 5차 결함 23. 워크북 12번에 영구기간(TV) 칸이 없는 열별 가정 번호 {str}. 생성기 줄 명세(S12*.jsonl)의 적용열이 영구를
+    품지 않는 줄을 읽는다(되풀이 변수 s · k · j · p 를 펼친다). 명세를 못 읽으면 빈 모음(검사하지 않는다)."""
+    import glob as _glob
+    import json as _json
+    곳 = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))), "생성기", "줄명세")
+    낸 = set()
+    범위 = {"s": range(1, 6), "k": range(1, 8), "j": range(1, 16), "p": range(0, 10), "g": range(1, 10), "b": range(1, 16)}
+    for f in sorted(_glob.glob(_os.path.join(곳, "S12*.jsonl"))):
+        try:
+            줄들 = open(f, encoding="utf-8").read().split("\n")
+        except OSError:
+            continue
+        for 줄 in 줄들:
+            if '"적용열"' not in 줄 or not 줄.startswith('{"id": "S12R'):
+                continue
+            try:
+                d = _json.loads(줄)
+            except ValueError:
+                continue
+            열 = "%s" % d.get("적용열")
+            if "영구" in 열 or "TV" in 열:
+                continue
+            틀 = d["id"][4:]
+            변수 = d.get("되풀이") or []
+            변수 = [변수] if isinstance(변수, str) else 변수
+            if not 변수:
+                if 틀.isdigit():
+                    낸.add("%d" % int(틀))
+                continue
+            if len(변수) != 1 or 변수[0] not in 범위:
+                continue
+            v = 변수[0]
+            for x in 범위[v]:
+                try:
+                    번 = re.sub(r"\{([^{}]*)\}", lambda m: "%s" % eval(m.group(1), {}, {v: x}), 틀)
+                except Exception:          # noqa: BLE001
+                    break
+                if 번.isdigit():
+                    낸.add("%d" % int(번))
+    return 낸
 _re미사용줄 = re.compile(r"^(?:매출구분\s*(\d)|A-(\d{1,4}))$")
 # 붓기만 읽는 한 값 가정 — 연장 전 · 후 주당가치(12번 249 · 250. 14번의 도구 기입 칸이 서면 걷는다 — W6a)
 붓기시점번호 = (249, 250)
@@ -225,8 +273,11 @@ def _TV빈칸(가정, 구, 축):
             if not isinstance(v, dict):
                 continue
             if any(not _빈칸(v.get(c)) for c in 예) and _빈칸(v.get(TV)):
+                # 2026-12-03 에스원 9차 결함 7: 무엇을 넣는지 말한다(키 이름 · 값의 뜻 · 템플릿이 비워 둔 줄이면 미사용 목록)
                 줄.append("가정.%d.%s — TV 칸이 비었습니다(%s). 엔진은 영구기간 열에서 TV 칸을 곱하므로 빈칸이면 영구기간 값이 0 입니다 — "
-                         "정상 수준의 값을 적습니다(0 이 뜻이면 0)" % (n, 시, 까닭))
+                         "정상 수준의 값을 적습니다(0 이 뜻이면 0). 넣을 곳: 가정.%d.%s.%s(영구기간 값. 보통 마지막 예측 열 %s 의 값이나 정상 수준). "
+                         "템플릿이 이 줄을 다른 산식으로 두어 비워 둔 경우 산식을 바꿨다면 TV 키를 더하고 미사용에서 A-%03d 를 뺍니다"
+                         "(가정_스키마 「TV 칸이 필요한 줄과 없는 줄」)" % (n, 시, 까닭, n, 시, TV, 예[-1], n))
     return 줄
 
 
@@ -354,6 +405,7 @@ def 검증전부(가정, 엄격=False):
                and x.get("경로", "증가율") == "증가율" and x.get("단가경로") == "수렴"}
     예측만받는 = {"%s" % n for n in _가치.가정번호}            # 한시적 현금흐름의 금액 — 영구기간 열은 받지 않는다(끝나는 돈이다)
     영구안읽음 = 등록.영구안읽는전부()                          # S10-13 — 영구 칸을 엔진이 읽지 않는 줄(501) — 값을 적으면 경보
+    TV칸없음 = _TV칸없는줄() - 영구안읽음                       # 넥센 5차 결함 23. 워크북에 TV 칸이 없는 줄. 값을 적으면 오류(엔진 · 워크북이 갈린다)
     A = 가정.get("가정")
     if isinstance(A, dict):
         for r, 벌 in A.items():
@@ -389,6 +441,12 @@ def 검증전부(가정, 엄격=False):
                     e, w = _기간값오류("가정.%s.%s" % (r, 시), 벌[시], 축, 받는, 받는이름)
                     오류.extend(e)
                     경보.extend(w)
+                    if str(r) in TV칸없음 and isinstance(벌[시], dict) and not _빈칸(벌[시].get(축.ID[축.영구])):
+                        # 2026-12-03 에스원 9차 결함 7: 지울 키를 이름으로 말한다(앞 문장은 그대로 둔다)
+                        오류.append("가정.%s.%s 의 영구기간 칸(%s = %s)은 워크북 12번에 그 칸이 없습니다. 엔진 값과 워크북이 갈립니다(넥센 5차 결함 23). "
+                                   "TV 키를 지웁니다(영구기간은 그 줄의 규약대로 마지막 예측 열이나 영구성장률을 따릅니다). "
+                                   "지울 키: 가정.%s.%s.%s. 이 줄은 예측 열만 받습니다(가정_스키마 「TV 칸이 필요한 줄과 없는 줄」)"
+                                   % (r, 시, 축.ID[축.영구], 벌[시].get(축.ID[축.영구]), r, 시, 축.ID[축.영구]))
                     if str(r) in 영구안읽음 and isinstance(벌[시], dict) and 벌[시].get(축.ID[축.영구]) not in (None, 0, 0.0):
                         경보.append("가정.%s.%s 의 영구기간 칸(%s)은 엔진이 읽지 않습니다 — 영구기간 인원은 마지막 예측 열 그대로 평평합니다(워크북 12번에도 그 칸이 없다 — S10-13)"
                                    % (r, 시, 벌[시].get(축.ID[축.영구])))
@@ -420,6 +478,9 @@ def 검증전부(가정, 엄격=False):
         for r, 벌 in K.items():
             if str(r) not in 아는시점:
                 경보.append("시점가정 키 「%s」 는 이 판의 엔진이 읽는 한 값 가정 번호가 아닙니다 — 오타가 아닌지 보십시오" % r)
+            if str(r) in 조건칸 and not 조건칸[str(r)][0](가정) and not _빈칸(벌 if not isinstance(벌, dict) else next(iter(벌.values()), None)):
+                오류.append("시점가정.%s 은(는) %s 일 때만 워크북 12번에 칸이 섭니다. 지금 구조에는 칸이 없어 붓기가 「남음」 으로 버립니다"
+                           "(넥센 5차 결함 23). 키를 지우거나 구조를 고칩니다" % (r, 조건칸[str(r)][1]))
             if isinstance(벌, dict):
                 for 시 in 벌:
                     if 시 not in 시나리오목록 and 시 != 공통키:

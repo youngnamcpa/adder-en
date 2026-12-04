@@ -7,14 +7,18 @@
     python 스크립트/신호돌리기.py 가정.json --만 기저율,지속성     # 그 도구만(도구글 머리 · 산출 이름 어느 쪽이든)
     python 스크립트/신호돌리기.py 가정.json --건너뛰기 조합이례도 --받기   # 네트워크 도구(주석태그 · kam추출 …)까지
     python 스크립트/신호돌리기.py 가정.json --보기                # 돌리지 않고 차례 · 재료 판정만 찍는다
+    python 스크립트/신호돌리기.py 가정.json --단계 뒤,끝 --앞다시 동인그래프   # 회차실행의 뒤쪽 「신호」 단계 — 앞은 「신호앞」 단계가 이미 돌았다
 
-왜 — 도구 31종 가운데 10-23 회차에서 값이 흐른 것은 결합민감도 · 민감도격자 둘이었다. 단계 표는 집대성 문서에 있었지만 그 표대로 돌리는
+왜 — 도구 31종 가운데 10-23 회차에서 값이 흐른 것은 둘뿐이었다(결합민감도와, 지금은 걷은 민감도 격자). 단계 표는 집대성 문서에 있었지만 그 표대로 돌리는
   실행기가 없었고, 거친 바퀴의 통계범위(코호트 · 수축 · 국면 · 상태공간 · 계절추세 · 계수사전)와 기저율 자리는 그 산출이 **먼저** 있어야 실리는데
-  차례가 어긋났다. 이 실행기가 그 차례를 박는다 — 앞(관측 · 시계열 · 구조 · 패널) → [거친 바퀴] → 뒤(정보가치 · 결합민감도 · 민감도격자 · 닫힘검사) → 끝(변수카드).
+  차례가 어긋났다. 이 실행기가 그 차례를 박는다 — 앞(관측 · 시계열 · 구조 · 패널) → [거친 바퀴] → 뒤(정보가치 · 결합민감도 · 닫힘검사) → 끝(변수카드).
 무엇을 하나 — 도구마다 ① 재료 판정(「패널」 = 공용 패널이 이 가정의 국가에 있음 · 「파일:…」 = `_raw` 에 있음) — 없으면 건너뛰고 까닭을 적는다 ·
   ② 네트워크 도구는 `--받기` 일 때만 · 가정 밖 인자가 있어야 하는 도구는 건너뛴다 ③ `python -X utf8 -B 도구.py …` 를 돌려 rc 를 판정한다 —
   0 돎 · 1 돎(경보) · 2 건너뜀(그 도구가 입력이 없다고 했다 — 마지막 줄이 까닭) · 그 밖 실패 ④ `_raw/신호돌리기.json` 에 요약을 쓴다.
-값을 정하지 않는다 — 도구가 낸 신호 · 근거범위 · 제안은 거친 바퀴 · 자체검사 51 · 모순장부 M-10 · 변수카드 · 레터 · 워크북이 읽는다.
+값을 정하지 않는다 — 도구가 낸 신호 · 근거범위 · 제안은 거친 바퀴 · 자체검사 51 · 모순장부 M-10 · 변수카드 · 워크북이 읽는다.
+나눠 돌기(2026-11-30) — 회차실행은 앞 단계를 거친 바퀴 · 자체검사 · 모순장부보다 먼저(「신호앞」), 뒤 · 끝 단계를 거친 바퀴 뒤(「신호」)에 따로 부른다.
+  `--단계` 는 쉼표로 여럿을 받고(「뒤,끝」), 앞을 고르지 않은 실행은 지난 요약의 앞 단계 줄을 「이월」 표시로 이어 적는다(요약 한 파일에 한 회차가 다 보이게).
+  `--앞다시` 는 거친 바퀴 산출을 거꾸로 읽는 앞 도구(동인그래프 — 민감도 붙이기)를 뒤 단계 앞에서 한 번 더 돌린다.
 회사 · 업종 이름이 이 도구에 없다. 종료 코드 — 0(실패 0) · 1(실패 있음) · 2 입력 오류.
 """
 from __future__ import annotations
@@ -41,6 +45,21 @@ import 신호파일                                       # noqa: E402
 
 형식 = "신호돌리기 1"
 단계차례 = ("앞", "뒤", "끝")
+
+
+def 고른단계(글):
+    """`--단계` 글 → 고른 단계 튜플(단계차례 차례). 「전부」 또는 쉼표로 이은 앞 · 뒤 · 끝. 모르는 이름은 ValueError."""
+    낱 = [x.strip() for x in (글 or "전부").split(",") if x.strip()]
+    if not 낱 or "전부" in 낱:
+        return 단계차례
+    모름 = [x for x in 낱 if x not in 단계차례]
+    if 모름:
+        raise ValueError("--단계 는 전부 또는 쉼표로 이은 %s — 모르는 이름: %s" % (" · ".join(단계차례), " · ".join(모름)))
+    return tuple(d for d in 단계차례 if d in 낱)
+
+
+def _이름들(글):
+    return {x.strip() for x in (글 or "").split(",") if x.strip()}
 
 
 def _해시(p):
@@ -96,13 +115,13 @@ def 재료판정(x, raw, 패널, 가정=None):
     return True, ""
 
 
-def 계획(단, 가정, 가정경로, a, 고른=None, 패널=None):
+def 계획(단, 가정, 가정경로, a, 고른=None, 패널=None, 만=None):
     """→ ([{도구 줄 + 판정}], 패널) — 고른 단계의 도구를 차례대로. 재료는 부를 때마다 다시 본다(앞 단계 · 거친 바퀴가 방금 쓴 산출)."""
     raw = os.path.join(os.path.dirname(os.path.abspath(가정경로)), "_raw")
     패널 = 패널 or 패널있음(가정)
-    만 = {s.strip() for s in (a.만 or "").split(",") if s.strip()}
-    뺄 = {s.strip() for s in (a.건너뛰기 or "").split(",") if s.strip()}
-    고른 = 고른 or (단계차례 if a.단계 == "전부" else (a.단계,))
+    만 = 만 if 만 is not None else _이름들(a.만)
+    뺄 = _이름들(a.건너뛰기)
+    고른 = 고른 or 고른단계(a.단계)
     줄들 = sorted([x for x in 단["도구"] if x.get("단계") in 고른 and x.get("명령")],
                 key=lambda x: (단계차례.index(x["단계"]), x.get("차례", 0)))
     낸 = []
@@ -169,19 +188,28 @@ def 실행(가정경로, a):
     단 = 신호파일.단계읽기()
     raw = os.path.join(os.path.dirname(os.path.abspath(가정경로)), "_raw")
     os.makedirs(raw, exist_ok=True)
-    고른 = 단계차례 if a.단계 == "전부" else (a.단계,)
+    고른 = 고른단계(a.단계)
     계, 패널 = 계획(단, 가정, 가정경로, a, 고른)
+    이월 = [] if ("앞" in 고른 or a.만) else 앞이월(a.낼 or os.path.join(raw, "신호돌리기.json"), 가정경로)
     결과 = {"형식": 형식, "만든날": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "가정": os.path.abspath(가정경로),
           "가정해시": _해시(가정경로), "단계": a.단계, "받기": bool(a.받기), "패널": {"있음": 패널[0], "글": 패널[1]}, "도구": [], "거친바퀴": None, "신호": []}
     if a.보기:
-        결과["도구"] = 계
+        결과["도구"] = 이월 + 계
         return 결과
+    결과["도구"].extend(이월)
     for 한 in [x for x in 계 if x["단계"] == "앞"]:
         결과["도구"].append(하나(한, a.시간) if 한["판정"] == "돌림" else 한)
-    if a.거친바퀴 and a.단계 in ("전부", "앞", "뒤"):
+    if a.거친바퀴 and ("앞" in 고른 or "뒤" in 고른):
         명 = [("%s" % c).replace("{가정}", os.path.abspath(가정경로)).replace("{raw}", raw) for c in 단["거친바퀴"]["명령"]]
         결과["거친바퀴"] = 하나({"이름": "거친바퀴", "도구글": "거친바퀴.py", "단계": "거친바퀴", "산출": "거친바퀴.json", "명령": 명}, a.시간)
     뒤고른 = tuple(d for d in ("뒤", "끝") if d in 고른)
+    다시 = _이름들(getattr(a, "앞다시", None))
+    if 다시 and 뒤고른 and ("앞" not in 고른 or 결과["거친바퀴"]):   # 거친 바퀴 산출을 거꾸로 읽는 앞 도구 — 거친 바퀴가 이 도구 뒤에 돌았을 때만 다시
+        계1, _ = 계획(단, 가정, 가정경로, a, ("앞",), 패널, 만=다시)
+        for 한 in 계1:
+            한["다시"] = "거친 바퀴 뒤"
+            결과["도구"] = [x for x in 결과["도구"] if not (x.get("이월") and x["이름"] == 한["이름"])]
+            결과["도구"].append(하나(한, a.시간) if 한["판정"] == "돌림" else 한)
     if 뒤고른:                                        # 앞 단계 · 거친 바퀴가 쓴 산출로 재료를 다시 본다
         계2, _ = 계획(단, 가정, 가정경로, a, 뒤고른, 패널)
         for 한 in 계2:
@@ -193,7 +221,7 @@ def 실행(가정경로, a):
         if 한["판정"].startswith("돎") and not 한["산출있음"]:
             한["판정"] = "실패"
             한["까닭"] = "rc %s 인데 산출 파일이 없다" % 한.get("rc")
-        elif 한["판정"].startswith("돎") and 한["산출"] in 신호파일.엔진값파일:
+        elif 한["판정"].startswith("돎") and 한["산출"] in 신호파일.엔진값파일 and not 한.get("이월"):   # 이월 줄은 그 실행이 찍은 값 해시를 둔다
             신호파일.값해시찍기(p, 가정경로)          # G2 — 원고 넣기처럼 글만 바뀐 가정이 이 신호를 낡게 하지 않게(자체검사 51 이 값 해시로 본다)
     for 한 in 결과["도구"]:
         if 한["판정"] == "실패":
@@ -201,6 +229,22 @@ def 실행(가정경로, a):
                              "글": "%s 가 돌다 멈췄다 — %s. 그 도구의 신호 없이 진행된다(다시 돌린다)" % (한["도구글"], 한.get("까닭")), "등급": "참고"})
     결과["요약"] = {k: sum(1 for x in 결과["도구"] if x["판정"] == k) for k in ("돎", "돎(경보)", "건너뜀", "실패")}
     return 결과
+
+
+def 앞이월(요약경로, 가정경로):
+    """앞 단계를 고르지 않은 실행 — 지난 요약(같은 가정)의 앞 단계 줄을 「이월」(그 실행의 만든날) 표시로 돌려준다. 없으면 []."""
+    try:
+        with io.open(요약경로, encoding="utf-8") as f:
+            옛 = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(옛, dict) or os.path.normcase(옛.get("가정") or "") != os.path.normcase(os.path.abspath(가정경로)):
+        return []
+    낸 = []
+    for x in 옛.get("도구") or []:
+        if isinstance(x, dict) and x.get("단계") == "앞" and x.get("판정") and x.get("산출"):
+            낸.append(dict(x, 이월=x.get("이월") or 옛.get("만든날") or "지난 실행"))
+    return 낸
 
 
 def 쓰기(결과, 가정경로, 낼=None):
@@ -215,11 +259,11 @@ def 표찍기(결과):
     print("신호돌리기 — 단계 %s · 패널 %s%s" % (결과["단계"], "있음" if 결과["패널"]["있음"] else "없음", "" if 결과["패널"]["있음"] else "(%s)" % 결과["패널"]["글"]))
     줄들 = list(결과["도구"])
     if 결과.get("거친바퀴"):
-        i = next((k for k, x in enumerate(줄들) if x["단계"] != "앞"), len(줄들))
+        i = next((k for k, x in enumerate(줄들) if x["단계"] != "앞" or (x.get("다시") and not x.get("이월"))), len(줄들))
         줄들.insert(i, 결과["거친바퀴"])
     for x in 줄들:
         print("  %-4s %-16s %-8s %6s  %s" % (x["단계"][:4], x["이름"][:16], x["판정"], ("%.1f초" % x["초"]) if x.get("초") is not None else "",
-                                           (x.get("까닭") or x.get("끝줄") or "")[:110]))
+                                           (("(이월 %s) " % x["이월"]) if x.get("이월") else "") + (x.get("까닭") or x.get("끝줄") or "")[:110]))
     if 결과.get("요약"):
         print("  요약 — %s" % " · ".join("%s %d" % kv for kv in 결과["요약"].items()))
 
@@ -227,7 +271,8 @@ def 표찍기(결과):
 def main(argv=None):
     ap = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n")[0])
     ap.add_argument("가정")
-    ap.add_argument("--단계", default="전부", choices=("전부", "앞", "뒤", "끝"))
+    ap.add_argument("--단계", default="전부", help="전부 | 앞 | 뒤 | 끝 — 쉼표로 여럿(뒤,끝)")
+    ap.add_argument("--앞다시", help="쉼표로 — 뒤 단계 앞에서 한 번 더 돌릴 앞 도구(거친 바퀴 산출을 읽는 도구 · 앞을 고르지 않았거나 --거친바퀴 가 돈 실행에서만)")
     ap.add_argument("--만", help="쉼표로 — 이 도구만(산출 이름 · 도구 이름)")
     ap.add_argument("--건너뛰기", help="쉼표로 — 이 도구는 건너뛴다")
     ap.add_argument("--받기", action="store_true", help="네트워크 도구까지(주석태그 · kam추출 …)")
@@ -238,6 +283,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if not os.path.exists(a.가정):
         print("가정 파일이 없다: %s" % a.가정)
+        return 입력오류
+    try:
+        고른단계(a.단계)
+    except ValueError as e:
+        print("입력 오류 — %s" % e)
         return 입력오류
     try:
         결과 = 실행(a.가정, a)

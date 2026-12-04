@@ -156,9 +156,14 @@ def 표본펼치기(j):
             if 키 in 본:
                 continue
             본.add(키)
+            # 2026-12-03 대한유화 8차 11번: 사슬이 넘기는 운영 명단(`_운영명단_*.json`)은 목록이라 묶음이 「명단」 이 되어 예비도 핵심으로 찍혔다.
+            # 행에 C1 의 `구분`(핵심 · 예비 · 운영동종전용)이 있으면 그 묶음을 쓴다
+            _구 = str(x.get("구분") or "").replace(" ", "")
+            _묶 = 묶음 if 묶음 != "명단" else ({"핵심": "핵심", "예비": "예비", "운영동종전용": "운영동종전용", "운영동종_전용": "운영동종전용",
+                                              "운영전용": "운영동종전용"}.get(_구) or 묶음)
             out.append({"이름": x.get("회사명") or x.get("이름") or x.get("name") or 코드, "코드": 코드,
                         "고유번호": str(x.get("고유번호") or "").zfill(8) if x.get("고유번호") else "",
-                        "cik": x.get("cik"), "시장": 시장, "목적": 목적읽기(x), "묶음": 묶음,
+                        "cik": x.get("cik"), "시장": 시장, "목적": 목적읽기(x), "묶음": _묶,
                         "핵심값": x.get("핵심") if isinstance(x.get("핵심"), bool) else None})
     return out, 메타
 
@@ -213,7 +218,13 @@ def 운영표본(회사들):
                "ifrs-full_TradeAndOtherCurrentPayables"], r"^(유동)?매입채무(및기타(유동)?채무)?$", ("BS",)),
 }
 _비유동 = re.compile(r"(Noncurrent|NonCurrent|LongTerm)")
+# 2026-12-03 제일기획 11차 10번. 국내 경로도 「매입채무및기타채무」 · 「매출채권및기타채권」 같은 넓은 줄을 매입채무 · 매출채권으로 읽는다.
+# 미지급금 · 미지급비용 · 미수금이 섞여 회전일수가 몇 배로 부풀 수 있다(대상 92일 대 동종 358~369일). 줄 이름으로 넓은 정의를 알아보고 주의에 남긴다
+국내넓은줄 = {"매입채무": re.compile(r"기타\s*(유동\s*)?채무"), "매출채권": re.compile(r"기타\s*(유동\s*)?채권")}
 선수패턴 = re.compile(r"^(유동)?(선수금|선수수익|계약부채)$")
+# 「유형자산의 취득」 합계 줄이 없는 회사의 자산군별 취득 줄(현금흐름표 투자활동). 띄어쓰기를 지운 이름에 맞춘다
+유형구성패턴 = re.compile(r"^(토지|건물|구축물|기계장치|건설중인자산|차량운반구|공구와기구|공기구비품|집기비품|비품|선박|시설장치|"
+                     r"리스기계장치|기타(의)?유형자산)(의)?취득$")
 성격패턴 = {"인건비": re.compile(r"(종업원급여|인건비|^급여$|급여및)"), "지급수수료": re.compile(r"지급수수료"),
           "감가상각비": re.compile(r"(감가상각비|상각비)"), "광고선전비": re.compile(r"(광고선전비|마케팅비|판매촉진비)")}
 _칸 = (("thstrm_amount", 0), ("frmtrm_amount", 1), ("bfefrmtrm_amount", 2))
@@ -261,6 +272,27 @@ def 국내뽑기(j):
                 if 재료 == "CAPEX":
                     v = abs(v)
                 해[y0 - k][재료] = (v, "%s %s(%s)" % (r.get("sj_div"), r.get("account_nm"), aid or "-"))
+    # 2026-12-03 아세아시멘트 2차 13번 — 「유형자산의 취득」 한 줄 없이 자산군별(토지 · 건물 · 기계장치 · 건설중인자산 · 기타유형자산)로만
+    # 적는 회사(성신양회, 삼호개발)는 CAPEX 가 비었다. 합계 줄이 없을 때만 자산군 줄을 더한다(겹쳐 세지 않게). 무형자산이 섞인 줄은 넣지 않는다
+    if not any("CAPEX" in 해[y] for y in 해):
+        구성 = []
+        for r in rows:
+            if (r.get("sj_div") or "").strip() != "CF":
+                continue
+            nm = (r.get("account_nm") or "").replace(" ", "").strip()
+            if 유형구성패턴.search(nm) and "무형" not in nm and not _비유동.search(r.get("account_id") or ""):
+                구성.append(r)
+        본구성 = set()
+        for r in 구성:
+            nm = (r.get("account_nm") or "").replace(" ", "")
+            for 칸, k in _칸:
+                v = _원(r.get(칸))
+                if not v or (nm, k) in 본구성:
+                    continue
+                본구성.add((nm, k))
+                옛 = 해[y0 - k].get("CAPEX")
+                해[y0 - k]["CAPEX"] = ((옛[0] if 옛 else 0) + abs(v),
+                                     ((옛[1] + " + ") if 옛 else "CF 자산군 줄 합(유형자산의 취득 줄 없음): ") + r.get("account_nm"))
     # 선수금 · 계약부채 — 유동의 서로 다른 줄을 더한다
     본 = set()
     for r in rows:
@@ -290,10 +322,15 @@ def 국내뽑기(j):
 
 
 class 국내창구:
-    def __init__(self, 뿌리, 캐시만):
+    def __init__(self, 뿌리, 캐시만, 원문캐시만=None, 캐시만까닭="--캐시만", 대상=False):
         self.캐시 = os.path.join(뿌리, "_raw", "peers", "fs")
         self.뿌리 = 뿌리
         self.캐시만 = 캐시만
+        # 2026-12-03 4차 결함 6: 대상 창구는 --대상받기 없이 캐시만 읽는데, 원문 D&A 사유 글이 넘기지도 않은 「--캐시만」 을 적었다.
+        # 원문 받기 허용은 따로 두고(원문캐시만), 캐시만인 까닭을 실제대로 적는다. 대상은 회차 _raw/사업YYYY 의 원문을 먼저 다시 쓴다
+        self.원문캐시만 = 캐시만 if 원문캐시만 is None else 원문캐시만
+        self.캐시만까닭 = 캐시만까닭
+        self.대상 = 대상
         self.센 = {"캐시": 0, "신규": 0, "실패": 0}
         self._fs = None
         self._고유 = None
@@ -430,7 +467,55 @@ class 국내창구:
                 출처.append("DART fnlttSinglAcntAll %s 11011 %s" % (Y - 3, 구분2))
                 if 구분2 != 구분:
                     출처.append("※ 앞 보고서는 %s — 연결 · 별도가 섞임" % 구분2)
+        빈해 = [y for y in 해 if "감가상각비" not in 해[y]]
+        if 빈해:
+            글 = self.주석DA(해, 빈해, str(j["list"][0].get("rcept_no") or ""), Y, 구분)
+            if 글:
+                출처.append(글)
         return 해, 성격, 구분, 출처, ""
+
+    def 주석DA(self, 해, 빈해, 접수, Y, 구분):
+        """2026-12-03 3차 회차(2차 13 잔여). API 현금흐름표에 감가상각비 줄이 없는 해만 원문 주석 표로 채운다.
+        가장 최근 사업보고서 원문 1건(document.xml)에서 당기 · 전기 두 해를 읽는다. D&A = 감가상각비 + 무형자산상각비
+        (CF 조정 줄이 한 줄로 묶였으면 그 줄). 원문은 `_raw/peers/원문/<접수번호>/` 에 두고 다시 쓴다. 키 · 네트워크가 없으면 빈칸 그대로 둔다."""
+        if not 접수:
+            return None
+        try:
+            import dart_원천                                    # noqa: PLC0415
+        except Exception as e:                                  # noqa: BLE001
+            return "원문 주석 D&A: dart_원천 을 못 읽음(%s)" % type(e).__name__
+        import glob                                            # noqa: PLC0415
+        낼곳 = os.path.join(self.뿌리, "_raw", "peers", "원문", 접수)
+        회차 = os.path.join(self.뿌리, "_raw", "사업%d" % Y)       # A 갈래가 받아 둔 사업보고서 원문(대상회사)
+        길 = sorted(glob.glob(os.path.join(회차, "%s*.xml" % 접수)))
+        how = "회차 원문 _raw/사업%d" % Y if 길 else ""
+        if not 길 and self.대상:
+            본문 = sorted(glob.glob(os.path.join(회차, "[0-9]" * 14 + ".xml")))
+            if 본문:
+                길 = 본문[-1:] + sorted(glob.glob(os.path.join(회차, os.path.basename(본문[-1])[:14] + "_*.xml")))
+                how = "회차 원문 _raw/사업%d(접수 %s, API 접수 %s 와 다름)" % (Y, os.path.basename(본문[-1])[:14], 접수)
+        if 길:
+            pass
+        elif self.원문캐시만:
+            길 = sorted(glob.glob(os.path.join(낼곳, "%s*.xml" % 접수)))
+            how = "캐시" if 길 else "원문 캐시 없음(%s)" % self.캐시만까닭
+        else:
+            길, how = dart_원천.원문받기(접수, 낼곳)
+            if how == "신규":
+                self.센["신규"] += 1
+                time.sleep(0.6)
+        if not 길:
+            return "원문 주석 D&A: 받지 못함(%s). 감가상각비 빈 해 %s 는 확인 불가로 둔다" % (how, " · ".join(map(str, sorted(빈해))))
+        r = dart_원천.주석상각(길, 별도=(구분 == "OFS"), 회계연도=Y)
+        채운 = []
+        for y in sorted(빈해):
+            da = (r.get(y) or {}).get("D&A")
+            if not da:
+                continue
+            해[y]["감가상각비"] = (da["값"], "[원문 주석] %s(D&A = %s)" % (da["출처"], da["구성"]))
+            채운.append(y)
+        return "원문 주석 D&A: 사업보고서 원문 %s(%s). 채운 해 %s / 빈 해 %s" % (
+            접수, how, " · ".join(map(str, 채운)) or "없음", " · ".join(map(str, sorted(set(빈해) - set(채운)))) or "없음")
 
 
 # ══════════════════════════════════════ 미국 (SEC companyfacts) ══════════════════════════════════════
@@ -666,7 +751,8 @@ def 한해지표(m, 단일, 미미문턱):
     else:
         놓기("매출대비CAPEX", _비(capex, 매출), "유형자산 취득 줄 없음")
         놓기("CAPEX대비상각", _비(capex, g.get("감가상각비")),
-             "감가상각비 없음(현금흐름표에 따로 없음 — 주석)" if _수(capex) else "유형자산 취득 줄 없음")
+             "감가상각비 없음(현금흐름표 본문에 감가상각비 줄이 없고, 원문 주석 길은 가장 최근 사업보고서의 당기 · 전기 두 해만 채운다. "
+             "그 앞 해이거나 원문을 받지 못한 해)" if _수(capex) else "유형자산 취득 줄 없음")
         유형 = g.get("유형자산")
         if _수(유형) and 유형 == 0:
             놓기("매출대비유형자산", None, "유형자산 0", 해당없음)
@@ -817,6 +903,17 @@ def 한회사(c, 창구, 기준일, 해수, 창, 정상방식, 미미문턱):
     지표, 지사유, 연도별, 참고, 주의, 창라벨, _ = 회사지표(해, 성격, 창, 정상방식, 미미문턱)
     재, 근, 보 = 재료표(해)
     out["주의"] += 주의
+    if c["시장"] == "KR":
+        넓 = {}
+        for 라벨, 칸 in (근 or {}).items():
+            for 재료, 식 in 국내넓은줄.items():
+                g = (칸 or {}).get(재료)
+                if isinstance(g, str) and 식.search(g):
+                    넓.setdefault(재료, []).append(라벨)
+        if 넓:
+            out["넓은정의"] = 넓
+            out["주의"] += ["%s: %s이 섞인 넓은 줄로 잼(%s). 회전일수가 좁은 정의보다 클 수 있음" % (재료, "기타채무" if 재료 == "매입채무" else "기타채권", "·".join(해들))
+                           for 재료, 해들 in 넓.items()]
     if len(해) < 창:
         out["주의"].append("관측창 %d해 중 %d해만 있음" % (창, len(해)))
     out.update({"status": "완료", "관측창": "%s~%s" % (창라벨[0], 창라벨[-1]), "재료": 재, "재료근거": 근, "재료보조": 보,
@@ -930,10 +1027,12 @@ def main(argv=None):
     print("운영 지표 — %s · %d곳 · 기준일 %s · 관측창 %d해(재료 %d해) · %s"
           % (a.표본, len(표본), 기준일, a.창, 해수, "캐시만" if a.캐시만 else "캐시 우선"))
     결과 = [한회사(c, 창구, 기준일, 해수, a.창, a.정상, a.미미문턱) for c in 표본]
-    대상 = None
+    대상, 대상창구 = None, None
     if a.대상:
         d = 대상읽기(a.대상, "US" if a.미국 else None)
-        대상창구 = {"KR": 국내창구(뿌리, a.캐시만 or not a.대상받기), "US": 미국창구(뿌리, a.캐시만 or not a.대상받기)}
+        # 대상 재무(API)는 A 갈래 소유라 --대상받기 없이는 캐시만 읽는다. 원문 D&A 는 회차 _raw/사업YYYY 를 먼저 쓰고, 없으면 --캐시만 이 아닐 때 받는다
+        대상창구 = {"KR": 국내창구(뿌리, a.캐시만 or not a.대상받기, 원문캐시만=a.캐시만, 대상=True),
+                 "US": 미국창구(뿌리, a.캐시만 or not a.대상받기)}
         대상 = 한회사(d, 대상창구, 기준일, 해수, a.창, a.정상, a.미미문턱)
         if 대상["status"] != "완료" and not a.대상받기:
             대상["사유"] += " — 대상회사 재무는 A 갈래의 소유라 받지 않음(필요하면 --대상받기)"
@@ -957,6 +1056,15 @@ def main(argv=None):
             "%s %s" % (c["이름"], c["관측창"]) for c in 완료))
     출처 = "_raw/peers/운영지표_%s.json" % a.표본
     status = "완료" if len(완료) == len(결과) else ("부분" if 완료 else "실패")
+    # 2026-12-03 제일기획 11차 10번. 대상과 동종의 매입채무 · 매출채권 정의(넓은 줄 여부)가 갈리면 회전일수를 견줄 때 주의를 세운다
+    if 대상 and 대상.get("status") == "완료":
+        for 재료 in 국내넓은줄:
+            대넓 = 재료 in (대상.get("넓은정의") or {})
+            다른 = [c["이름"] for c in 완료 if c.get("시장") == "KR" and (재료 in (c.get("넓은정의") or {})) != 대넓]
+            if 다른:
+                주의.append("%s 정의가 대상과 다름: 대상은 %s, 동종 %d곳(%s)은 %s. %s회전일수를 그대로 견주지 않는다"
+                          % (재료, "넓은 줄(기타 포함)" if 대넓 else "좁은 줄", len(다른), " · ".join(다른),
+                             "좁은 줄" if 대넓 else "넓은 줄(기타 포함)", 재료))
     if 메타.get("B1도착") is False:
         주의.append("핵심표본 B1도착=false — B1 뒤 보강 통지로 표본이 바뀔 수 있음(바뀌면 다시 돌린다)")
     산출 = {"표본": a.표본, "기준일": 기준일.isoformat(), "관측창": "%s~%s" % (시작, 끝),
@@ -965,8 +1073,8 @@ def main(argv=None):
           "사유": "" if status == "완료" else "재료를 못 읽은 회사 %d곳" % (len(결과) - len(완료)),
           "도구판": "도구", "도구": "peer_운영지표.py",
           "예산실측": {"분": round((time.time() - t0) / 60, 2),
-                    "문서": sum(x.센["신규"] for x in 창구.values()),
-                    "캐시적중": sum(x.센["캐시"] for x in 창구.values()),
+                    "문서": sum(x.센["신규"] for x in 창구.values()) + sum(x.센["신규"] for x in (대상창구 or {}).values()),
+                    "캐시적중": sum(x.센["캐시"] for x in 창구.values()) + sum(x.센["캐시"] for x in (대상창구 or {}).values()),
                     "출처종류": sorted({"DART fnlttSinglAcntAll(사업보고서)" if c["시장"] == "KR" else "SEC companyfacts"
                                     for c in 결과})},
           "명단": os.path.relpath(p, 뿌리) if p.startswith(뿌리) else p, "표본판": 메타,

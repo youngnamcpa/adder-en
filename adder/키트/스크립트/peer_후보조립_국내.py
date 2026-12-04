@@ -25,6 +25,8 @@
 
 **컷은 싼 층 재료만으로 한다(스킬 C1).** 시가총액은 여기 없다 — CP1(`peer_규모대_국내.py`)의 일이다.
     목적·지분  이름에 「홀딩스」 또는 업종에 「지주」 → 지주회사 제외. `--지분` 의 `제외: true` → 하드 제외
+               대상 원문의 최대주주 표 · 계열회사 현황(상세) 표에서 읽은 상장 모회사 · 계열회사는 설정 「원문지분관계」 대로 제외하거나 표시
+               (2026-12-03 넥센 6차 11번 · `--지분` 이 먼저 · `--원문지분 끔` 으로 끈다)
     사업 단계  코넥스 제외 · 상장일이 (기준일 − `--상장경과년`) 뒤면 제외
     확인 불가  싼 층 행 없음 / 매출 칸 빈칸 → 「확인 불가」 — **매출 없음과 가른다**(스코넥 실측)
     사업 단계  매출 ≤ 0 → 「매출 없음」
@@ -111,6 +113,30 @@ def _json인자(v):
     return json.loads(v)
 
 
+def 지주업종설정():
+    """`유사기업_사업확인설정.json` 「지주업종」(판단값): 후보의 등록 업종 · 산업분류가 지주 · 금융이면 목적·지분으로 뺀다.
+    (2026-12-03 넥센타이어 5차 4번: 효성(지주)이 KIND 업종 「기타 금융업」 이라 이름 · 「지주」 낱말 규칙에 걸리지 않고 경로 ② 로 들어왔다)."""
+    기 = {"업종낱말": ["지주"], "분류접두": []}
+    q = os.path.join(os.path.dirname(os.path.abspath(__file__)), "유사기업_사업확인설정.json")
+    try:
+        v = (json.load(io.open(q, encoding="utf-8")).get("지주업종") or {}).get("값") or {}
+        return {"업종낱말": list(v.get("업종낱말") or 기["업종낱말"]), "분류접두": list(v.get("분류접두") or [])}
+    except (OSError, ValueError, AttributeError):
+        return 기
+
+
+def 지주업종인가(업종, 분류, 설=None):
+    """반환: 걸린 까닭 글 또는 None. 업종 글에 낱말이 들었거나 산업분류 코드가 접두로 시작하면."""
+    설 = 설 or 지주업종설정()
+    for w in 설["업종낱말"]:
+        if w and w in (업종 or ""):
+            return "등록 업종 「%s」" % 업종
+    for x in 설["분류접두"]:
+        if x and (분류 or "").startswith(x):
+            return "산업분류 %s" % 분류
+    return None
+
+
 def 분류코드(행):
     return ((행 or {}).get("산업분류코드") or (행 or {}).get("induty_code") or "").strip()
 
@@ -140,7 +166,7 @@ def 키워드맞나(글, 키워드들, 방식="낱말"):
 # 2026-10-24 W17 — 업종을 가리지 않는 일반 낱말. 경로 ② 가 이 낱말로만 걸렸고 업종 대분류가 대상과 다르면 후보로 넣지 않는다
 # (알테오젠 조사 — 「플랫폼 · 라이선스」 가 소프트웨어 · 콘텐츠 21곳을 끌어와 업종제안까지 오탐)
 일반낱말 = {"플랫폼", "솔루션", "서비스", "라이선스", "라이센스", "시스템", "기술", "제품", "부품", "소재", "장비", "콘텐츠", "컨텐츠",
-         "소프트웨어", "사업", "제조", "판매", "개발", "유통", "모듈"}
+         "소프트웨어", "사업", "제조", "판매", "개발", "유통", "모듈", "도매"}
 
 
 def 모호낱말(k):
@@ -153,6 +179,47 @@ def 모호낱말(k):
 def 맞은키워드(글, 키워드들, 방식="낱말"):
     """그 글에 걸린 경로 ② 키워드들."""
     return [k for k in 키워드들 if 키워드맞나(글, [k], 방식)]
+
+
+def 관련도설정():
+    """`유사기업_사업확인설정.json` 「관련도」(판단값) 돌려주는 것: {"경로①": 수, "쓴다": 참거짓}."""
+    기 = {"경로①": 1.0, "쓴다": True}
+    q = os.path.join(os.path.dirname(os.path.abspath(__file__)), "유사기업_사업확인설정.json")
+    try:
+        v = (json.load(io.open(q, encoding="utf-8")).get("관련도") or {}).get("값") or {}
+        return dict(기, **{k: v[k] for k in 기 if k in v})
+    except (OSError, ValueError, AttributeError):
+        return 기
+
+
+def 관련도매기기(행들, 슬롯들, 방식="낱말", 설=None):
+    """후보 행(사업한줄 또는 주요제품 · 경로)마다 사업 관련도(2026-12-03 대한유화 7차 14번). 슬롯들 = [(이름, 비중, [낱말…])].
+    관련도 = max(슬롯 비중 × (맞은 사업 낱말마다 1 ÷ 그 낱말에 걸린 행 수 + 경로 ① 이면 설정 「경로①」)). 모호 낱말은 세지 않는다.
+    돌려주는 것: {종목코드: {"점": 수, "낱말": [...], "슬롯": 이름}}. 행 차례를 바꾸지 않는다(부르는 쪽이 고른다)."""
+    설 = 설 or 관련도설정()
+    def 글(r):
+        return "%s" % (r.get("사업한줄") or r.get("주요제품") or "")
+    낱말수 = {}
+    for r in 행들:
+        for _n, _w, kw in 슬롯들:
+            for k in 맞은키워드(글(r), kw, 방식):
+                낱말수[k] = 낱말수.get(k, 0) + 1
+    낸 = {}
+    for r in 행들:
+        c = r.get("종목코드")
+        if not c:
+            continue
+        분 = 설["경로①"] if "①" in "%s" % (r.get("경로") or "") else 0.0
+        제슬롯 = 슬롯맨이름(r.get("슬롯") or "")
+        best = {"점": 0.0, "낱말": [], "슬롯": None}
+        for 이름, w, kw in 슬롯들:
+            맞 = [k for k in 맞은키워드(글(r), kw, 방식) if not 모호낱말(k)]
+            제것 = bool(맞) or len(슬롯들) == 1 or (제슬롯 and 제슬롯 == 슬롯맨이름(이름 or ""))     # 업종 분류 일치는 그 행의 슬롯 몫
+            점 = (w or 0) * (sum(1.0 / 낱말수[k] for k in 맞) + (분 if 제것 else 0.0))
+            if 점 > best["점"]:
+                best = {"점": round(점, 4), "낱말": 맞, "슬롯": 이름}
+        낸[c] = best
+    return 낸
 
 
 _예전상장캐시 = {}
@@ -207,6 +274,122 @@ def 대상상장종속(폴더):
         if c.isdigit():
             낸[c.zfill(6)] = 회.get("이름") or ""
     return 낸
+
+
+def 원문지분설정():
+    """`유사기업_사업확인설정.json` 「원문지분관계」(판단값): 원문에서 읽은 모회사 · 계열회사를 뺄지(「제외」) 적기만 할지(「표시」)."""
+    기 = {"모회사": "제외", "계열회사": "제외"}
+    q = os.path.join(os.path.dirname(os.path.abspath(__file__)), "유사기업_사업확인설정.json")
+    try:
+        v = (json.load(io.open(q, encoding="utf-8")).get("원문지분관계") or {}).get("값") or {}
+        return {k: (v.get(k) if v.get(k) in ("제외", "표시") else 기[k]) for k in 기}
+    except (OSError, ValueError, AttributeError):
+        return 기
+
+
+def _이름정규(s):
+    import re as _re
+    s = _re.sub(r"\(주\)|㈜|주식회사|\(유\)|유한회사|\s|\.|,", "", "%s" % (s or ""))
+    return s.upper()
+
+
+def _대상원문XML들(폴더, 대상고유):
+    """회차의 공시 원문 XML(`_raw/**`, `_dartcache/**` 의 14자리 접수번호 이름) 가운데 제출인 고유번호(AREGCIK)가 대상인 것. 최근 접수 먼저.
+    남의 회사 원문(수시공시가 받은 종속회사 보고서, C1 이 받은 후보 원문)은 고르지 않는다. 고유번호를 모르면 거르지 않는다."""
+    import glob as _glob, re as _re
+    본, 낸 = set(), []
+    for 뿌 in ("_raw", "_dartcache"):
+        for p in _glob.glob(os.path.join(폴더, 뿌, "**", "*.xml"), recursive=True):
+            이름 = os.path.basename(p)
+            if not _re.fullmatch(r"\d{14}\.xml", 이름) or 이름 in 본:
+                continue
+            if 대상고유:
+                try:
+                    with open(p, "rb") as f:
+                        m = _re.search(rb'AREGCIK="(\d{8})"', f.read(4000))
+                except OSError:
+                    continue
+                if not m or m.group(1).decode() != 대상고유:
+                    continue
+            본.add(이름)
+            낸.append(p)
+    return sorted(낸, key=os.path.basename, reverse=True)
+
+
+def 원문지분관계(폴더, 대상종목, kind, 대상고유=None):
+    """대상 사업 · 반기보고서 원문의 표에서 상장 모회사 · 계열회사를 읽는다(2026-12-03 넥센타이어 6차 11번: 모회사 넥센을 못 걸러 C1 이 `--지분` 을 손으로 썼다).
+      모회사    「VII. 주주에 관한 사항」 최대주주 표에서 관계 칸이 「최대주주」 인 줄의 이름이 KIND 상장명부의 회사명과 같으면
+      계열회사  「계열회사 현황(상세)」 표(XII. 상세표)에서 상장여부가 「상장」 인 기업명이 KIND 회사명과 같으면(대상 · 모회사 제외)
+    이름 대조는 (주) · ㈜ · 주식회사 · 빈칸을 뗀 글이 같을 때만 한다. 표는 `공시표.py`(XML 격자)로 읽는다. 네트워크 0회.
+    반환 ({종목코드: {"관계", "제외", "근거"}}, 출처 글 또는 까닭)."""
+    import re as _re
+    try:
+        import 공시표                                              # noqa: PLC0415
+    except ImportError:
+        return {}, "공시표.py 를 불러오지 못함"
+    xml들 = _대상원문XML들(폴더, 대상고유)
+    if not xml들:
+        return {}, "대상 공시 원문 XML 이 회차에 없음(dart_fetch 로 사업보고서 원문을 먼저 받으면 모회사 · 계열회사를 읽는다)"
+    설 = 원문지분설정()
+    이름표 = {}
+    for code, r in (kind or {}).items():
+        n = _이름정규(r.get("회사명"))
+        if n:
+            이름표.setdefault(n, code)
+    T = 대상종목.zfill(6)
+    낸, 읽은 = {}, []
+    모, 계 = None, None
+    for p in xml들:
+        try:
+            문 = 공시표.읽기(p)
+        except Exception:                                        # noqa: BLE001
+            continue
+        if not 문 or not 문.get("표"):
+            continue
+        접수 = os.path.basename(p)[:14]
+        보고서 = 문.get("문서이름") or ""
+        if 모 is None:
+            for 표 in 공시표.찾기(문, r"최대주주"):
+                if not any(_re.match(r"\s*VII\.", x or "") for x in 표["제목경로"]):
+                    continue
+                j이름, j관계 = 공시표.열찾기(표, r"^성명"), 공시표.열찾기(표, r"^관계")
+                if j이름 is None or j관계 is None:
+                    continue
+                for i in range(표["머리줄수"], 표["줄수"]):
+                    r = 표["격자"][i]
+                    if j관계 < len(r) and 공시표.표준(r[j관계]) == "최대주주":
+                        모 = {"이름": r[j이름], "코드": 이름표.get(_이름정규(r[j이름])), "접수": 접수, "보고서": 보고서}
+                        break
+                if 모 is not None:
+                    break
+        if 계 is None:
+            for 표 in 공시표.찾기(문, r"계열회사\s*현황"):
+                j상장, j이름 = 공시표.열찾기(표, r"상장여부"), 공시표.열찾기(표, r"기업명|회사명")
+                if j상장 is None or j이름 is None:
+                    continue
+                계 = {"상장": [표["격자"][i][j이름] for i in range(표["머리줄수"], 표["줄수"])
+                             if j상장 < len(표["격자"][i]) and 공시표.표준(표["격자"][i][j상장]) == "상장"],
+                     "접수": 접수, "보고서": 보고서}
+                break
+        if 모 is not None and 계 is not None:
+            break
+    if 모 and 모.get("코드") and 모["코드"] != T:
+        낸[모["코드"]] = {"관계": "모회사(대상 최대주주 %s, %s 접수 %s 최대주주 표)" % (모["이름"], 모["보고서"], 모["접수"]),
+                       "제외": 설["모회사"] == "제외", "근거": "원문"}
+        읽은.append("최대주주 %s(%s)" % (모["이름"], 모["코드"]))
+    elif 모:
+        읽은.append("최대주주 %s(상장명부에 없음: 개인이거나 비상장)" % 모["이름"])
+    if 계:
+        for 이름 in 계["상장"]:
+            c = 이름표.get(_이름정규(이름))
+            if not c or c == T or c in 낸:
+                continue
+            낸[c] = {"관계": "계열회사(같은 기업집단 상장사 %s, %s 접수 %s 계열회사 현황)" % (이름, 계["보고서"], 계["접수"]),
+                    "제외": 설["계열회사"] == "제외", "근거": "원문"}
+        읽은.append("상장 계열 %d곳" % len(계["상장"]))
+    if not 모 and not 계:
+        return {}, "대상 원문 %d편에서 최대주주 · 계열회사 표를 못 찾음" % len(xml들)
+    return 낸, " · ".join(읽은)
 
 
 def 패널첫해(고유번호):
@@ -322,6 +505,29 @@ def _캐시경로(폴더, *조각):
     return p, "없음"
 
 
+def 먼저돌릴것(폴더, a, 빠짐, kind=None):
+    """빠진 캐시마다 먼저 돌릴 명령(차례대로). 대상의 KIND 업종명 · 기업개황 산업분류코드를 알면 인자를 채워 준다."""
+    T = ("%s" % (a.대상 or "")).zfill(6)
+    업종 = ((((kind or {}).get(T) or {}).get("업종") or "").split(",")[0].strip()      # 상장명부 --버킷 은 쉼표로 가른다 — 첫 조각만
+            or "<대상 KIND 업종명 낱말>")
+    코드 = a.업종코드 or ""
+    if not 코드:
+        try:
+            d = json.load(io.open(os.path.join(폴더, "_raw", "dart_기업개황.json"), encoding="utf-8"))
+            코드 = (d.get("induty_code") or "").strip() if isinstance(d, dict) else ""
+        except (OSError, ValueError):
+            코드 = ""
+    접두 = (코드[:3] if len(코드) >= 3 else "") or "<대상 산업분류코드 앞 3자리>"
+    낸 = []
+    if "상장명부_KIND.csv" in 빠짐 or "산업분류_전수.csv" in 빠짐:
+        # 상장명부 --확정 이 KIND 명부를 받고, 버킷 회사의 세세분류를 기업개황으로 확정해 산업분류_전수.csv 에 쌓는다(대상 포함)
+        낸.append('python 스크립트/상장명부.py --버킷 "%s" --세세분류 %s --확정    # KIND 명부 + 산업분류_전수.csv(대상 · 버킷 회사)' % (업종, 접두))
+    if any(n.startswith("싼 층") for n in 빠짐):
+        낸.append("python 스크립트/dart_peer_screen.py --year %s    # 상장사_주요계정_%s.csv(싼 층)" % (a.연도, a.연도))
+    낸.append("그 뒤 이 명령을 다시 돌린다")
+    return 낸
+
+
 def 조립(폴더, a):
     kp, k어디 = _캐시경로(폴더, "_dartcache", "상장명부_KIND.csv")
     cp, c어디 = _캐시경로(폴더, "산업분류_전수.csv")
@@ -336,8 +542,9 @@ def 조립(폴더, a):
     빠짐 = [n for n, v in (("상장명부_KIND.csv", kind), ("산업분류_전수.csv", census),
                          ("싼 층 %s" % os.path.basename(싼p), cheap)) if v is None]
     if 빠짐:
-        raise SystemExit("캐시가 없습니다: %s — 상장명부.py · dart_peer_screen.py 를 먼저 돌리십시오"
-                         % ", ".join(빠짐))
+        # 2026-12-03 아세아시멘트 2차 5번 · 1차 12번 — 무엇을 어떤 차례로 먼저 돌릴지 명령으로 적는다(종전: 「상장명부.py 를 먼저」 한 줄)
+        raise SystemExit("캐시가 없습니다: %s\n먼저 돌릴 것(차례대로):\n%s"
+                         % (", ".join(빠짐), "\n".join("  " + x for x in 먼저돌릴것(폴더, a, 빠짐, kind))))
     T = a.대상.zfill(6)
     if T not in cheap:
         raise SystemExit("대상 %s 가 싼 층에 없습니다 — 대상 매출이 없으면 규모대를 못 겁니다" % T)
@@ -355,6 +562,22 @@ def 조립(폴더, a):
     대상낱말 = set(낱말들((kind.get(T) or {}).get("주요제품", "")))
 
     지분 = {k.zfill(6): v for k, v in _json인자(a.지분).items()}
+    # 2026-12-03 넥센타이어 6차 11번: 대상 원문(최대주주 · 계열회사 표)에서 모회사 · 계열회사를 읽어 지분 관계에 더한다. `--지분` 이 먼저(사람 값)
+    if getattr(a, "원문지분", "") == "끔":
+        원지분, 원지분출처 = {}, "끔(--원문지분 끔)"
+    else:
+        _t고 = ("%s" % ((kind.get(T) or {}).get("고유번호") or "")).strip()
+        if not _t고.strip("0"):
+            try:
+                _t고 = ("%s" % (json.load(io.open(os.path.join(폴더, "_raw", "dart_기업개황.json"), encoding="utf-8")).get("corp_code") or "")).strip()
+            except (OSError, ValueError):
+                _t고 = ""
+        원지분, 원지분출처 = 원문지분관계(폴더, T, kind, _t고.zfill(8) if _t고.strip("0") else None)
+    for k, v in 원지분.items():
+        지분.setdefault(k, v)
+    a._원문지분 = {"출처": 원지분출처, "관계": 원지분}
+    print("원문 지분 관계: %s%s" % (원지분출처, (". " + " · ".join("%s %s(%s)" % (k, (kind.get(k) or {}).get("회사명", ""), "제외" if v["제외"] else "표시")
+                                                              for k, v in 원지분.items())) if 원지분 else ""))
     # 2026-10-25 C1 규모 — 접점은 슬롯마다 다를 수 있다(다부문 대상: 기판 회사는 「패키지」 슬롯에서 유 · 「수동소자」 슬롯에서 무).
     # 값이 {"슬롯이름": "유|미확인|무", "*": 나머지 슬롯} 이면 이 슬롯 이름으로 고르고, 글이면 모든 슬롯에 같다(옛 꼴)
     접점원 = {k.zfill(6): v for k, v in _json인자(a.접점).items()}
@@ -452,11 +675,16 @@ def 조립(폴더, a):
                 r["업종대분류다름"] = "%s ≠ 대상 %s" % (v["분류"][:2], 대상코드[:2])
                 if code not in 접점:
                     r["사업접점"] = "미확인"
+            # 2026-12-03 제일기획 11차 6번. 산업분류가 「미확정」 이거나 숫자가 아니면 위 대분류 견줌이 건너뛰어 다른 업종 후보가 조용히 남았다.
+            # 거르지는 않고(분류를 모를 뿐 다른 업종이라는 근거는 없다) 표지를 달아 표본 판정에서 경보한다
+            elif v["경로"] == {"②"} and not (v["분류"] or "")[:2].isdigit():
+                r["업종미확정"] = "산업분류 %s · 경로 ② 낱말로만 들어옴(업종 대분류를 견줄 수 없음)" % (v["분류"] or "빈칸")
             # 2026-10-24 W16 — 경로 ① 로만 들어왔고 주요제품 낱말이 대상 주요제품 · 경로 ② 키워드와 하나도 안 겹치면(같은 업종코드 안 다른 공정 · 사업 —
             # 후공정 대상에 전공정 장비 · 발전 설비 대상에 공조 · 승강기) 「낱말무」 표지 — 정렬에서 업종대분류다름과 같이 뒤로(접점 「유」 면 그대로)
             if v["경로"] == {"①"} and 경로2:                # C1 이 사업 낱말(경로 ②)을 선언했을 때만 — 없으면 종전 순서
                 후낱말 = set(낱말들(k.get("주요제품", "")))
-                겹 = 후낱말 & 대상낱말 or any(키워드맞나(k.get("주요제품", ""), [kw], "낱말") for kw in 경로2)
+                # 2026-12-03 오뚜기 11차 Q7. 일반 낱말(제조 · 판매 · 도매 …)만 겹친 것은 사업 낱말이 겹친 것이 아니다. 모호낱말은 빼고 견준다
+                겹 = {w for w in 후낱말 & 대상낱말 if not 모호낱말(w)} or any(키워드맞나(k.get("주요제품", ""), [kw], "낱말") for kw in 경로2)
                 if not 겹:
                     r["낱말무"] = "주요제품 낱말이 대상 · 경로 ② 키워드와 겹치지 않음"
             j = 지분.get(code)
@@ -504,6 +732,9 @@ def 조립(폴더, a):
                 r["탈락사유"] = "사업 접점 — 무(원문 확인 · 이 슬롯의 사업 아님)"
             elif "홀딩스" in nm or "지주" in r["업종"]:
                 r["탈락사유"] = "목적·지분 — 지주회사"
+            elif not 지주대상 and 지주업종인가(r["업종"], v["분류"]):
+                # 2026-12-03 넥센타이어 5차 4번: 이름 · 「지주」 낱말에 안 걸리는 지주(등록 업종 「기타 금융업」 · KSIC 649)
+                r["탈락사유"] = "목적·지분: 지주 · 금융 등록(%s · 설정 「지주업종」). 같은 사업이면 `--고정핵심`" % 지주업종인가(r["업종"], v["분류"])
             elif r["시장"] == "코넥스":
                 r["탈락사유"] = "사업 단계 — 코넥스(정규시장 아님)"
             elif r["상장일"] and r["상장일"] > 경과컷 and not 예전상장(r.get("고유번호"), r["상장일"]):
@@ -689,6 +920,9 @@ def 조립(폴더, a):
     확인대상 = [r for r in 탈락 if r.get("접점확인대상")]
     _본확 = {r["종목코드"] for r in 확인대상}
     확인대상 += [r for r in 미확인통과 + 내린 if r.get("접점확인대상") and r["종목코드"] not in _본확]
+    if 관련도설정().get("쓴다", True) and 확인대상:          # 2026-12-03 대한유화 7차 14번: 슬롯 안 관련도 순(드문 사업 낱말 · 업종 분류 일치가 앞)
+        _점 = 관련도매기기(rows, [(getattr(a, "슬롯이름", None) or "단일", 1.0, 경로2)], getattr(a, "경로2일치", "낱말"))
+        확인대상 = sorted(확인대상, key=lambda r: -(_점.get(r["종목코드"]) or {}).get("점", 0.0))
     if 규모밖같은:
         흔들림.append("규모대 밖 같은 사업(접점 유) %d곳을 남김 — %s(규모는 순서 · 표시 · 유동성은 C2 βU본값 ⑦)"
                     % (len(규모밖같은), ", ".join("%s %.3g배" % (r["회사명"], r["규모차이"]["매출배"]) for r in 규모밖같은)))
@@ -709,6 +943,11 @@ def 조립(폴더, a):
     해외 = {"열림": False, "사유": []}
     if len(passed) < a.핵심 / 2.0:
         해외["사유"].append("국내 컷 통과 %d < 핵심 목표 %d 의 절반" % (len(passed), a.핵심))
+    elif len([r for r in core if r.get("시장") != "US"]) < a.핵심 / 2.0:
+        # 2026-12-03 넥센타이어 5차 3번: 확인 모드(`--접점`)는 핵심을 「유」 로만 채워 컷 통과(5)보다 핵심(2)이 적다. 컷 통과 수만 보면
+        # 핵심 2곳인데 ⑤ 가 닫혔다. 핵심으로 든 국내 회사 수로도 잰다
+        해외["사유"].append("국내 핵심 %d < 핵심 목표 %d 의 절반(컷 통과 %d 가운데 핵심으로 든 곳)" % (
+            len([r for r in core if r.get("시장") != "US"]), a.핵심, len(passed)))
     # S7R1-N3(S9 이월) — 완화 뒤의 통과 수만 보면 「규모는 맞고 사업은 다른」 국내 회사로 핵심이 채워지는 유형(예: 플랫폼 · 게임 · 유통 · 소비재)에서
     # ⑤ 가 닫힌 채 남는다. 완화를 두 단 이상 했거나 핵심의 사업 접점 미확인이 과반이면 연다(사람이 따로 지시하지 않아도)
     if len(완화) >= 2:
@@ -724,6 +963,13 @@ def 조립(폴더, a):
         if all("미확인" in s for s in 해외["사유"]):
             해외["열림근거"] = "약함 — 사업 접점 미확인 과반만(원문 대조로 접점이 정해지면 다시 판정)"
         흔들림.append("해외 동종 경로 ⑤ 열림 — %s" % " · ".join(해외["사유"]))
+    # 2026-12-03 아세아시멘트 2차 5번 — 「약함」 열림(사업 접점 미확인 과반만)은 접점 확인(`--접점`) 뒤 닫히는 일이 많다. 그때 다모다란 매핑표
+    # (indname.xls 22MB)를 받으면 닫힌 경로 때문에 큰 파일을 받는다. 캐시에 없으면 받지 않고 접점 확인 뒤 다시 돌릴 때 판정한다
+    _약함만 = 해외["열림"] and 해외.get("열림근거", "").startswith("약함")
+    if _약함만 and not os.path.exists(os.path.join(os.path.dirname(공용캐시()), "indname.xls")):      # 산업베타.받기 가 쓰는 공용 캐시 뿌리
+        해외["후보"] = []
+        해외["매핑"] = "받지 않음 — 약한 열림(접점 미확인 과반만). `--접점` 으로 다시 돌려도 열리면 그때 다모다란 매핑표를 받는다"
+    if 해외["열림"] and not 해외.get("매핑"):
         try:
             import 산업베타 as _ib                                   # noqa: PLC0415
             줄, 지역, 매핑행 = _ib.대상줄(_ib.국내티커(T, (kind.get(T) or {}).get("시장")))
@@ -771,7 +1017,9 @@ def 조립(폴더, a):
                 밖 = [x for x in 전부 if x["SEC"] == "SEC 밖"]
                 해외.update({"SEC밖수": len(밖), "SEC밖": [{k: x[k] for k in ("회사명", "거래소", "현지티커", "국가", "B1거론")} for x in 밖[:30]],
                            "SEC밖_처리": "SEC 사슬로 못 받는다 — 위험 동종은 다모다란 지역 산업 βU(대상 줄 · 지역) 대용 표지로 · 운영 동종은 그 회사 공시 · IR 에서",
-                           "SEC명부": "있음" if _명부 else "없음(company_tickers.json — 사슬 싼층을 한 번 돌리면 생긴다)"})
+                           "SEC명부": "있음" if _명부 else SEC명부없음글()})
+                if not _명부:
+                    흔들림.append("★ 해외 경로 ⑤ 열림인데 SEC 명부 %s" % SEC명부없음글())
                 # 2026-10-24 W18 — 후보를 통째로 60곳에서 자르면 둘째 · 셋째 매핑 줄(`--해외산업`)이 통째로 빠졌다(유니버스 조사 결함 13).
                 # 매핑 줄마다 60곳까지(B1 거론 줄은 다 둔다) — 차례는 그대로
                 줄셈, 남긴 = {}, []
@@ -811,17 +1059,27 @@ def 조립(폴더, a):
                        for r in 확인대상],
            "핵심": core, "예비": res, "컷통과_전체": passed, "탈락": 탈락, "모호_보류": 보류,
            "몫밖_유": [{"회사명": r["회사명"], "종목코드": r["종목코드"]} for r in 몫밖유], "중복의심": 중복의심,
-           "대상상장종속": 종속,
+           "대상상장종속": 종속, "원문지분관계": getattr(a, "_원문지분", None),
            "성숙동종_영업이익률": {"표본수": len(m), "최소": m[0] if m else None, "최대": m[-1] if m else None,
                             "중앙값": statistics.median(m) if m else None}}
     return out
 
 
-표본판정머리 = ("사업 접점 「미확인」", "★ 핵심 표본의 사업 접점", "경로 ② 키워드로만", "★ 핵심 표본 3곳 미만", "통화 미환산")
+def SEC명부없음글():
+    """SEC 명부(company_tickers_exchange.json)가 없을 때의 까닭과 순서(2026-12-03 넥센타이어 5차 3번: 종전 「사슬 싼층을 한 번 돌리면 생긴다」 는
+    싼층도 SEC 연락처가 있어야 돈다는 것을 빠뜨렸다). 명부가 없으면 SEC 신고 외국 회사(ADR · 20-F)가 「SEC 밖」 으로 갈려 후보가 적게 보인다."""
+    if not (os.environ.get("SEC_CONTACT_EMAIL") or "").strip():
+        return ("없음: SEC_CONTACT_EMAIL 이 없어 명부를 받지 못했다(준비점검 ⑦). 이 판의 해외 후보는 미국 1차 상장만이고 ADR · 20-F 회사는 "
+                "「SEC 밖」 으로 갈렸다. ⑦ 을 넣은 뒤 이 도구를 다시 돌린다(명부는 이 도구가 공용 캐시에 받는다)")
+    return "없음: SEC 연락처는 있으나 명부 받기가 실패했다(망 · 403). 이 도구를 다시 돌리거나 `sec_peer_사슬.py --단계 싼층` 뒤에 다시 돌린다"
 
 
-def 표본흔들림(core, res):
-    """핵심 · 예비 표본 자체로 서는 흔들린 자리 — 슬롯을 합친 뒤에는 합친 표본으로 다시 잰다(슬롯 하나의 표본으로 재면 「3곳 미만」 이 잘못 선다)."""
+표본판정머리 = ("사업 접점 「미확인」", "★ 핵심 표본의 사업 접점", "경로 ② 키워드로만", "★ 핵심 표본 3곳 미만", "통화 미환산", "국내 핵심 ")
+
+
+def 표본흔들림(core, res, 해외핵=0):
+    """핵심 · 예비 표본 자체로 서는 흔들린 자리: 슬롯을 합친 뒤에는 합친 표본으로 다시 잰다(슬롯 하나의 표본으로 재면 「3곳 미만」 이 잘못 선다).
+    `해외핵` 은 판단으로 넣은 해외 핵심 수(2026-12-03 넥센타이어 5차 4번: 국내 둘 + 해외 하나로 셋인데 「3곳 미만」 이 남았다)."""
     낸 = []
     if any(r.get("사업접점") == "미확인" for r in core):
         낸.append("사업 접점 「미확인」 후보가 핵심 표본에 들어옴")
@@ -832,8 +1090,14 @@ def 표본흔들림(core, res):
     다름 = [r.get("회사명") or r.get("종목코드") or "" for r in core + res if r.get("업종대분류다름")]
     if 다름:
         낸.append("경로 ② 키워드로만 들어온 업종 대분류가 다른 후보: %s" % ", ".join(다름))
-    if len(core) < 3:
+    미정 = [r.get("회사명") or r.get("종목코드") or "" for r in core + res if r.get("업종미확정") and r.get("사업접점") != "유"]
+    if 미정:
+        낸.append("★ 산업분류 미확정 후보가 경로 ② 낱말로만 들어와 업종 대분류 거름을 건너뜀(접점 미확인): %s. 원문으로 접점을 확인해 `--접점` 으로 가른다"
+                 % ", ".join(미정))
+    if len(core) + 해외핵 < 3:
         낸.append("★ 핵심 표본 3곳 미만")
+    elif len(core) < 3:
+        낸.append("국내 핵심 %d곳 · 해외 판단 %d곳, 합쳐 %d곳(국내만으로는 3곳 미만 · 해외 βU 는 미국 사슬이 받는다)" % (len(core), 해외핵, len(core) + 해외핵))
     if any(r.get("로그거리") is None for r in core + res):
         낸.append("통화 미환산으로 규모 판정 보류된 후보가 핵심·예비에 들어옴")
     return 낸
@@ -870,9 +1134,50 @@ def 슬롯조립(폴더, a):
         b.슬롯이름, b.경로2키워드, b.핵심, b.예비 = 이름, kw, max(핵, 1), 예
         o = 조립(폴더, b)
         고른 = [r for r in o["핵심"] + o["예비"] if r["종목코드"] not in 본]
-        본 |= {r["종목코드"] for r in 고른}
         핵심 = [r for r in o["핵심"] if r in 고른]
         예비 = [r for r in o["예비"] if r in 고른]
+        # 2026-12-03 오뚜기 11차 Q6. 앞 슬롯이 가져간 회사를 지우기만 하고 다음 순위로 채우지 않아 뒤 슬롯이 0곳인데 「완화: 없음」 이었다.
+        # 겹쳐 지운 자리가 있으면 그 슬롯 안에서 다음 순위로 채운다. 핵심 빈자리는 이 슬롯 예비, 그다음 컷 통과 행(이 슬롯 낱말(경로 ②)에 걸린
+        # 회사가 먼저) 차례로, 핵심에 둘 수 있던 꼴만(업종 대분류 다름 · 낱말무 표지 없고 접점 「무」 아님, 확인 모드면 접점 「유」 만) 올린다.
+        # 예비 빈자리는 컷 통과 행으로(업종 대분류 다름만 뺀다). 그래도 모자라면 완화에 적는다. 겹침이 없는 슬롯은 종전 그대로다
+        슬완화 = list(o["완화"])
+        if len(고른) < len(o["핵심"]) + len(o["예비"]):
+            확인 = bool((o.get("선언") or {}).get("확인모드"))
+            있는 = {r["종목코드"] for r in 고른} | 본
+
+            def _채울수(r, 핵자리):
+                if r.get("탈락사유") or r.get("사업접점") == "무":
+                    return False
+                if r.get("사업접점") != "유" and (r.get("업종대분류다름") or (핵자리 and r.get("낱말무"))):
+                    return False
+                return r.get("사업접점") == "유" if (확인 and 핵자리) else True
+            남은 = sorted((r for r in o.get("컷통과_전체") or [] if r["종목코드"] not in 있는),
+                        key=lambda r: ("②" not in (r.get("경로") or ""), r.get("순위") or 9999))
+            채운 = []
+            for r in list(예비) + 남은:
+                if len(핵심) >= 핵:
+                    break
+                if _채울수(r, True):
+                    if r in 예비:
+                        예비.remove(r)
+                    핵심.append(r)
+                    채운.append(r)
+            for r in 남은:
+                if len(예비) >= 예:
+                    break
+                if r not in 핵심 and _채울수(r, False):
+                    예비.append(r)
+                    채운.append(r)
+            for r in 채운:
+                r["슬롯"] = 슬롯표기(이름)
+                r["슬롯채움"] = "앞 슬롯과 겹쳐 빈 자리를 이 슬롯 다음 순위로 채움"
+            if 채운:
+                슬완화.append("앞 슬롯과 겹친 자리를 다음 순위로 채움: %s" % ", ".join("%s(%s)" % (r["회사명"], r["종목코드"]) for r in 채운))
+            if len(핵심) < 핵 or len(예비) < 예:
+                슬완화.append("못 채움(핵심 %d/%d · 예비 %d/%d). 앞 슬롯과 겹치고 이 슬롯에 남은 컷 통과 후보가 모자람"
+                           % (len(핵심), 핵, len(예비), 예))
+        고른 = 핵심 + 예비
+        본 |= {r["종목코드"] for r in 고른}
         if 합본 is None:
             합본 = o
             합본["핵심"], 합본["예비"], 합본["슬롯들"] = [], [], []
@@ -894,8 +1199,9 @@ def 슬롯조립(폴더, a):
         합본["핵심"] += 핵심
         합본["예비"] += 예비
         합본["슬롯들"].append({"이름": 이름, "비중": round(w, 4), "경로2키워드": kw, "핵심몫": 핵, "예비몫": 예,
-                           "핵심": len(핵심), "예비": len(예비), "완화": o["완화"],
+                           "핵심": len(핵심), "예비": len(예비), "완화": 슬완화,
                            "흔들린자리": [x for x in o["흔들린자리_도구판정"] if not x.startswith(표본판정머리)]})
+    합본["완화"] = ["[%s] %s" % (x["이름"], y) for x in 합본["슬롯들"] for y in x["완화"]]   # 2026-12-03 Q6. 첫 슬롯 것만 올라오던 것을 슬롯마다
     쓴 = {r["종목코드"] for r in 합본["핵심"] + 합본["예비"]}          # 다른 슬롯에서 핵심 · 예비에 든 회사는 확인 대상 · 내린 후보에서 뺀다
     for 키 in ("접점확인대상", "내린후보"):
         합본[키] = [x for x in 합본.get(키, []) if x["종목코드"] not in 쓴]
@@ -915,6 +1221,16 @@ def _판단코드(x):
     """종목코드(숫자 6자리로) · 해외 티커(대문자) — `--고정핵심 MU` 처럼 해외 티커도 받는다(2026-10-24 W18 · 결함 12)."""
     x = ("%s" % x).strip()
     return x.zfill(6) if x.isdigit() else x.upper()
+
+
+def _판단목록(글):
+    """`--고정핵심` · `--고정예비` 인자 → {코드: 까닭}(순서 유지). 「코드」 · 「코드:까닭」 을 쉼표 · 세미콜론으로 잇는다."""
+    낸 = {}
+    for x in ("%s" % (글 or "")).replace(";", ",").split(","):
+        if x.strip():
+            c, _, w = x.partition(":")
+            낸[_판단코드(c)] = w.strip()
+    return 낸
 
 
 def _싼층재무(폴더, out, c):
@@ -944,6 +1260,37 @@ def _싼층재무(폴더, out, c):
             "표시통화": ch.get("표시통화", ""), "재무출처": "싼 층 %s" % os.path.basename(p)}
 
 
+def 해외티커이름(폴더, 티커):
+    """해외 티커로 (회사명, 찾은 곳)을 낸다. 망 없이 캐시만 본다. 차례: 앞 판 초안(`_raw/peers/핵심표본_초안*.json` 의 해외 경로 후보) · SEC 명부
+    (공용 캐시 company_tickers_exchange.json · 회차 company_tickers.json). 못 찾으면 ("", "캐시에 없음")."""
+    import glob as _glob                                     # noqa: PLC0415
+    t = ("%s" % 티커).upper()
+    for p in sorted(_glob.glob(os.path.join(폴더, "_raw", "peers", "핵심표본_초안*.json")), key=os.path.getmtime, reverse=True):
+        try:
+            d = json.load(io.open(p, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for x in ((d.get("해외경로") or {}).get("후보") or []):
+            if isinstance(x, dict) and ("%s" % (x.get("티커") or "")).upper() == t and x.get("회사명"):
+                return x["회사명"], "앞 판 해외 경로 후보(%s)" % os.path.basename(p)
+    for p in (os.path.join(공용캐시(), "sec_company_tickers_exchange.json"), os.path.join(폴더, "_raw", "peers", "company_tickers.json")):
+        try:
+            d = json.load(io.open(p, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and isinstance(d.get("fields"), list):
+            f = d["fields"]
+            i이, i티 = (f.index("name") if "name" in f else 1), (f.index("ticker") if "ticker" in f else 2)
+            for r in d.get("data") or []:
+                if len(r) > max(i이, i티) and ("%s" % r[i티]).upper() == t:
+                    return r[i이], "SEC 명부(%s)" % os.path.basename(p)
+        else:
+            for v in (d.values() if isinstance(d, dict) else d):
+                if isinstance(v, dict) and ("%s" % v.get("ticker") or "").upper() == t and v.get("title"):
+                    return v["title"], "SEC 명부(%s)" % os.path.basename(p)
+    return "", "캐시에 없음"
+
+
 def 판단반영(out, a, 폴더):
     """--고정핵심 · --고정예비 · --뺄 을 산출에 덧씌우고 「판단대장」 에 적는다(2026-10-24 W17 · LG이노텍 조사 — `--핵심` · `--예비` 는 개수라
     판단으로 정한 표본을 넣을 길이 없어 손 스크립트로 핵심표본.json 을 고쳤다). 행을 찾는 차례: 핵심 · 예비 · 컷 통과 · 탈락 · 상장명부.
@@ -951,8 +1298,9 @@ def 판단반영(out, a, 폴더):
     2026-10-24 W18(유니버스 조사 결함 4 · 7 · 10 · 12 · 15) — ① 해외 티커도 받는다(시장 US 줄 — 규모 · 재무 · βU 는 미국 사슬)
     ② 수집 밖 국내 회사는 싼 층 표에서 재무 칸을 채운다 ③ `--뺄` 로 빈 자리는 컷 통과 다음 순위로 채운다(예비 → 핵심 승격 · 컷 통과 → 예비 —
     업종 대분류 다름 · 낱말 없음으로 핵심에서 내린 후보는 핵심 승격 셈에서 뺀다) ④ 반영 뒤 성숙 동종 영업이익률 · 표본 흔들린 자리를 다시 잰다."""
-    고핵 = [_판단코드(x) for x in (getattr(a, "고정핵심", "") or "").split(",") if x.strip()]
-    고예 = [_판단코드(x) for x in (getattr(a, "고정예비", "") or "").split(",") if x.strip()]
+    # 2026-12-03 아세아시멘트 2차 5번 — `--고정핵심 "코드:까닭;코드:까닭"` 처럼 까닭을 받는다(`--뺄` 과 같은 꼴). 코드만 주면 종전대로
+    고핵까닭, 고예까닭 = _판단목록(getattr(a, "고정핵심", "")), _판단목록(getattr(a, "고정예비", ""))
+    고핵, 고예 = list(고핵까닭), list(고예까닭)
     뺄 = {}
     for x in (getattr(a, "뺄", "") or "").replace(";", ",").split(","):
         if x.strip():
@@ -984,20 +1332,38 @@ def 판단반영(out, a, 폴더):
         kind = {}
     해외후보 = {("%s" % (x.get("티커") or "")).upper(): x for x in ((out.get("해외경로") or {}).get("후보") or []) if isinstance(x, dict)}
 
+    def _판단접점(c):
+        """2026-12-03 넥센타이어 5차 4번: 판단으로 넣은 회사의 사업 접점은 `--접점` 이 준 값만 쓴다. 없으면 「미확인」(원문 확인 전).
+        종전에는 원문 확인 없이 「유」 로 적었다."""
+        v = _접원.get(c)
+        return v if v in ("유", "무", "미확인") else "미확인"
+
     def 행(c):
         r = 모든.get(c)
         if r is not None:
             return dict(r)
         if not c.isdigit():
             h = 해외후보.get(c) or {}
-            return {"회사명": h.get("회사명", ""), "티커": c, "종목코드": "", "시장": "US", "경로": "판단(해외)",
-                    "산업분류": h.get("매핑줄", ""), "사업한줄": "", "상장일": "", "사업접점": "유", "지분관계": "", "슬롯": "",
+            이름, 이름곳 = (h.get("회사명"), "이 판 해외 경로 후보") if h.get("회사명") else 해외티커이름(폴더, c)
+            return {"회사명": 이름 or "", "회사명출처": 이름곳, "티커": c, "종목코드": "", "시장": "US", "경로": "판단(해외)",
+                    "산업분류": h.get("매핑줄", ""), "사업한줄": "", "상장일": "", "사업접점": _판단접점(c), "지분관계": "", "슬롯": "",
                     "탈락사유": "", "로그거리": "해외(미국 사슬)", "매출액_억": "해외 — 미국 사슬이 받는다", "영업이익률": "해외 — 미국 사슬",
                     "자산_억": "해외 — 미국 사슬", "컷메모": "해외 — 판단으로 넣음(규모 · 재무 · βU 는 미국 사슬 · 병합)"}
         k = kind.get(c) or {}
         r = {"회사명": k.get("회사명", ""), "종목코드": c, "시장": k.get("시장", ""), "경로": "판단", "산업분류": "",
-             "사업한줄": (k.get("주요제품", "") or "")[:60], "상장일": k.get("상장일", ""), "사업접점": "유",
+             "사업한줄": (k.get("주요제품", "") or "")[:60], "상장일": k.get("상장일", ""), "사업접점": _판단접점(c),
              "지분관계": "", "슬롯": "", "탈락사유": "", "컷메모": "수집 밖 — 판단으로 넣음"}
+        if kind and not k:
+            # 2026-12-03 1차 2번 · 2차 5번 — KIND 현재 상장사에 없는 코드는 상장폐지인지 코드 오류인지 캐시로 가른다(망 0)
+            try:
+                import 상장명부 as _명부                               # noqa: PLC0415
+                판 = _명부.코드판정(c, None, getattr(a, "기준일", None), 폴더)
+            except Exception as e:                                  # noqa: BLE001
+                판 = {"판정": "판정 못 함", "까닭": "판정 도구 오류 %s" % type(e).__name__, "회사명": None}
+            r["상장상태"] = 판["판정"]
+            r["회사명"] = r["회사명"] or (판.get("회사명") or "")
+            r["컷메모"] += " · ★ KIND 현재 상장사에 없음 — %s(%s)%s" % (
+                판["판정"], 판["까닭"], " · 상장폐지와 코드 오류 둘 다 가능" if 판["판정"] == "판정 못 함" else "")
         r.update(_싼층재무(폴더, out, c))
         return r
 
@@ -1029,9 +1395,9 @@ def 판단반영(out, a, 폴더):
             점 = [(len(맞은키워드(글, [x for x in kw.split(",") if x])), w, n) for n, w, kw in _슬목]
             m, w, n = max(점)
             근 = ("주요제품 낱말 %d개" % m) if m else "슬롯 추정 — 비중이 가장 큰 슬롯(원문 확인)"
-            return 슬롯표기(n), ("유" if v in (None, "유") else v), 근
+            return 슬롯표기(n), (v if isinstance(v, str) else r.get("사업접점") or "미확인"), 근
         if _단일:
-            return 슬롯표기(_단일), (v if isinstance(v, str) else "유"), "한 슬롯 조립"
+            return 슬롯표기(_단일), (v if isinstance(v, str) else r.get("사업접점") or "미확인"), "한 슬롯 조립"
         return None, None, None
 
     def 슬롯붙이기(c, r):
@@ -1052,16 +1418,24 @@ def 판단반영(out, a, 폴더):
     있핵 = {열(r) for r in 핵}
     있예 = {열(r) for r in 예}
     for c in 고핵:
+        if c in 있핵 and 고핵까닭.get(c):                       # 이미 핵심인 회사에 준 까닭도 대장에 남긴다
+            r0 = next((r for r in 핵 if 열(r) == c), {})
+            r0["판단까닭"] = 고핵까닭[c]
+            대장.append({"자리": "C1 핵심", "종목코드": c, "회사명": r0.get("회사명"), "판단": "고정 핵심(도구도 핵심)", "까닭": 고핵까닭[c],
+                       "슬롯": r0.get("슬롯") or "", "슬롯근거": ""})
         if c not in 있핵:
             r = 행(c)
             if r.get("탈락사유"):
                 r["판단"] = "도구 탈락(%s) — 판단으로 핵심" % r["탈락사유"]
                 r["탈락사유"] = ""
             r["고정"] = "핵심"
+            if 고핵까닭.get(c):
+                r["판단까닭"] = 고핵까닭[c]
             슬롯붙이기(c, r)
             핵.append(r)
             있핵.add(c)
-            대장.append({"자리": "C1 핵심", "종목코드": c, "회사명": r.get("회사명"), "판단": "고정 핵심", "까닭": r.get("판단") or "판단으로 넣음",
+            대장.append({"자리": "C1 핵심", "종목코드": c, "회사명": r.get("회사명"), "판단": "고정 핵심",
+                       "까닭": "; ".join(x for x in (고핵까닭.get(c), r.get("판단")) if x) or "판단으로 넣음(까닭 미기재 — `--고정핵심 코드:까닭`)",
                        "슬롯": r.get("슬롯") or "", "슬롯근거": r.get("슬롯근거") or ""})
     for c in 고예:
         if c not in 있예:
@@ -1070,10 +1444,13 @@ def 판단반영(out, a, 폴더):
                 r["판단"] = "도구 탈락(%s) — 판단으로 예비" % r["탈락사유"]
                 r["탈락사유"] = ""
             r["고정"] = "예비"
+            if 고예까닭.get(c):
+                r["판단까닭"] = 고예까닭[c]
             슬롯붙이기(c, r)
             예.append(r)
             있예.add(c)
-            대장.append({"자리": "C1 예비", "종목코드": c, "회사명": r.get("회사명"), "판단": "고정 예비", "까닭": r.get("판단") or "판단으로 넣음",
+            대장.append({"자리": "C1 예비", "종목코드": c, "회사명": r.get("회사명"), "판단": "고정 예비",
+                       "까닭": "; ".join(x for x in (고예까닭.get(c), r.get("판단")) if x) or "판단으로 넣음(까닭 미기재 — `--고정예비 코드:까닭`)",
                        "슬롯": r.get("슬롯") or "", "슬롯근거": r.get("슬롯근거") or ""})
     뺀핵 = 0
     for c, w in 뺄.items():
@@ -1117,11 +1494,20 @@ def 판단반영(out, a, 폴더):
                             "중앙값": statistics.median(m) if m else None, "기준": "판단 반영 뒤 핵심(국내 · 영업이익률이 있는 줄)"}
     옛 = [x for x in out.get("흔들린자리_도구판정") or []
          if not str(x).startswith(표본판정머리) and not str(x).split("] ", 1)[-1].startswith(표본판정머리)]
-    out["흔들린자리_도구판정"] = 옛 + 표본흔들림([r for r in 핵 if r.get("시장") != "US"], [r for r in 예 if r.get("시장") != "US"])
+    out["흔들린자리_도구판정"] = 옛 + 표본흔들림([r for r in 핵 if r.get("시장") != "US"], [r for r in 예 if r.get("시장") != "US"],
+                                         해외핵=sum(1 for r in 핵 if r.get("시장") == "US"))
     해 = [열(r) for r in 핵 + 예 if r.get("시장") == "US"]
     if 해:
         out["흔들린자리_도구판정"].append("해외 티커 %d곳(%s)을 판단으로 넣음 — 규모 · 재무 · βU 는 미국 사슬(sec_peer_사슬) · 병합(peer_병합)이 받는다"
                                     % (len(해), ", ".join(해)))
+        빈이름 = [열(r) for r in 핵 + 예 if r.get("시장") == "US" and not r.get("회사명")]
+        if 빈이름:
+            out["흔들린자리_도구판정"].append("★ 해외 티커 %s 의 회사명을 캐시(이 판 해외 후보 · 앞 판 초안 · SEC 명부)에서 찾지 못함. 판단대장에 회사명이 빈다"
+                                        % ", ".join(빈이름))
+    미접 = [r.get("회사명") or 열(r) for r in 핵 + 예 if r.get("고정") and r.get("사업접점") != "유"]
+    if 미접:
+        out["흔들린자리_도구판정"].append("판단으로 넣은 %d곳(%s)의 사업 접점은 원문 확인 전(%s). 원문으로 확인하면 `--접점` 에 「유」 를 준다"
+                                    % (len(미접), ", ".join(미접), "미확인"))
     충 = sum(1 for x in 대장 if x.get("판단") == "충원")
     print("판단 반영 — 고정 핵심 %d · 고정 예비 %d · 뺌 %d → 핵심 %d · 예비 %d%s" % (
         len(고핵), len(고예), len(뺄), len(핵), len(예), (" · 충원 %d" % 충) if 충 else ""))
@@ -1133,6 +1519,34 @@ def 판단반영(out, a, 폴더):
 #   모형은 A3 `_raw/동인원천.json` 유형 판정, 후보의 생산 모형은 `주요제품확인.py` 가 원문으로 낸 `_raw/peers/생산모형.json`(사람 값은
 #   `--생산모형`). 다르면 핵심에서 예비(대조)로 내린다 — 사람이 고정한 핵심은 두고 ★. 모르면 「미확인」 표시만.
 모형묶음기본 = {"위탁 생산": "위탁", "합작 생산": "설비", "설비 집약 제조": "설비", "조립 · 경공업 제조": "설비"}
+
+
+def 관련도붙이기(out, a):
+    """접점확인대상 · 핵심 · 예비 · 내린후보 에 사업 관련도를 달고 접점확인대상을 관련도 순으로(2026-12-03 대한유화 7차 14번).
+    주요제품확인.py 가 받는 차례와 「규모 차 표시」 차례가 이것을 따른다. 설정 「관련도.쓴다」 가 false 면 달기만 하고 차례는 그대로."""
+    설 = 관련도설정()
+    슬 = [(s["이름"], s.get("비중") or 0.0, [k.strip() for k in ("%s" % (s.get("경로2키워드") or "")).split(",") if k.strip()])
+         for s in out.get("슬롯들") or []]
+    if not 슬:
+        kw = [k.strip() for k in (out.get("선언") or {}).get("경로2키워드") or [] if isinstance(k, str) and k.strip()]
+        슬 = [(getattr(a, "슬롯이름", None) or "단일", 1.0, kw)]
+    행 = {}
+    for 키 in ("핵심", "예비", "탈락", "컷통과_전체"):
+        for r in out.get(키) or []:
+            if isinstance(r, dict) and r.get("종목코드"):
+                행.setdefault(r["종목코드"], r)
+    for 키 in ("접점확인대상", "내린후보"):
+        for x in out.get(키) or []:
+            if isinstance(x, dict) and x.get("종목코드") and x["종목코드"] not in 행:
+                행[x["종목코드"]] = dict(x, 사업한줄=x.get("주요제품"))
+    점 = 관련도매기기(list(행.values()), 슬, getattr(a, "경로2일치", "낱말"), 설)
+    for 키 in ("접점확인대상", "내린후보", "핵심", "예비"):
+        for x in out.get(키) or []:
+            if isinstance(x, dict) and x.get("종목코드") in 점:
+                x["관련도"] = 점[x["종목코드"]]
+    if 설.get("쓴다", True) and out.get("접점확인대상"):
+        out["접점확인대상"] = sorted(out["접점확인대상"], key=lambda x: -((x.get("관련도") or {}).get("점") or 0.0))
+    return out
 
 
 def 대상모형(폴더, a=None):
@@ -1257,7 +1671,8 @@ def 대조판경보(out, 판경로):
 
 def 고유번호채우기(폴더, out):
     """핵심 · 예비에 고유번호가 빈 회사를 corpCode 로 푼다 — 뒤 도구(사슬 · 운영지표)가 DART 를 부를 수 있게."""
-    빈 = [r for r in out["핵심"] + out["예비"] if not r.get("고유번호")]
+    # 2026-12-03 넥센타이어 5차 4번: 해외 티커(시장 US · 종목코드 빈칸)는 DART 고유번호가 없다. 「못 푼 후보」 로 세지 않는다
+    빈 = [r for r in out["핵심"] + out["예비"] if not r.get("고유번호") and r.get("시장") != "US" and ("%s" % (r.get("종목코드") or "")).isdigit()]
     if not 빈:
         return 0
     try:
@@ -1299,8 +1714,9 @@ def main():
                     help="확인 모드에서 슬롯 몫을 넘는 「유」 — 핵심을 늘림(기본) · 예비에 더함 · 버림(옛 동작) — 2026-10-25")
     ap.add_argument("--핵심", type=int, default=6)
     ap.add_argument("--예비", type=int, default=4)
-    ap.add_argument("--고정핵심", default="", help="판단으로 정한 핵심 종목코드(쉼표) — 규모대 밖 · 수집 밖이어도 넣고 판단대장에 적는다(2026-10-24 W17)")
-    ap.add_argument("--고정예비", default="", help="판단으로 정한 예비 종목코드(쉼표)")
+    ap.add_argument("--고정핵심", default="", help="판단으로 정한 핵심 「코드:까닭」(쉼표 · 세미콜론 — 까닭은 생략 가능) — 규모대 밖 · 수집 밖이어도 넣고 "
+                                                  "판단대장에 까닭과 함께 적는다(2026-10-24 W17 · 까닭 2026-12-03)")
+    ap.add_argument("--고정예비", default="", help="판단으로 정한 예비 「코드:까닭」(쉼표 · 세미콜론)")
     ap.add_argument("--뺄", default="", help="뺄 종목코드와 까닭 「코드:까닭」(쉼표 · 세미콜론) — 판단대장에 적는다")
     ap.add_argument("--슬롯이름", default="단일")
     ap.add_argument("--슬롯", action="append", default=[], metavar="이름:비중:키워드",
@@ -1308,7 +1724,9 @@ def main():
     ap.add_argument("--목적", default="위험동종,운영동종",
                     help="표본 회사의 목적(위험동종 · 운영동종 — 쉼표). 사슬은 「위험동종」이 없는 회사에 시세를 받지 않는다")
     ap.add_argument("--환율", default="", help="원화 아닌 표시통화 환산 예: USD=1400 (적용 환율·기준일은 보고에 적는다)")
-    ap.add_argument("--지분", default="", help='JSON 파일/문자열 {"종목코드": {"관계": "…", "제외": false}}')
+    ap.add_argument("--지분", default="", help='JSON 파일/문자열 {"종목코드": {"관계": "…", "제외": false}}. 원문에서 읽은 모회사 · 계열회사 위에 덮는다(살릴 때 「제외: false」)')
+    ap.add_argument("--원문지분", default="", choices=["", "끔"],
+                    help="대상 원문(최대주주 · 계열회사 표)에서 모회사 · 계열회사를 읽어 거르는 것을 끈다(2026-12-03 넥센 6차 11번. 기본 켬, 처리는 설정 「원문지분관계」)")
     ap.add_argument("--접점", default="", help='JSON 파일/문자열 {"종목코드": "유|미확인|무"} 또는 슬롯마다 {"종목코드": {"슬롯이름": "유", "*": "무"}} — 원문 확인분만. '
                                              '「유」 는 매출 규모대 밖이어도 남는다(규모 차이 표시 — 2026-10-25)')
     ap.add_argument("--규모컷전원", action="store_true",
@@ -1331,6 +1749,7 @@ def main():
     판단반영(out, a, 폴더)
     모형반영(out, a, 폴더)                                     # 2026-10-25 FX5-P — 사업 모형 일치(판단 반영 뒤 — 고정 핵심은 두고 ★)
     out.pop("_슬롯행", None)
+    관련도붙이기(out, a)
     for r in out["핵심"] + out["예비"]:
         r.setdefault("목적", a.목적)
     채운 = 고유번호채우기(폴더, out)
@@ -1354,8 +1773,16 @@ def main():
         print("%3d %-12s %s %-3s %-16s %9s %8s %9s %s %s %s" % (
             r["순위"], r["회사명"][:12], r["종목코드"], r["경로"], r["산업분류"], r["매출액_억"], r["영업이익률"],
             r["자산_억"], r["상장일"], r["지분관계"], r["컷메모"]))
+    규차 = [x for x in out.get("접점확인대상") or [] if "규모대 밖" in "%s" % (x.get("까닭") or "")]
+    if 규차:                                   # 2026-12-03 대한유화 7차 14번: 사업 낱말이 맞는 띠 밖 후보를 탈락보다 먼저, 관련도 순으로
+        print("-- 규모 차 표시 %d곳 (사업 낱말이 맞고 매출 규모대 밖 · 관련도 순: 원문으로 접점 「유」 면 남는다)" % len(규차))
+        for x in 규차:
+            print("    %-12s %s 관련도 %.3f %s" % ((x.get("회사명") or "")[:12], x["종목코드"], (x.get("관련도") or {}).get("점", 0.0), x.get("까닭")))
+    _규차코드 = {x["종목코드"] for x in 규차}
     print("-- 탈락")
     for r in out["탈락"]:
+        if r["종목코드"] in _규차코드:
+            continue
         print("    %-12s %s %-3s %s %s" % (r["회사명"][:12], r["종목코드"], r["경로"], r.get("매출액_억"), r["탈락사유"]))
     if out["모호_보류"]:
         print("-- 모호 보류 %d곳 (경로 ① 미편입 — 조용히 버리지 않는다)" % len(out["모호_보류"]))

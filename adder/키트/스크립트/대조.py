@@ -243,7 +243,82 @@ def _자리말(지, 시트번호, 칸번호):
     return 시트명, 칸, ("%s!%s" % (시트명, 칸)) + ("" if 칸 == 글 else " 〔번호 %s!%s〕" % (시트번호, 글))
 
 
+재계산길 = "자동"          # 자동(formulas 가 있으면 그것, 없으면 LibreOffice) · formulas · 리브레. main 의 --재계산 이 정한다
+재계산쓴길 = None           # 이번 대조가 실제로 쓴 길(머리 글에 적는다)
+
+
+class 재계산오류(Exception):
+    """워크북을 다시 계산할 수단이 없다 - 종료 코드 2."""
+
+
 def 재계산(워크북, 시나리오, 지, 지문없이=False):
+    """워크북을 재계산해 칸 값을 읽는 함수를 낸다. formulas 패키지가 있으면 그것으로, 없으면 LibreOffice 로(`리브레재계산.py`)."""
+    global 재계산쓴길
+    길 = 재계산길
+    if 길 in ("자동", "formulas"):
+        try:
+            import formulas  # noqa: F401
+            길 = "formulas"
+        except ImportError:
+            if 길 == "formulas":
+                raise 재계산오류("formulas 패키지가 없습니다. `pip install formulas` 로 깔거나 --재계산 리브레 로 돌리십시오")
+            길 = "리브레"
+    if 길 == "리브레":
+        import 리브레재계산 as _리브레
+        if not _리브레.있나():
+            raise 재계산오류("워크북을 다시 계산할 수단이 없습니다. formulas 패키지도 LibreOffice 도 없습니다. " + _리브레.설치안내)
+        재계산쓴길 = "LibreOffice"
+        return _재계산_리브레(워크북, 시나리오, 지, 지문없이, _리브레)
+    재계산쓴길 = "formulas"
+    return _재계산_formulas(워크북, 시나리오, 지, 지문없이)
+
+
+def _재계산_리브레(워크북, 시나리오, 지, 지문없이, _리브레):
+    """LibreOffice 로 재계산한다. 시나리오 칸을 고친 사본을 openpyxl 로 저장하고(옛 계산값이 빠진다) LibreOffice 가 다시 계산한 값을 읽는다."""
+    import openpyxl
+    import tempfile
+    import shutil
+
+    임시 = tempfile.mkdtemp()
+    try:
+        사본 = os.path.join(임시, "src.xlsx")
+        wb = openpyxl.load_workbook(워크북)
+        지.확인(wb, 필수=not 지문없이)            # 이 워크북이 그 좌표 지도의 배치가 맞는지 - 지문이 없으면 멈춘다
+        시트명, 칸 = 지.자리(*적용시나리오칸)
+        wb[시트명][칸] = 시나리오
+        wb.save(사본)
+        try:
+            낸, 임시2 = _리브레.재계산(사본)
+        except _리브레.리브레오류 as e:
+            raise 재계산오류("%s" % e)
+        try:
+            값책 = _리브레.값책(낸)
+            표 = {ws.title: {c.coordinate: c.value for 줄 in ws.iter_rows() for c in 줄 if c.value is not None}
+                 for ws in 값책.worksheets}
+        finally:
+            shutil.rmtree(임시2, ignore_errors=True)
+    except Exception:
+        shutil.rmtree(임시, ignore_errors=True)
+        raise
+
+    def 읽기(시트, 셀):
+        장 = 표.get(시트)
+        if 장 is None:
+            return 값없음
+        v = 장.get(셀.replace("$", ""))
+        if v is None:
+            return None                  # 빈칸(LibreOffice 는 모든 수식 칸의 값을 낸다 - 값이 없으면 빈칸이다)
+        if isinstance(v, bool):
+            return v
+        try:
+            return float(v)
+        except Exception:
+            return v
+
+    return 읽기, 임시
+
+
+def _재계산_formulas(워크북, 시나리오, 지, 지문없이=False):
     """formulas 패키지로 워크북을 재계산한다. 키 형식은 '[파일명.xlsx]시트명'!셀
     — 파일명은 원형 그대로, 시트명만 대문자화."""
     import formulas
@@ -484,9 +559,25 @@ def 구조견줌(워크북, 지, 지문없이=False):
     return [말 + " — **좌표 지도와 다릅니다**"] + 경보, 경보
 
 
+def _번역납품본(워크북):
+    """`scripts/export_en_workbook.py` 가 영문으로 바꾼 납품본인가(탭 이름 `1. Value_per_share`)."""
+    try:
+        import openpyxl                                  # noqa: PLC0415
+        wb = openpyxl.load_workbook(워크북, read_only=True)
+        try:
+            return "1. Value_per_share" in wb.sheetnames
+        finally:
+            wb.close()
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
 def _내부한국어본(워크북):
     """영문 시트(`1. Value_per_share`)로 변환된 납품본이면 곁의 `짓기/_internal_ko.xlsx` 를 돌려준다."""
     if not 워크북 or not os.path.isfile(워크북):
+        return 워크북
+    if not _번역납품본(워크북):
+        # 한국어 워크북 · 생성기가 영어로 지은 워크북(`--언어 en`, 좌표 지도가 그 워크북의 것)은 그대로 본다
         return 워크북
     for _후 in (
         os.path.join(os.path.dirname(os.path.abspath(워크북)), "짓기", "_internal_ko.xlsx"),
@@ -535,6 +626,8 @@ def 대조(워크북, 가정경로, 임계=1.0, 상대=1e-9, 지문없이=False)
             총수[k] += 수[k]
         없음0줄 |= 수["없음0줄"]
         대조.줄수 = {k: v for k, v in 수.items() if k not in 총수 and k != "없음0줄"}
+    if 재계산쓴길 == "LibreOffice":
+        지문줄.append("재계산: LibreOffice. 함수 셈이 엑셀과 다를 수 있다. 어긋남이 없으면 엔진과 같은 값이다")
     머리 = ("대조 결과 — 임계 %g (절대) · %g (상대). 어긋난 자리 %d곳 · 견준 칸 %d(전 열 %d · 스칼라 %d) · "
           "건너뛴 칸 %d(엔진이 값을 내지 않는 칸 — 워크북은 빈칸 · 글 %d칸 · 0 %d칸)"
           % (임계, 상대, 총어긋남, 총수["전열"] + 총수["스칼라"], 총수["전열"], 총수["스칼라"], 총수["건너뜀"],
@@ -560,9 +653,13 @@ def main():
     ap.add_argument("--출력", default=None)
     ap.add_argument("--자체검사만", action="store_true")
     ap.add_argument("--경보무시", action="store_true", help="자체 검사 경보만 있으면 rc에 반영하지 않는다")
+    ap.add_argument("--재계산", default="자동", choices=("자동", "formulas", "리브레"),
+                    help="워크북 수식을 다시 계산하는 길. 자동은 formulas 패키지가 있으면 그것, 없으면 LibreOffice")
     ap.add_argument("--지문없이", action="store_true",
                     help="배치 지문이 없는 옛 워크북도 대조한다 — 짝을 확인하지 못했으므로 「지문 미확인」 경보가 남고 rc=1 이다")
     a = ap.parse_args()
+    global 재계산길
+    재계산길 = a.재계산
 
     if len(a.인자) == 1:
         워크북, 가정경로 = None, a.인자[0]
@@ -625,6 +722,9 @@ def main():
         except _좌표.좌표오류 as e:
             sys.stderr.write("좌표 오류 — %s\n" % e)
             sys.exit(입력오류)
+        except 재계산오류 as e:
+            sys.stderr.write("재계산 오류: %s\n" % e)
+            sys.exit(입력오류)
         except _다리.다리오류 as e:
             sys.stderr.write("가정 JSON 오류 — %s\n" % e)
             sys.exit(입력오류)
@@ -634,6 +734,12 @@ def main():
         except (KeyError, TypeError, ValueError) as e:
             sys.stderr.write("가정 JSON 오류 — %s\n" % e)
             sys.exit(입력오류)
+        # 대조한 워크북의 파일 해시: 납품 관문(납품관문.py)이 이 대조가 지금 마감본의 것인지 본다
+        try:
+            with open(워크북, "rb") as _f:
+                본문 += "\n대조한 워크북: %s · 파일 해시 %s" % (os.path.basename(워크북), __import__("hashlib").sha256(_f.read()).hexdigest())
+        except OSError:
+            pass
         print(본문)
         조각.append(본문)
 

@@ -3,8 +3,9 @@
 requests
 openpyxl
 xlrd
-# 선택 — 엑셀 수식 재계산: Windows + Excel 이면 pywin32, 엑셀이 없으면 formulas(준비점검 ③ 이 고른다)
+# 선택 — 엑셀 수식 재계산: Windows + Excel 이면 pywin32, 엑셀이 없으면 formulas 또는 LibreOffice(파이썬 패키지가 아니다 · libreoffice.org). 준비점검 ③ 이 고른다
 # pywin32; sys_platform == "win32"
 # formulas
-# 선택 — 한국IR협의회 리서치 보고서 받기(kirs_리포트.py): 사이트 인증서 사슬이 certifi 로 검증되지 않아 운영체제 저장소를 쓴다
+# 선택 — 한국IR협의회 리서치 보고서 받기(kirs_리포트.py): 사이트 인증서 사슬이 certifi 로 검증되지 않아 운영체제 저장소를 쓴다.
+# 없어도 돈다. 서버가 빠뜨린 중간 인증서를 AIA 주소에서 받아 certifi 묶음 곁에 두고 검증한다(2026-12-03)
 # truststore

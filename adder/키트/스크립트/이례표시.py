@@ -4,6 +4,7 @@
     python 스크립트/이례표시.py 가정.json                                   # → 가정 곁 _raw/이례표시.json · 표를 찍는다
     python 스크립트/이례표시.py 가정.json --자리 앵커,운전자본               # 재는 자리를 고른다(앵커 · 운전자본 · 성격별 · 유사기업)
     python 스크립트/이례표시.py 가정.json --낼 경로.json --설정 다른설정.json
+    python 스크립트/이례표시.py 가정.json --βU _raw/peers/βU_핵심예비.json  # 유사기업 자리의 βU 재료를 명시(짝 csv 도 그 표본)
 
 무엇 — Modified Z = 0.6745 × (x − 중앙값) ÷ MAD(중앙값 절대편차). |Z| 가 문턱(설정 3.5)을 넘는 점을 표시한다.
   평균 · 표준편차로 재면 튀는 점이 기준 자체를 끌어당겨 제 자신을 가린다. 중앙값 · MAD 는 그 영향을 거의 안 받는다 —
@@ -306,8 +307,10 @@ def _대상행인가(r):
     return nm.endswith("(대상)") or (r.get("경로") or "").strip() == "-" or "대상회사 참고행" in ("%s" % r.get("왜", ""))
 
 
-def 유사기업계열(가정경로, 설정):
-    """표본마다 [(항목, [(회사, 값)])]. → ([(표본, 항목, 점들)], [경로], 까닭)."""
+def 유사기업계열(가정경로, 설정, βU경로=None, 고름=None):
+    """표본마다 [(항목, [(회사, 값)])]. 반환: ([(표본, 항목, 점들)], [경로], 까닭).
+    `βU경로` 를 주면 그 재료와 짝 csv 만 본다(2026-12-03 넥센타이어 5차 18번: 자동 고르기가 같은 창 끝의 가장 늦게 쓴 판을 집어 CP3 뒤
+    재실행이면 넓은 표본을 읽었다). `고름`(dict)을 주면 고른 파일과 까닭을 담는다."""
     항목들 = 설정.get("유사기업항목") or ["βU", "βU_현금보정", "PER", "PBR"]
     표본 = {}
     json표본 = set()      # βU 산출(json)이 있는 표본은 βU 를 json 에서만 — csv 와 회사 키가 달라도 두 번 세지 않는다
@@ -319,9 +322,15 @@ def 유사기업계열(가정경로, 설정):
         가정 = None
     for raw in _raw폴더(가정경로):
         peer = os.path.join(raw, "peers")
-        # 1.1.4 — 레터 · 갭해석과 같은 βU 재료 하나(창 끝 날짜로 고른 판)와 그 짝 csv 만 본다. 종전에는 폴더의 βU 산출 · csv 를 다 읽어
+        # 1.1.4 — 갭해석과 같은 βU 재료 하나(창 끝 날짜로 고른 판)와 그 짝 csv 만 본다. 종전에는 폴더의 βU 산출 · csv 를 다 읽어
         # 옛 창 · 오염 판 표본(「핵심예비_T」)의 중앙값으로 경보했다(1.1.3 재실행 회차)
-        고 = 피어경로.βU재료고르기(os.path.dirname(raw), 가정)
+        if βU경로:
+            _p = βU경로 if os.path.isabs(βU경로) else os.path.join(os.path.dirname(raw), βU경로)
+            고 = {"경로": os.path.abspath(_p), "까닭": "명시(--βU)"} if os.path.exists(_p) else None
+        else:
+            고 = 피어경로.βU재료고르기(os.path.dirname(raw), 가정)
+        if isinstance(고름, dict) and 고:
+            고름.update({"βU": os.path.relpath(고["경로"], os.path.dirname(raw)), "까닭": 고.get("까닭"), "후보수": 고.get("후보수")})
         jsons = [고["경로"]] if 고 else []
         짝 = 피어경로.βU짝csv(os.path.dirname(raw), 고["경로"]) if 고 else None
         for p in jsons:
@@ -382,7 +391,7 @@ def _퍼(x, 항목):
     return "%.1f%%" % (x * 100)
 
 
-def 돌기(가정경로, 설정, 고른=None):
+def 돌기(가정경로, 설정, 고른=None, βU경로=None):
     고른 = list(고른 or 설정.get("자리") or 자리들)
     문턱 = 설정.get("문턱", 3.5)
     계열, 표시, 건너뜀, 신호 = [], [], [], []
@@ -440,8 +449,11 @@ def 돌기(가정경로, 설정, 고른=None):
                 continue
             담기(자리, 묶음, "시계열")
         elif 자리 == "유사기업":
-            묶음, ps, 까 = 유사기업계열(가정경로, 설정)
+            고름 = {}
+            묶음, ps, 까 = 유사기업계열(가정경로, 설정, βU경로, 고름)
             입력["유사기업"] = ps
+            if 고름:
+                입력["유사기업재료"] = 고름
             if not 묶음:
                 건너뜀.append({"자리": 자리, "까닭": 까})
                 continue
@@ -477,6 +489,7 @@ def main(argv=None):
     ap.add_argument("--자리", default=None, help="쉼표로 — 앵커 · 운전자본 · 성격별 · 유사기업 (기본: 설정의 자리 전부)")
     ap.add_argument("--낼", default=None, help="산출 경로(기본: 가정 곁 _raw/이례표시.json)")
     ap.add_argument("--설정", default=None, help="설정 파일(기본: 스크립트 곁 이례표시설정.json)")
+    ap.add_argument("--βU", dest="βU", default=None, help="유사기업 자리의 βU 재료(_raw/peers/βU_*.json: 가정 폴더 기준 또는 절대 경로). 없으면 자동으로 고르고 고른 파일을 찍는다")
     a = ap.parse_args(argv)
     if not os.path.exists(a.가정):
         print("가정 파일이 없습니다: %s" % a.가정)
@@ -495,7 +508,14 @@ def main(argv=None):
     if 고른 and any(x not in 자리들 for x in 고른):
         print("모르는 자리: %s (앵커 · 운전자본 · 성격별 · 유사기업)" % ", ".join(x for x in 고른 if x not in 자리들))
         return 입력오류
-    결과 = 돌기(a.가정, 설정, 고른)
+    결과 = 돌기(a.가정, 설정, 고른, a.βU)
+    _고 = (결과.get("입력") or {}).get("유사기업재료")
+    if _고:
+        print("유사기업 재료: %s. 까닭: %s%s" % (_고["βU"], _고.get("까닭") or "",
+                                       (" · 다른 표본이면 --βU 로 준다(후보 %d판)" % _고["후보수"]) if (_고.get("후보수") or 0) > 1 else ""))
+    elif a.βU and (고른 is None or "유사기업" in 고른):
+        print("--βU 파일이 없습니다: %s" % a.βU)
+        return 입력오류
     밖 = a.낼 or os.path.join(os.path.dirname(os.path.abspath(a.가정)), "_raw", "이례표시.json")
     os.makedirs(os.path.dirname(밖), exist_ok=True)
     io.open(밖, "w", encoding="utf-8").write(json.dumps(결과, ensure_ascii=False, indent=1))

@@ -132,7 +132,7 @@ def 받기(종목, 연도, 분기, 보고, 곳):
     p = os.path.join(곳, "t164sb01_%s_%sQ%s_%s.html" % (종목, 연도, 분기, 보고))
     if os.path.exists(p) and os.path.getsize(p) > 10000:
         return p, 주소
-    r = requests.get(주소, headers={"User-Agent": "Mozilla/5.0"}, timeout=120)
+    r = requests.get(주소, headers={"User-Agent": "DCF-research/1.0"}, timeout=120)
     r.raise_for_status()
     if b"ix:nonFraction" not in r.content:
         raise RuntimeError("재무제표가 없는 응답(%d바이트) — 그 분기 보고서가 아직 없거나 종목 · 보고 구분이 다르다" % len(r.content))
@@ -145,7 +145,7 @@ def 종가받기(종목, 날짜, 곳):
     """대만증권거래소(TWSE) 일별 시세(STOCK_DAY) → 평가기준일(휴장이면 앞 마지막 거래일)의 원주 종가. 상장 시장이 TPEx(上櫃)면 이 창구에 없다 — 알린다."""
     import requests                                  # noqa: PLC0415
     주소 = "https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=%s&stockNo=%s&response=json" % (날짜.replace("-", ""), 종목)
-    r = requests.get(주소, headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
+    r = requests.get(주소, headers={"User-Agent": "DCF-research/1.0"}, timeout=60)
     r.raise_for_status()
     d = r.json()
     if d.get("stat") != "OK" or not d.get("data"):

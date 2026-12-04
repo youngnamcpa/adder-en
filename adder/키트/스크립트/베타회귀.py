@@ -47,9 +47,7 @@ import requests
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "_raw", "베타회귀")
-H = {"User-Agent": "Mozilla/5.0"}
-SISE = ("https://api.finance.naver.com/siseJson.naver?symbol=%s&requestType=1"
-        "&startTime=%s&endTime=%s&timeframe=day")
+H = {"User-Agent": "DCF-research/1.0"}
 FOREIGN = "https://api.stock.naver.com/chart/foreign/%s/%s?periodType=weekCandle&count=110"
 try:                                                         # 미국 — Yahoo 창년 주봉(sec_주봉.py)
     _jspec = importlib.util.spec_from_file_location("sec_주봉", os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -79,10 +77,11 @@ def _캐시(이름, 만들기):
 
 
 def 국내일봉(code, 부터, 까지):
-    def 받기():
-        t = requests.get(SISE % (code, 부터, 까지), headers=H, timeout=40).text.strip()
-        arr = ast.literal_eval(t.replace("\n", " "))
-        return [(str(r[0]), float(r[4])) for r in arr[1:]]
+    def 받기():                                               # 2026-11-29 — 공식 창구(`시세창구.py`): 종목은 권리 사건 조정 · 지수는 한국은행
+        import 시세창구 as _창                                   # noqa: PLC0415
+        if str(code).upper().lstrip(".") in ("KOSPI", "KOSDAQ", "KS11", "KQ11"):
+            return [(d, c) for d, c in _창.지수일별(code, 부터, 까지)]
+        return [(d, c) for d, c in _창.국내일별(code, 부터, 까지)[0]]
     return _캐시("kr_%s_%s_%s.json" % (code, 부터, 까지), 받기)
 
 
@@ -114,7 +113,6 @@ def 해외주봉(tic, 지수냐=False):
     return _캐시("us_%s.json" % tic.replace(".", "_"), 받기)
 
 
-BASIC = "https://m.stock.naver.com/api/stock/%s/basic"
 _시장 = {"Y": "KOSPI", "K": "KOSDAQ", "N": "KONEX", "KS": "KOSPI", "KQ": "KOSDAQ",
        "유가": "KOSPI", "유가증권": "KOSPI", "코스피": "KOSPI", "KOSPI": "KOSPI",
        "코스닥": "KOSDAQ", "KOSDAQ": "KOSDAQ", "코넥스": "KONEX", "KONEX": "KONEX"}
@@ -149,16 +147,18 @@ def 캐시시장(code, root=None):
 
 def 네이버시장(code):
     """네이버 종목 기본정보의 stockExchangeType — 시세와 같은 창구. 캐시한다."""
-    def 받기():
+    def 받기():                                               # 2026-11-29 — 공공데이터포털 주식시세의 시장 구분(`mrktCtg`). 이름은 옛 것을 둔다
+        import 시세창구 as _창                                   # noqa: PLC0415
+        오 = datetime.date.today()
         try:
-            j = requests.get(BASIC % code, headers=H, timeout=20).json()
-        except (requests.RequestException, ValueError):
+            원 = _창.국내원본(code, (오 - datetime.timedelta(days=20)).strftime("%Y%m%d"), 오.strftime("%Y%m%d"))
+        except (_창.키없음, _창.받기실패):
             return None
-        t = (j.get("stockExchangeType") or {})
-        m = _시장.get(str(t.get("code") or "")) or _시장.get(str(t.get("name") or ""))
-        return {"시장": m, "원문": t.get("code") or t.get("name")} if m else None
+        원문 = next((r["시장"] for r in reversed(원) if r.get("시장")), None)
+        m = _시장.get(str(원문 or "").upper())
+        return {"시장": m, "원문": 원문} if m else None
     v = _캐시("mkt_%s.json" % code, 받기)
-    return (v["시장"], "네이버 기본정보 stockExchangeType=%s" % v.get("원문")) if v else (None, None)
+    return (v["시장"], "공공데이터포털 주식시세 시장구분=%s" % v.get("원문")) if v else (None, None)
 
 
 def 상장시장(항목, 기본=None, root=None):
@@ -244,11 +244,11 @@ def main():
     부터 = str(int(기준[:4]) - a.창년) + 기준[4:]
 
     print("시장 β 회귀 — 주간 수익률 · 기준일 %s 까지 %d년(%s~) · 사양 %d주" % (기준, a.창년, 부터, 52 * a.창년))
-    print("채택 규칙 — **R² 가 문턱이다**: R² ≥ 0.15 면 βL 을 언레버해 쓸 수 있고,")
-    print("  R² < 0.10 이면 회귀가 시장과 거의 무관하게 움직였다는 뜻이라 **채택 불가**")
-    print("  (매핑표 βu 유지 + 이 실측을 근거 칸에 병기). 그 사이는 사람이 판단한다.")
-    print("  실측 — 채택 가능: 이차전지 4사 0.23~0.30 · GOOGL 0.34 · MSFT 0.40 /")
-    print("  채택 불가: XOM·CVX·T·SKT·KT·CJ제일제당 0.00~0.07 · 삼바 0.06 — 저β 방어주의")
+    print("읽는 법 — 이 표의 R² 로 채택 · 불가를 가르지 않는다(1.1.3 부터 — 문턱 한 점이 기본값을 크게 움직였다).")
+    print("  기본값은 `βU본값.축소규칙` 의 정밀도 가중이다: 회귀 βU(동종 중앙값 · 대상 자체)와 업종 βU 를 회귀의 표준오차로 가중한다.")
+    print("  R² 가 낮은 회귀는 빠지지 않고 표준오차가 커서 가볍게 들어간다(키트 CLAUDE.md 「베타 입력 규칙」).")
+    print("  참고 실측 — 높은 쪽: 이차전지 4사 0.23~0.30 · GOOGL 0.34 · MSFT 0.40 /")
+    print("  낮은 쪽: XOM·CVX·T·SKT·KT·CJ제일제당 0.00~0.07 · 삼바 0.06 — 저β 방어주의")
     print("  낮은 R² 는 β 의 문제가 아니라 시장이 성장소멸·환원을 따로 할인한다는 신호다.")
     print("%-14s %8s %8s %6s   비고" % ("대상", "βL", "R²", "표본"))
 

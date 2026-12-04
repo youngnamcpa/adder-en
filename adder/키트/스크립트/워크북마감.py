@@ -2,7 +2,7 @@
 """워크북마감 — 부은 워크북을 마감한다 (W6b · 설계 3_점검_마감 5절 · 6_산식_설계 10-4).
 
   python 스크립트/워크북마감.py <부은 워크북.xlsx> <가정.json> [--낼 <마감본.xlsx>] [--출력 <워크북마감.txt>]
-                                [--지도 <좌표지도.json>] [--재계산 자동|엑셀|formulas]
+                                [--지도 <좌표지도.json>] [--재계산 자동|엑셀|formulas|리브레]
 
   ① 판      좌표 지도 · 구조 선언과 워크북의 일치(I-151 — 구조 지문) · 굳힌 일정의 일치(I-152 — `일정전개.py --검산` 의 종료 코드)
   ② 엔진    세 시나리오의 주당가치 · 영업가치 · 주주가치
@@ -15,11 +15,11 @@
   ⑦ 개인 정보  납품 워크북은 독자에게 나간다 — 저장 전에 문서 속성의 작성자 · 마지막으로 수정한 사람 · 회사 · 관리자 · 설명 · 키워드 ·
             주제 · 범주를 비우고(작성자는 「DCF 시작키트」) 사용자 지정 속성은 키트의 것(배치 지문 · 부음 표식)만 남기며 엑셀이 저장할 때
             개인 정보를 지우게 한다(RemovePersonalInformation). 저장한 마감본의 문서 속성에 이 PC 의 사용자 이름이 남으면 I-154 Error(W6d)
-종료 코드: 0 마감 · 1 미완(미완 목록을 낸다) · 2 입력오류(파일 · JSON · 좌표 지도 · 엔진 · 엑셀과 formulas 모두 실패)
+종료 코드: 0 마감 · 1 미완(미완 목록을 낸다) · 2 입력오류(파일 · JSON · 좌표 지도 · 엔진 · 엑셀 · formulas · LibreOffice 모두 실패)
 
 엑셀은 `DispatchEx` 로 따로 띄운 것만 쓰고 그것만 끝낸다(사용자의 엑셀에 닿지 않는다). 원본 워크북을 직접 열지 않는다 — 임시 사본에서
-계산하고 마감본(--낼, 기본: 원본 곁의 「<이름>_마감.xlsx」)으로 저장한다. 엑셀을 띄우지 못하면 formulas 로 판정하고 그 사실을 적는다
-(그때 마감본에는 계산값이 없다). 가정 점검(자체검사)은 이 판의 판정에 넣지 않는다 — W7a 가 잇는다.
+계산하고 마감본(--낼, 기본: 원본 곁의 「<이름>_마감.xlsx」)으로 저장한다. 엑셀을 띄우지 못하면 formulas 로, formulas 패키지도 없으면
+LibreOffice(`리브레재계산.py`)로 판정하고 그 사실을 적는다(그때 마감본에는 계산값이 없다. 엑셀이나 LibreOffice 로 열면 그 자리에서 계산된다). 가정 점검(자체검사)은 이 판의 판정에 넣지 않는다 — W7a 가 잇는다.
 """
 import argparse
 import collections
@@ -157,6 +157,17 @@ def 점검목록읽기():
         return json.load(f)
 
 
+def 입힌글(지):
+    """좌표 지도의 언어로 지은 워크북이면 그 언어의 시트 글 사전({한국어 글: 그 언어 글}, templates/<언어>/시트라벨.json 의 「글」).
+    한국어판이거나 사전이 없으면 빈 사전. 15번 점검 이름을 점검목록(한국어)과 견줄 때 쓴다."""
+    언어 = ("%s" % (지.자료.get("언어") or "ko")).strip() or "ko"
+    곳 = os.path.join(여기, "..", "templates", 언어, "시트라벨.json")
+    if 언어 == "ko" or not os.path.isfile(곳):
+        return {}
+    with io.open(곳, encoding="utf-8") as f:
+        return json.load(f).get("글") or {}
+
+
 def 의견요건(글):
     """검토 의견이 요건(15자 이상 · 한마디가 아님)을 채우는가 → 모자란 까닭 글(채우면 None)."""
     글 = ("%s" % (글 or "")).strip()
@@ -286,7 +297,7 @@ def 빈칸자리(wb, 지, 가정=None):
             if "S12R%03d" % 번 in 접:
                 continue
             v = 장.값("근거1", 번)
-            if isinstance(v, str) and v.strip().startswith("[기본값]"):
+            if isinstance(v, str) and (v.strip().startswith("[기본값]") or v.strip().lower().startswith("[default]")):   # 영문판 딱지도
                 낸["C-109"].append("12번 %s %s" % (번, 장.값("이름", 번) or ""))
     except (좌표.좌표오류, KeyError, ValueError, TypeError):
         pass
@@ -302,6 +313,39 @@ def 빈칸자리(wb, 지, 가정=None):
 
 
 # ───────────────────────────── ⑤ 재계산 ─────────────────────────────
+def 요약접을줄(wb, 지):
+    """0. 요약에서 접을 줄의 행 ID: 붓기가 글을 싣지 않은 줄(구획의 상한까지 선 빈 줄)과, 글이 한 줄도 없는 구획의 구획머리 · 머리 줄.
+
+    구획과 줄의 대응은 붓기와 같은 `요약시트설정.json` 에서 읽는다(줄의 자리와 상한은 생성기 납품시트/S00.jsonl). 0번이 없는 배치면 빈 목록."""
+    try:
+        s0 = 지.장(wb, "0")
+        with io.open(os.path.join(여기, "요약시트설정.json"), encoding="utf-8") as f:
+            설 = json.load(f)
+    except (좌표.좌표오류, KeyError, ValueError, OSError):
+        return []
+
+    def 있나(번):
+        try:
+            return 지.행("0", 번) is not None
+        except 좌표.좌표오류:
+            return False
+
+    낸 = []
+    이름열 = 지.이름열ID("0") or "이름"
+    for 구 in 설["구획"].values():
+        첫 = 구["첫줄"]
+        글열 = 구["칸"]["글"]
+        줄, 번 = [], 첫
+        while 있나(번) and s0.값(이름열, 번) not in (None, ""):      # 구획 끝의 빈 줄(이름 칸이 빈 줄)에서 멎는다: 붓기 `_요약붓기` 와 같은 셈
+            줄.append(번)
+            번 += 1
+        빈 = [n for n in 줄 if s0.값(글열, n) in (None, "")]
+        낸 += ["S00R%03d" % n for n in 빈]
+        if 줄 and len(빈) == len(줄):               # 구획이 통째로 비었다: 구획머리와 머리 줄도 접는다
+            낸 += ["S00R%03d" % n for n in range(첫 // 10 * 10, 첫) if 있나(n)]
+    return 낸
+
+
 def _읽을칸(지, 줄들, 첫열):
     """재계산 뒤에 읽을 칸 → {열쇠: (시트 이름, 칸)}."""
     칸 = {}
@@ -472,6 +516,41 @@ def formulas재계산(사본, 낼곳, 지, 읽을칸, 납품시나리오):
     return 결과
 
 
+def 리브레재계산(사본, 낼곳, 지, 읽을칸, 납품시나리오):
+    """엑셀도 formulas 도 없을 때 - LibreOffice 로 세 시나리오를 계산해 읽는다. 마감본은 openpyxl 로 저장한다(계산값이 남지 않는다 ·
+    서식은 스캐폴드 그대로다 - LibreOffice 가 다시 쓴 파일은 값을 읽는 데만 쓴다)."""
+    import 리브레재계산 as _리브레        # noqa: PLC0415
+    시작 = time.time()
+    시트명, 칸 = 지.자리(*적용시나리오칸)
+    결과 = {"시나리오": collections.OrderedDict(), "쪽": {}}
+    임시 = tempfile.mkdtemp(prefix="워크북마감_")
+    try:
+        for 시 in 시나리오목록:
+            wb = openpyxl.load_workbook(사본)
+            wb[시트명][칸].value = 시
+            p = os.path.join(임시, "calc_%d.xlsx" % 시나리오목록.index(시))
+            wb.save(p)
+            낸, 임시2 = _리브레.재계산(p)
+            try:
+                값책 = _리브레.값책(낸)
+                값 = {}
+                for 키, (시트, a) in 읽을칸.items():
+                    c = 값책[시트][a.replace("$", "")] if 시트 in 값책.sheetnames else None
+                    값[키] = None if c is None or _리브레.오류인가(c) else c.value
+                오류칸, 보기, _갈래 = _리브레.오류칸(값책)
+            finally:
+                shutil.rmtree(임시2, ignore_errors=True)
+            결과["시나리오"][시] = {"값": 값, "순환": [], "오류칸": 오류칸, "오류보기": 보기}
+        wb = openpyxl.load_workbook(사본)
+        wb[시트명][칸].value = 납품시나리오
+        _속성비우기_openpyxl(wb)
+        wb.save(낼곳)
+    finally:
+        shutil.rmtree(임시, ignore_errors=True)
+    결과["초"] = round(time.time() - 시작, 1)
+    return 결과
+
+
 def _생성기():
     import 스캐폴드짓기                 # noqa: PLC0415
     return 스캐폴드짓기.생성기곳()
@@ -507,6 +586,8 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
     시작 = time.time()
     if not os.path.exists(워크북):
         raise 마감오류("워크북이 없다: %s" % 워크북)
+    with open(워크북, "rb") as f:
+        원본해시 = _해시(f.read())                      # 마감이 읽은 워크북(붓기의 산출)의 파일 해시. 마감 기록에 싣는다
     try:
         with io.open(가정경로, encoding="utf-8") as f:
             가정 = json.load(f)
@@ -562,13 +643,14 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
     빈자리 = 빈칸자리(wb, 지, 새가정)
     # I-54 검증 시트 판 — 번호 · 점검 항목이 점검목록과 같은가
     판다른 = []
+    입힌 = 입힌글(지)                  # 영어판: 점검 이름은 사전의 말로 섰다
     for p, r, 자리 in 줄들:
         if r is None:
             판다른.append("%s 줄이 없다" % p["id"])
             continue
         이름 = 지.시트("15")
         번호값, 이름값 = wb[이름][자리["번호"]].value, wb[이름][자리["이름"]].value
-        if 번호값 != p["id"] or 이름값 != p["이름"]:
+        if 번호값 != p["id"] or 이름값 not in (p["이름"], 입힌.get(p["이름"])):
             판다른.append("%s (워크북 %s · %s)" % (p["id"], 번호값, 이름값))
     # I-52 미사용 표지 — 워크북의 표지가 가정의 선언(구조가 쓰지 않는 매출 구분 포함)에서 나온 자리인가
     기대표지 = {(시, 번) for 시, 번, _열, _까닭, _글 in 미사용.표지자리(새가정)}
@@ -592,6 +674,8 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
         접을 += ["S17R%03d" % n for n in range(101, 181) if s17.값("노드", n) in (None, "")]
     except (좌표.좌표오류, KeyError, ValueError):
         pass
+    요약접은 = 요약접을줄(wb, 지)                 # 0. 요약: 글이 실리지 않은 줄 · 글이 한 줄도 없는 구획(머리 줄까지)
+    접을 += 요약접은
     해당없음 = []
     for p, r, 자리 in 줄들:
         if r is not None and 자리.get("적용") and wb[지.시트("15")][자리["적용"]].value == "=0":
@@ -611,7 +695,7 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
         # ⑤ 재계산
         첫열 = 지.기간열()[0]
         읽을 = _읽을칸(지, 줄들, 첫열)
-        방식, 계 = None, None
+        방식, 계, formulas실패 = None, None, ""
         if 재계산 in ("자동", "엑셀"):
             try:
                 계 = 엑셀재계산(사본2, 낼곳, 지, 읽을, 납품시나리오)
@@ -620,12 +704,25 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
                 if 재계산 == "엑셀":
                     raise 마감오류("엑셀로 다시 계산하지 못했다 — %s" % e)
                 방식 = "formulas (엑셀 실패: %s)" % ("%s" % e)[:80]
-        if 계 is None:
+        if 계 is None and 재계산 != "리브레":
             try:
                 계 = formulas재계산(사본2, 낼곳, 지, 읽을, 납품시나리오)
                 방식 = 방식 or "formulas"
             except Exception as e:                             # noqa: BLE001
-                raise 마감오류("엑셀과 formulas 모두 다시 계산하지 못했다 — %s" % e)
+                if 재계산 == "formulas":
+                    raise 마감오류("formulas 로 다시 계산하지 못했다: %s" % e)
+                formulas실패 = ("%s" % e)[:80]
+        if 계 is None:                                         # 엑셀도 formulas 도 없으면 LibreOffice(맥 · 리눅스에서도 무료로 깐다)
+            try:
+                계 = 리브레재계산(사본2, 낼곳, 지, 읽을, 납품시나리오)
+                방식 = "LibreOffice"
+            except Exception as e:                             # noqa: BLE001
+                if 재계산 == "리브레":
+                    raise 마감오류("LibreOffice 로 다시 계산하지 못했다: %s" % e)
+                raise 마감오류("엑셀 · formulas · LibreOffice 어느 것으로도 다시 계산하지 못했다. 셋 가운데 하나가 있어야 한다. "
+                           "Windows 는 Excel 과 `pip install pywin32`, 그 밖은 `pip install formulas` 또는 LibreOffice 설치"
+                           "(https://www.libreoffice.org · 맥 `brew install --cask libreoffice`).\n"
+                           "    formulas: %s\n    LibreOffice: %s" % (formulas실패, e))
     finally:
         shutil.rmtree(임시, ignore_errors=True)
 
@@ -676,7 +773,8 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
     # 도구 점검 — I-153 순환 · I-51 오류 값 칸 · I-53 엔진 = 워크북 · I-54 판 · C-51 의견 · 총괄 칸
     순환 = {시: 계["시나리오"][시]["순환"] for 시 in 시나리오목록 if 계["시나리오"][시]["순환"]}
     도구["I-153"] = (1 if 순환 else 0, ("순환 참조 — " + " · ".join("%s %s" % (시, ", ".join(x)) for 시, x in 순환.items())) if 순환
-                    else ("순환 참조 없음" if 방식 == "엑셀" else "formulas — 값 없는 수식 칸으로 본다"))
+                    else ("순환 참조 없음" if 방식 == "엑셀" else ("LibreOffice: 순환은 오류 값 칸으로 본다" if 방식 == "LibreOffice"
+                                                                 else "formulas — 값 없는 수식 칸으로 본다")))
     오류칸 = {시: 계["시나리오"][시]["오류칸"] for 시 in 시나리오목록}
     도구["I-51"] = (1 if any(오류칸.values()) else 0, "오류 값 칸 " + " · ".join("%s %d" % kv for kv in 오류칸.items())
                    + ("" if not any(오류칸.values()) else " (%s)" % " · ".join(계["시나리오"][시]["오류보기"][0] for 시 in 시나리오목록 if 계["시나리오"][시]["오류보기"])))
@@ -746,8 +844,8 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
          "  도구 점검    " + " · ".join("%s %s" % (k, "N/A" if v[0] is None else ("OK" if v[0] == 0 else "Error")) for k, v in 도구.items()),
          "  주당가치     " + " · ".join("%s %s" % (시, "{:,.2f}".format(엔진값[시]["주당가치"])) for 시 in 시나리오목록)
          + " — 1번 시나리오별 결과 %d칸에 실었다" % n기입,
-         "  접은 줄      %d줄 (미사용 · 쓰지 않는 매출 구분 %d · 해당 없는 점검 %d) · 구획 번호 %d칸 · 주당 소수 %s"
-         % (서식.get("접은 줄", 0), len(접을), len(해당없음), 서식.get("구획 번호", 0), 서식.get("주당 소수") or "아님(원 · 엔)"),
+         "  접은 줄      %d줄 (미사용 · 쓰지 않는 매출 구분 %d · 해당 없는 점검 %d%s) · 구획 번호 %d칸 · 주당 소수 %s"
+         % (서식.get("접은 줄", 0), len(접을) - len(요약접은), len(해당없음), (" · 0번 요약의 빈 줄 %d" % len(요약접은)) if 요약접은 else "", 서식.get("구획 번호", 0), 서식.get("주당 소수") or "아님(원 · 엔)"),
          "  가정 점검    판정에 넣지 않음(자체검사 — W7a)"]
     for 갈래, 번호, 이름, 글 in 미완:
         L.append("  [%s] %s %s — %s" % (갈래, 번호, 이름, 글))
@@ -757,7 +855,9 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
         L.append("  곁 좌표 지도 %s" % 짝)
     # ADDER English Edition: preserve internal coordinate-verified copy under 짓기/_internal_ko.xlsx
     # and automatically convert the deliverable workbook (`낼곳`) into 100% American English.
-    if os.environ.get("ADDER_SKIP_EN_EXPORT") != "1":
+    # 생성기가 이미 영어로 지은 워크북(`회차실행 --언어 en`, 좌표 지도 언어 en)은 옮기지 않는다. 옮기면 한국어 내부본 자리를 영어본이 덮는다
+    _지언어 = ("%s" % (지.자료.get("언어") or "ko")).strip() or "ko"
+    if os.environ.get("ADDER_SKIP_EN_EXPORT") != "1" and _지언어 == "ko":
         try:
             내부곳 = os.path.join(os.path.dirname(os.path.abspath(낼곳)), "짓기")
             if not os.path.isdir(내부곳):
@@ -780,8 +880,8 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
         책해시 = _해시(f.read())
     결 = collections.OrderedDict([
         ("판정", 판정), ("일시", datetime.datetime.now().isoformat(timespec="seconds")),
-        ("가정", {"경로": os.path.abspath(가정경로), "해시": _가정해시(가정), "값해시": __import__("가정해시").값(가정)}),   # 값해시 — 글 블록을 뺀 해시(게이트 ⑥ · 2026-10-24 W10)
-        ("워크북", {"원본": os.path.abspath(워크북), "마감본": os.path.abspath(낼곳), "파일해시": 책해시}),
+        ("가정", {"경로": os.path.abspath(가정경로), "해시": _가정해시(가정), "값해시": __import__("가정해시").값(가정)}),   # 값해시 — 글 블록을 뺀 해시(납품관문이 맞댄다 · 2026-10-24 W10)
+        ("워크북", {"원본": os.path.abspath(워크북), "원본해시": 원본해시, "마감본": os.path.abspath(낼곳), "파일해시": 책해시}),   # 원본해시: 마감이 읽은 워크북(붓기의 산출). 납품 관문이 붓기 보고의 해시와 맞댄다
         ("재계산", {"방식": 방식, "초": 계.get("초"), "열기초": 계.get("열기초"), "계산초": 계.get("계산초"), "재계산초": 계.get("재계산초"),
                   "쪽초": 계.get("쪽초"), "쪽나눔": 계.get("쪽")}),
         ("엔진", 엔진값), ("도구점검", {k: {"판정": v[0], "글": v[1]} for k, v in 도구.items()}),
@@ -815,7 +915,7 @@ def main():
     ap.add_argument("--낼", default=None)
     ap.add_argument("--출력", default=None)
     ap.add_argument("--지도", default=None)
-    ap.add_argument("--재계산", default="자동", choices=("자동", "엑셀", "formulas"))
+    ap.add_argument("--재계산", default="자동", choices=("자동", "엑셀", "formulas", "리브레"))
     a = ap.parse_args()
     try:
         결, L, rc = 마감(a.워크북, a.가정, 낼곳=a.낼, 지도곳=a.지도, 재계산=a.재계산)

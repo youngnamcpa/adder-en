@@ -22,7 +22,7 @@
   ⑥ 영구성장률 짝        `엔진/민감도.g짝판` — ERP 출처의 끝 성장 · g 상한(영구기간 무위험이자율) · 영구 ROIC > 영구 WACC 면 「g = 무위험 근처」 판
 
 산출 가정 곁 `_raw/갭해석.json` — 「갭해석/1」: 형식 · 만든날 · 가정해시 · 평가기준일 · 위치 · 시장변동 · 지주 · 배수 · 시나리오폭 · 영구짝 · 신호[] ·
-값을바꿈: false. 레터는 장부 키 「파일:갭해석:…」 로 숫자를 부른다(게이트가 해시로 같은 파일인지 본다).
+값을바꿈: false. 숫자는 장부 키 「파일:갭해석:…」 로 부른다.
 종료 코드 — 0 통과 · 2 입력오류(가정 파일 없음 · JSON 깨짐 · 엔진 계산 실패).
 """
 from __future__ import annotations
@@ -130,8 +130,8 @@ def 위치(R들, 종가):
 # ══════════════════════════════════════════════════════════════════ ② 시장변동(날짜 둘)
 def _csv줄(p):
     try:
-        import 레터궤적 as _궤                              # noqa: PLC0415 — 레터_주가.csv 와 같은 꼴(「#」 주석 · date,close)
-        return _궤.읽기(p)
+        import 장부 as _궤                                  # noqa: PLC0415 — 레터_주가.csv 와 같은 꼴(「#」 주석 · date,close)
+        return _궤.주가읽기(p)
     except Exception:                                    # noqa: BLE001
         return None
 
@@ -202,30 +202,30 @@ def 지수받기(가정, 자리, 설=None):
     F, T = _기.재무기준일(가정), _기.평가기준일(가정)
     시작 = F - datetime.timedelta(days=30)
     줄 = []
-    if 관 == "KR":
-        u = ("https://api.finance.naver.com/siseJson.naver?symbol=%s&requestType=1&startTime=%s&endTime=%s&timeframe=day"
-             % (지설["코드"], 시작.strftime("%Y%m%d"), T.strftime("%Y%m%d")))
-        글 = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=30).read().decode("utf-8", "ignore")
-        for 행 in 글.splitlines():
-            칸 = [c.strip().strip("'\"[] ") for c in 행.split(",")]
-            if len(칸) >= 5 and 칸[0].isdigit() and len(칸[0]) == 8:
-                줄.append(("%s-%s-%s" % (칸[0][:4], 칸[0][4:6], 칸[0][6:]), float(칸[4])))
-    else:
-        p1 = int(datetime.datetime(시작.year, 시작.month, 시작.day, tzinfo=datetime.timezone.utc).timestamp())
-        p2 = int(datetime.datetime(T.year, T.month, T.day, tzinfo=datetime.timezone.utc).timestamp()) + 86400
-        u = "https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d" % (urllib.parse.quote(지설["코드"]), p1, p2)
-        d = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=30).read().decode("utf-8"))
-        r = ((d.get("chart") or {}).get("result") or [None])[0] or {}
-        ts, cl = r.get("timestamp") or [], (((r.get("indicators") or {}).get("quote") or [{}])[0].get("close") or [])
-        for t, c in zip(ts, cl):
-            if c is not None:
-                줄.append((datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date().isoformat(), float(c)))
+    # 2026-11-29 — 공식 창구(`시세창구.py`). 국내는 한국은행 경제통계의 KOSPI, 미국은 S&P 500 을 따르는 상장지수펀드(지수 자체를 주는 무료 공식 창구가 없다)
+    import 시세창구 as _창                                       # noqa: PLC0415
+    부, 까 = 시작.strftime("%Y%m%d"), T.strftime("%Y%m%d")
+    대신 = None
+    try:
+        if 관 == "KR":
+            rows = _창.지수일별("KOSPI", 부, 까)
+        else:
+            코 = ("%s" % 지설["코드"]).upper()
+            if 코 not in _창.지수대신:
+                raise ValueError("지수 %s 를 주는 공식 창구가 없다" % 코)
+            대신 = _창.지수대신[코]
+            rows, _사건 = _창.미국일별(대신[0], 부, 까)
+    except (_창.키없음, _창.받기실패) as e:
+        raise ValueError("지수 일봉을 받지 못했다(%s) — 비슷한 값으로 메우지 않는다" % e)
+    줄 = [("%s-%s-%s" % (d[:4], d[4:6], d[6:]), float(c)) for d, c in rows]
     줄 = sorted(x for x in 줄 if x[0] <= T.isoformat())
     if not 줄:
         raise ValueError("지수 일봉을 받지 못했다 — 비슷한 값으로 메우지 않는다")
     p = os.path.join(자리, s.get("파일") or "레터_지수.csv")
     with io.open(p, "w", encoding="utf-8-sig", newline="\n") as f:
-        f.write("# %s 일별 지수. 출처 %s. 조회일 %s\n" % (지설.get("이름"), 지설.get("출처"), datetime.date.today().isoformat()))
+        f.write("# %s 일별 지수. 출처 %s. 조회일 %s\n" % (
+            지설.get("이름"), ("Alpha Vantage · %s" % 대신[1]) if 대신 else ("한국은행 경제통계시스템(802Y001)" if 관 == "KR" else 지설.get("출처")),
+            datetime.date.today().isoformat()))
         f.write("date,close\n")
         for d, c in 줄:
             f.write("%s,%s\n" % (d, c))
@@ -317,7 +317,7 @@ def 지주(가정, R, 설=None):
 
 
 def 배제문장(글, 설=None):
-    """「차이는 지주 · 비영업 몫이 아니다」 꼴의 배제 결론 문장 → [문장]. 게이트가 지주 셈 절 없이 이 문장이 서면 막는다."""
+    """「차이는 지주 · 비영업 몫이 아니다」 꼴의 배제 결론 문장 → [문장]. 지주 셈 없이 이 문장을 세우지 않는다."""
     s = ((설 or 설정()).get("지주") or {})
     말, 대 = s.get("배제말") or [], s.get("배제대상말") or []
     낸 = []
@@ -337,7 +337,7 @@ def 내년열(R):
 
 
 def βU재료경로(자리, 가정):
-    """1.1.4 — 레터와 같은 고르기(`피어경로.βU재료고르기` — 창 끝 날짜)."""
+    """1.1.4 — 한 곳의 고르기(`피어경로.βU재료고르기` — 창 끝 날짜)."""
     import 피어경로                                         # noqa: PLC0415
     r = 피어경로.βU재료고르기(자리, 가정)
     return r["경로"] if r else None
@@ -743,7 +743,7 @@ def 셈(가정, 자리, R들=None, 설=None):
     낸["위치"] = 위
     낸["시장변동"] = 시장변동(가정, R들["기준"], 자리, 설, 종)
     낸["지주"] = 지주(가정, R들["기준"], 설)
-    import 피어경로                                         # noqa: PLC0415 — 1.1.4: 쓴 βU 재료 · 창 끝 · 고른 까닭을 산출에 찍는다(레터 · 모델밖가치 · 이례표시가 같은 판)
+    import 피어경로                                         # noqa: PLC0415 — 1.1.4: 쓴 βU 재료 · 창 끝 · 고른 까닭을 산출에 찍는다(모델밖가치 · 이례표시가 같은 판)
     고 = 피어경로.βU재료고르기(자리, 가정)
     낸["유사기업재료"] = {k: 고[k] for k in ("상대", "창끝", "까닭", "후보수")} if 고 else None
     낸["배수"] = 배수(가정, R들["기준"], 종, 자리, 설)

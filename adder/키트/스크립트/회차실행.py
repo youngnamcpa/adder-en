@@ -1,19 +1,42 @@
 # -*- coding: utf-8 -*-
 """회차실행 — 회사 폴더 하나에서 결정적 사슬(도구만 도는 단계)을 단계 이름으로 고르거나 차례로 돈다.
 
-판단 구간(A2 보정 · 조사 갈래 · 가정 판단 · 레터 원고 · 교열 검토 · 편집 · 검토 의견)은 사람 · 에이전트가 한다. 이 실행기는 그 사이를 잇는 도구 단계만
+판단 구간(A2 보정 · 조사 갈래 · 가정 판단 · 요약 원고 · 검토 의견)은 사람 · 에이전트가 한다. 이 실행기는 그 사이를 잇는 도구 단계만
 돌리고, 단계마다 무엇을 넣어 무엇이 나왔는지를 회사 폴더의 `진행판.json` 에 적는다. 이 실행기는 값을 정하지 않는다 — 키트 도구를 부를 뿐이다.
 
     python -X utf8 스크립트/회차실행.py                       # 기본 사슬을 차례로(끝난 단계는 건너뛴다)
     python -X utf8 스크립트/회차실행.py --단계 엔진,짓기,붓기   # 고른 단계만(사슬 차례로)
-    python -X utf8 스크립트/회차실행.py --부터 마감 --까지 게이트
+    python -X utf8 스크립트/회차실행.py --부터 마감 --까지 납품관문
     python -X utf8 스크립트/회차실행.py --다시 원천             # 판단 산출(A2 보정본 따위)을 알고 덮는다 — 이 이름을 준 단계만
     python -X utf8 스크립트/회차실행.py --새로                  # 같은 입력이어도 다시 돈다(판단 산출은 여전히 덮지 않는다)
     python -X utf8 스크립트/회차실행.py --보기                  # 돌지 않고 무엇을 할지만
     python -X utf8 스크립트/회차실행.py 목록 | 상태
     python -X utf8 스크립트/회차실행.py 기록 --단계 가정 --토큰 120000 --호출 4 --초 900 --기록자 본선
-    python -X utf8 스크립트/회차실행.py --기록 레터원고 --토큰 … --호출 … --초 … --기록자 …   # 같은 일(깃발 꼴)
+    python -X utf8 스크립트/회차실행.py --기록 요약원고 --토큰 … --호출 … --초 … --기록자 …   # 같은 일(깃발 꼴)
     python -X utf8 스크립트/회차실행.py --꾸러미                # 꾸러미 내보내기 자리(미구현 — 종료 코드 3)
+    python -X utf8 스크립트/회차실행.py --언어 둘다             # 한국어판과 영어판 워크북을 한 번에(기본 ko · en 은 영어판만)
+
+결과물은 워크북이다(2026-11-30). 기본 사슬은 워크북 길이고 납품관문에서 끝난다. 레터는 내지 않는다.
+  워크북 길   엔진 · 짓기 · 거친바퀴 · 결합 · 신호 · 모순앞 · 자체검사 · 요약글 · 붓기 · 마감 · 대조 · 모순장부 · 넘긴몫 ·
+              (둘째 돌기) 요약글 · 붓기 · 마감 · 대조 · 요약검사 · 납품관문
+  재료 먼저   워크북 14번 결합 구획 · 17번이 읽는 재료(결합민감도 · 변수카드 · 동인지도)와 0번 요약의 「한계」가 읽는 자체검사는 붓기 앞에 선다.
+              갭해석 · 모델밖가치가 읽는 일봉 둘(레터_주가.csv · 레터_지수.csv. 파일 이름은 옛 회차와 맞춘 것이다)은 「주가」 · 「지수」 단계가 받는다.
+              「주가」 는 `--종목` 이 있어야 해서 고를 때만 돈다(`--단계 주가,지수,신호`).
+  첫 차례     A1(dart_fetch · sec_fetch, 몇 분)은 이 실행기 밖에서 본선이 먼저 끝낸다. 그 뒤에 갈래 B1 · C1 · D 를 던진다(6차 회차 1번).
+              하네스가 한 응답의 도구 호출을 차례로 돌리고 Agent 호출이 갈래가 끝날 때까지 막으면, 같은 응답에 넣은 A1 은 갈래 뒤에 돈다.
+              원천 · 동인원천을 고른 실행에서 A1 산출이 없으면 이 차례를 화면에 알린다.
+  투자능력    동인원천 뒤에 F 도구 판(`투자능력.py --공시만`, 외부 호출 없음)이 돈다(6차 회차 8번). F 갈래가 쓴 판이면 보호한다.
+  재계산본    요약검사 뒤에 V 갈래가 읽을 재계산본(LibreOffice 로 다시 저장한 사본)을 `_회차실행/재계산/` 에 짓는다(6차 회차 15번).
+              못 지으면 `재계산본.json` 에 상태 「없음」 을 적고 발견으로 끝낸다. 그때 V 는 워크북 값 판정을 하지 않는다.
+  덤프        재계산본 뒤에 시트별 덤프를 `_raw/덤프/<번호>__<시트 이름>.txt` 로 한 번 뜨고 색인 `_raw/덤프/덤프.json` 을 둔다(7차 회차 27번).
+              V1 · V2 · V4 는 이 덤프를 읽는다. 지난 덤프는 `_raw/덤프/_옛/<시각>/` 으로 옮긴다. 영어판은 `_raw/덤프/en/`.
+  역산        기본 사슬에 있다. `--종가` 를 주면 거친바퀴 뒤에 돌고, 없으면 해당없음으로 적는다(5차 결함 28).
+              `--종가` 는 가정 13번 99(평가기준일 종가) 기준일 열이 비었으면 돌기 전에 거기에도 넣는다(9차 결함 8). 다른 값이 있으면 덮지 않고 경보.
+  둘째 돌기   넘긴 몫 장부는 마감 기록을 읽고 0번 요약의 「한계」는 넘긴 몫 장부를 읽는다. 그래서 넘긴몫 뒤에 요약글 · 붓기 · 마감 · 대조가
+              한 번 더 선다. 요약 글이 첫 번과 같으면 「같은 입력」으로 건너뛴다. `--새로` · `--다시` 는 첫 번에만 듣는다.
+  영어판      `--언어 en|둘다`. 영어 단계(영어짓기 · 영어요약글 · 영어붓기 · 영어마감 · 영어대조 · 영어요약검사)는 한국어 단계의 이름을
+              별명으로 가진다(`--단계 붓기` 는 두 언어의 붓기를 고른다). 영어 원고(`_raw/요약원고.en.json`)가 없으면 영어 단계는 해당없음이다.
+              영어판 파일: `짓기/<표기>_DCF.en.xlsx` · `짓기/en/`(스캐폴드 · 부음 · 마감 기록 · 붓기 보고) · `_raw/요약글.en.json` · `_raw/대조.en.txt`
 
 인자 — 날짜는 박지 않는다. 평가기준일 T · 재무기준일 F · 결산월은 `--평가기준일` · `--재무기준일` · `--결산월` 이 먼저이고, 없으면 가정 파일
 (`기준일.py` — 메타.평가기준일 · 메타.재무기준일(없으면 F = T) · 기간.결산월)에서 읽는다. 인자와 가정이 다르면 인자를 쓰고 경보한다.
@@ -22,13 +45,14 @@
 
 규칙
   · 건너뛰기 — 같은 입력 해시로 끝난(통과 · 허용된 발견) 단계는 산출이 남아 있으면 다시 돌지 않는다. 입력 해시는 입력 파일 · 도구 파일 ·
+    (도구 파일은 그 도구가 가져오는 모듈 · 꾸러미 폴더 · 이름을 적은 설정 JSON 까지 묶어 잰다) ·
     키트 판(`버전.json`) · 명령 인자를 묶는다. 가정 파일은 단계마다 「값」(엔진이 읽는 값만 — `가정해시.값`) 또는 「전체」로 잰다.
     `_raw/` 를 통째로 읽는 단계는 `_raw/` 맨 위 파일을 모두 재되, 이 단계와 뒤 단계가 쓰는 파일(선언 · 지난 실행에서 실측한 부산출)은 뺀다.
   · 멈춤 — 단계의 종료 코드가 허용 밖이면 그 자리에서 멈추고 그 코드를 돌려준다. 검사 도구의 「발견」(1)은 단계마다 허용을 정했다
-    (자체검사 · 대조 · 넘긴 몫처럼 게이트가 다시 보는 것). `--엄격` 이면 0 만 허용한다.
-  · 덮기 금지 — 판단 산출(A2 보정본 · 동인 원천 · 매출 구분 판정 · 동인 진단 · 레터 편집본)은 이 실행기가 지은 그대로가 아니면
-    (기록이 없거나 해시가 바뀌었으면) 돌지 않고 「보호」로 적는다. 덮으려면 `--다시 <단계>` 를 준다. 가정 파일 · 레터 원고 묶음 ·
-    편집 목록은 어느 단계의 산출도 아니다(시작할 때 점검한다).
+    (자체검사 · 대조 · 넘긴 몫처럼 납품관문이 다시 보는 것). `--엄격` 이면 0 만 허용한다.
+  · 덮기 금지 — 판단 산출(A2 보정본 · 동인 원천 · 매출 구분 판정 · 동인 진단)은 이 실행기가 지은 그대로가 아니면
+    (기록이 없거나 해시가 바뀌었으면) 돌지 않고 「보호」로 적는다. 덮으려면 `--다시 <단계>` 를 준다. 가정 파일 · 영어 요약 원고는
+    어느 단계의 산출도 아니다(시작할 때 점검한다).
   · 잠금 — 엑셀 · 워크북 파일을 쓰는 단계(짓기 · 붓기 · 마감 · 대조)는 기계 하나에서 한 번에 하나만 돈다(잠금 파일 — `DCF_회차잠금` 폴더 ·
     없으면 공용 캐시 · 없으면 사용자 임시 폴더). 같은 회사 폴더에서 실행기 둘이 함께 돌지 않는다.
   · 생성기 판 — 짓기를 고르면 먼저 생성기를 본다(`생성기점검`). 생성기 폴더의 표지 `_본체판.json`(본체에서 갈아 끼운 도구가 남김)의
@@ -49,6 +73,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 import sys
 import tempfile
 import time
@@ -124,6 +149,60 @@ def 파일해시(p):
             h.update(조각)
     _해시기억[열쇠] = h.hexdigest()
     return _해시기억[열쇠]
+
+
+_도구지문기억 = {}
+_가져옴꼴 = re.compile(r"^[ \t]*(?:from[ \t]+(\w+)|import[ \t]+(\w+(?:[ \t]*,[ \t]*\w+)*))|import_module\(\s*[\"'](\w+)", re.M)
+_json이름꼴 = re.compile(r"(?<![\w.])(\w+\.json)(?!\w)")
+_py이름꼴 = re.compile(r"(?<![\w.])(\w+\.py)(?!\w)")
+
+
+def 도구지문(곳, 첫):
+    """단계 도구의 코드 지문(대한유화 오픈 판정 C). 도구 파일 하나가 아니라 그 도구가 읽는 도구 폴더의 파일 묶음을 잰다.
+    묶음은 도구 파일에서 시작해 가져오는 모듈(`import` · `from` · `import_module("…")`), 꾸러미 폴더(예: `엔진/`)의 모든 .py,
+    .py 글에 이름이 적힌 같은 폴더의 .json(설정 파일 · 재기만 한다)을 차례로 따라간다. 도구 파일 자신이 이름을 적은 .json 에 이름이 적힌
+    .py(예: 신호돌리기가 부르는 `신호단계.json` 의 도구)는 그 도구가 따로 돌리는 도구로 보고 따라간다. .py 글에 적힌 .py 이름(안내 글)은 따라가지 않는다.
+    엔진 폴더의 계산 파일만 바뀌어도 엔진 단계가 「같은 입력」 으로 건너뛰지 않게 한다. 도구 파일이 없으면 None."""
+    열쇠 = (os.path.abspath(곳), 첫)
+    if 열쇠 in _도구지문기억:
+        return _도구지문기억[열쇠]
+    if not os.path.isfile(os.path.join(곳, 첫)):
+        return None
+    본, 할 = {}, [첫]
+    try:
+        첫글 = io.open(os.path.join(곳, 첫), encoding="utf-8", errors="ignore").read()
+    except OSError:
+        첫글 = ""
+    for j in _json이름꼴.findall(첫글):
+        try:
+            할 += [x for x in _py이름꼴.findall(io.open(os.path.join(곳, j), encoding="utf-8", errors="ignore").read()) if os.path.isfile(os.path.join(곳, x))]
+        except OSError:
+            pass
+    while 할:
+        n = unicodedata.normalize("NFC", 할.pop())          # 디스크의 한글 이름은 NFD 일 수 있다(같은 파일을 두 번 세지 않게)
+        q = os.path.join(곳, n)
+        if n in 본 or not os.path.isfile(q):
+            continue
+        본[n] = 파일해시(q)
+        try:
+            글 = io.open(q, encoding="utf-8", errors="ignore").read()
+        except OSError:
+            continue
+        이름들 = []
+        for m in _가져옴꼴.finditer(글):
+            이름들 += [x.strip() for x in (m.group(1) or m.group(2) or m.group(3) or "").split(",") if x.strip()]
+        for x in 이름들:
+            if os.path.isfile(os.path.join(곳, x + ".py")):
+                할.append(x + ".py")
+            elif os.path.isfile(os.path.join(곳, x, "__init__.py")):
+                for 뿌리, 폴더들, 파일들 in os.walk(os.path.join(곳, x)):
+                    폴더들[:] = [d for d in 폴더들 if d != "__pycache__"]
+                    할 += [os.path.relpath(os.path.join(뿌리, f), 곳).replace("\\", "/") for f in 파일들 if f.endswith(".py")]
+        if n.endswith(".py"):
+            할 += [x for x in _json이름꼴.findall(글) if os.path.isfile(os.path.join(곳, x))]
+    h = _sha("\n".join("%s=%s" % (k, 본[k]) for k in sorted(본)).encode("utf-8"))
+    _도구지문기억[열쇠] = h
+    return h
 
 
 def 가정해시(p, 모드):
@@ -296,12 +375,18 @@ class 판:
         return "짓기/%s_DCF.xlsx" % self.표기
 
     @property
-    def 레터(self):
-        return "레터_%s.md" % self.표기
+    def 언어들(self):
+        """이 실행이 짓는 워크북의 언어(`--언어` ko · en · 둘다. 기본 ko)."""
+        return {"en": ("en",), "둘다": ("ko", "en")}.get(self.옵션.get("언어") or "ko", ("ko",))
 
-    @property
-    def 판html(self):
-        return "레터_%s_interactive.html" % self.표기
+    def 자리(self, 언어="ko"):
+        """그 언어 워크북의 파일 자리(납품관문.판자리 와 같다). 한국어판의 이름과 자리는 종전 그대로이고 영어판은 겹치지 않는 이름을 쓴다."""
+        영 = 언어 == "en"
+        곳 = "짓기/en" if 영 else "짓기"
+        꼬 = ".en" if 영 else ""
+        return {"곳": 곳, "틀": 곳 + "/DCF_워크북_스캐폴드.xlsx", "지도": 곳 + "/DCF_워크북_좌표지도.json", "부음": 곳 + "/부음.xlsx",
+                "보고": 곳 + "/붓기보고.txt", "워크북": "짓기/%s_DCF%s.xlsx" % (self.표기, 꼬), "마감": 곳 + "/워크북마감.json",
+                "마감글": 곳 + "/워크북마감.txt", "대조": "_raw/대조%s.txt" % 꼬, "요약글": "_raw/요약글%s.json" % 꼬}
 
     def 키트판(self):
         v = _읽기(os.path.join(self.폴더, "버전.json")) or _읽기(os.path.join(os.path.dirname(self.도구), "버전.json")) or {}
@@ -331,11 +416,12 @@ class 단계:
     명령(판) → [도구 파일 이름, 인자 …](도구 폴더 상대) | None        내부(판, 쓰기) → rc  — 명령 대신 실행기 안에서 하는 일
     입력(판) → [(경로, 모드, 필수)]  모드: 파일 · 값 · 전체(가정 파일)   산출 · 보호 · 부산출(판) → [경로]
     해당(판) → None | 까닭(해당없음)   다시필요(판) → None | 까닭(--다시 를 줘야 돈다)   보호표지(판, 경로) → 까닭 | None
+    보호어긋남(판, 경로): 까닭 | None. 보호할 산출이 가정과 어긋나면 보호하지 않고 멈춘다(--다시 를 이른다)
     앞(판) — 돌기 직전(지난 산출 치우기)   뒤(판, rc, 쓰기) → rc — 돈 뒤(짝 파일 · 요건 대조)
     """
 
     def __init__(self, 이름, 설명, 명령=None, 내부=None, 입력=None, 산출=None, 보호=None, 부산출=None, 허용=(0,), 엑셀=False,
-                 raw전체=False, 해당=None, 다시필요=None, 보호표지=None, 앞=None, 뒤=None, 기본=True, 별명=()):
+                 raw전체=False, 해당=None, 다시필요=None, 보호표지=None, 앞=None, 뒤=None, 기본=True, 별명=(), 보호어긋남=None):
         self.이름, self.설명 = 이름, 설명
         self._명령, self._내부 = 명령, 내부
         self._입력 = 입력 or (lambda 판: [])
@@ -345,6 +431,7 @@ class 단계:
         self.허용 = tuple(허용)
         self.엑셀, self.raw전체, self.기본, self.별명 = 엑셀, raw전체, 기본, tuple(별명)
         self._해당, self._다시필요, self._보호표지 = 해당, 다시필요, 보호표지
+        self._보호어긋남 = 보호어긋남
         self._앞, self._뒤 = 앞, 뒤
 
     def 명령(self, 판):
@@ -371,9 +458,18 @@ class 단계:
     def 보호표지(self, 판, p):
         return self._보호표지(판, p) if self._보호표지 else None
 
+    def 보호어긋남(self, 판, p):
+        return self._보호어긋남(판, p) if self._보호어긋남 else None
+
 
 def _가(판, 모드="전체"):
     return [(판.가정, 모드, True)] if 판.가정 else [("가정 파일", 모드, True)]
+
+
+def _자체검사입력(판):
+    """5차 회차 22번. 자체검사의 입력 지문. 가정 파일 전부(검토의견 칸이 든다 · 「전체」)에 더해, 자체검사가 읽는데 뒤 단계(모순장부)가 다시 써서
+    `_raw/*` 해시에서 빠지는 판단 파일을 따로 잰다. 사람이 장부의 상태 · 처리나 검토 의견만 고친 뒤에도 자체검사가 「같은 입력」 으로 건너뛰지 않게."""
+    return _가(판) + [("_raw/모순장부.json", "파일", False)]
 
 
 def _A2보정표지(판, p):
@@ -407,6 +503,211 @@ def _원천해당(판):
     return None
 
 
+def _투자능력해당(판):
+    """6차 회차 8번. F 도구 판은 A3 산출(_raw/동인원천.json)을 읽는다. 없으면 돌 수 없다."""
+    if not 판.있나("_raw/동인원천.json"):
+        return "_raw/동인원천.json 이 없다(동인원천 단계 뒤에 돈다)"
+    return None
+
+
+def _F갈래산출(판):
+    """`_raw/투자능력.json` 이 F 갈래가 쓴 판(도구판 「갈래」 · CP1 밖 체크포인트)이면 그 까닭, 도구 판이거나 없으면 None."""
+    d = _읽기(판.상("_raw/투자능력.json"))
+    if not isinstance(d, dict):
+        return None
+    if d.get("도구판") == "갈래" or (d.get("체크포인트") not in (None, "", "CP1")):
+        return "F 갈래 산출(도구판 %s · 체크포인트 %s)" % (d.get("도구판"), d.get("체크포인트"))
+    return None
+
+
+def _A1안내(판):
+    """6차 회차 1번. A1(공시 원본 받기) 산출이 없으면 차례 안내 줄[]. 있으면 []."""
+    표지 = "_raw/companyfacts.json" if 판.국가 == "US" else "_raw/dart_제출이력.json"
+    if 판.있나(표지):
+        return []
+    도구 = "sec_fetch.py --기준일 <재무기준일>" if 판.국가 == "US" else "dart_fetch.py --회사 <고유번호> --가정 <가정>"
+    return ["A1 산출(%s)이 없다. 공시 원본 받기가 먼저다: `python 스크립트/%s`." % (표지, 도구),
+            "  차례: A1 을 먼저 끝낸다(셸을 백그라운드로 걸 수 있으면 걸어 두고 끝난 알림을 기다린다). 그 뒤에 갈래 B1 · C1 · D 를 던진다. "
+            "갈래를 백그라운드로 던질 수 있으면(run_in_background) 그렇게 하고, 안 되면 한 응답에 함께 던져 끝날 때까지 기다린다.",
+            "  한 응답에 Agent 호출과 A1 을 함께 넣지 않는다. 하네스가 한 응답의 호출을 차례로 돌리고 Agent 가 끝날 때까지 막으면 "
+            "갈래가 공시 없이 끝난다(5차 · 6차 회차 1번)."]
+
+
+def _재계산본내부(판, 쓰기):
+    """6차 회차 15번. V 갈래가 읽을 재계산본을 `_회차실행/재계산/` 에 둔다. 워크북마감은 맥에서 계산값 없는 파일을 내므로
+    (openpyxl 저장) 검증 갈래가 data_only 로 읽으면 수식 칸이 빈다. LibreOffice 로 다시 저장한 사본은 계산값을 싣는다(맥 · 윈도 같다).
+    재계산본을 못 지으면 `재계산본.json` 에 상태 「없음」 과 까닭을 적고 발견(1)으로 끝낸다. 그때 V 는 값 판정을 하지 않는다."""
+    import shutil                                                 # noqa: PLC0415
+    import 리브레재계산 as _리                                       # noqa: PLC0415
+    곳 = os.path.join(작업곳, "재계산")
+    os.makedirs(판.상(곳), exist_ok=True)
+    기록 = {"형식": "재계산본 1", "만든때": _지금(), "언어": {}}
+    rc = 통과
+    for 언어 in 판.언어들:
+        원 = 판.자리(언어)["워크북"]
+        낼 = os.path.join(곳, os.path.basename(원))
+        줄 = {"원본": 원, "원본해시": 파일해시(판.상(원)) if 판.있나(원) else None, "재계산본": 낼.replace("\\", "/")}
+        if not 판.있나(원):
+            줄.update(상태="없음", 까닭="워크북이 없다(마감 전)")
+        else:
+            임시 = None
+            try:
+                with tempfile.TemporaryDirectory(prefix="dcf_re_") as 틀:
+                    사본 = _리.다시저장(판.상(원), os.path.join(틀, "copy.xlsx"))
+                    낸, 임시 = _리.재계산(사본)
+                    shutil.copy(낸, 판.상(낼))
+                import openpyxl                                   # noqa: PLC0415
+                식책, 책 = openpyxl.load_workbook(판.상(낼)), _리.값책(판.상(낼))
+                try:
+                    식칸, 빈 = 0, 0                              # 수식 칸 가운데 계산값이 빈 칸(재계산이 안 된 칸)
+                    for ws in 식책.worksheets:
+                        vs = 책[ws.title]
+                        for 행 in ws.iter_rows():
+                            for c in 행:
+                                if isinstance(c.value, str) and c.value.startswith("="):
+                                    식칸 += 1
+                                    if vs[c.coordinate].value is None:
+                                        빈 += 1
+                    오 = _리.오류칸(책)[0]
+                finally:
+                    책.close()
+                    식책.close()
+                줄.update(상태="됨" if 식칸 and 빈 < 식칸 else "없음", 방식="LibreOffice", 실행=_리.찾기(), 수식칸=식칸, 빈값칸=빈, 오류칸=오,
+                         재계산본해시=파일해시(판.상(낼)))
+                if 줄["상태"] != "됨":
+                    줄["까닭"] = "재계산본의 수식 칸 %d 가 모두 값이 비었다" % 식칸
+            except Exception as e:                                # noqa: BLE001, 못 지으면 V 가 값 판정을 하지 않게 적는다
+                if 판.있나(낼):
+                    os.remove(판.상(낼))
+                줄.update(상태="없음", 까닭="%s: %s" % (type(e).__name__, ("%s" % e)[:300]))
+            finally:
+                if 임시:
+                    shutil.rmtree(임시, ignore_errors=True)
+        기록["언어"][언어] = 줄
+        if 줄["상태"] == "됨":
+            쓰기("%s 재계산본, %s (수식 칸 %s · 값이 빈 칸 %s · 오류 칸 %s)" % (언어말[언어], 줄["재계산본"], 줄.get("수식칸"), 줄.get("빈값칸"),
+                                                                   줄.get("오류칸")))
+        else:
+            rc = 발견
+            쓰기("%s 재계산본 없음, %s. V 갈래는 워크북 값 판정을 하지 않는다" % (언어말[언어], 줄.get("까닭")))
+    _쓰기(판.상(os.path.join(곳, "재계산본.json")), 기록)
+    return rc
+
+
+덤프곳 = os.path.join("_raw", "덤프")
+
+
+def _시트파일이름(번호, 이름):
+    """덤프 파일 이름 `<번호>__<시트 이름 정리>.txt`. 회차마다 같은 꼴이다(7차 회차 27번). 이름 앞의 「번호.」 는 뗀다."""
+    정리 = re.sub(r"^\s*%s\s*[.)]?\s*" % re.escape(번호), "", 이름 or "")
+    정리 = re.sub(r"[^0-9A-Za-z가-힣]+", "_", 정리).strip("_") or "시트"
+    return "%s__%s.txt" % (번호, 정리)
+
+
+def _덤프내부(판, 쓰기):
+    """7차 회차 27번. V1 · V2 · V4 가 읽을 시트별 덤프를 한 번 떠 둔다. 갈래마다 따로 뜨면 이름과 회차가 섞였다.
+    `_회차실행/재계산/재계산본.json` 의 그 언어 상태가 「됨」 이고 원본해시가 지금 워크북과 같으면 재계산본에서 뜬다.
+    아니면 원본 워크북에서 뜨고 `덤프.json` 에 값판정 false 를 적는다(발견). 지난 덤프는 `_raw/덤프/_옛/<시각>/` 로 옮긴다.
+    한국어판은 `_raw/덤프/`, 영어판은 `_raw/덤프/en/` 에 둔다. 색인은 `_raw/덤프/덤프.json`."""
+    import shutil                                                 # noqa: PLC0415
+    import 덤프 as _덤                                            # noqa: PLC0415
+    import 산출물 as _산                                          # noqa: PLC0415
+    import 좌표 as _좌                                            # noqa: PLC0415
+    if not (os.environ.get("DCF_회차") or os.environ.get("DCF_ROUND") or "").strip():
+        os.environ["DCF_회차"] = os.path.basename(판.폴더)       # 덤프 표식의 회차는 이 회사 폴더다
+    재기록 = _읽기(판.상(os.path.join(작업곳, "재계산", "재계산본.json")), {}) or {}
+    뿌리 = 판.상(덤프곳)
+    os.makedirs(뿌리, exist_ok=True)
+    시각 = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    옛곳, 옮김, n = os.path.join(뿌리, "_옛", 시각), 0, 2
+    while os.path.exists(옛곳):                                   # 같은 초에 두 번 돌면 지난 것을 덮지 않게
+        옛곳, n = os.path.join(뿌리, "_옛", "%s_%d" % (시각, n)), n + 1
+    for 언어 in 판.언어들:                                        # 지난 덤프 치우기(지우지 않고 옮긴다)
+        곳 = 뿌리 if 언어 == "ko" else os.path.join(뿌리, 언어)
+        if not os.path.isdir(곳):
+            continue
+        for n in sorted(os.listdir(곳)):
+            p = os.path.join(곳, n)
+            if os.path.isfile(p) and (n.endswith(".txt") or n.endswith(".표식.json") or n == "덤프.json"):
+                os.makedirs(os.path.join(옛곳, "" if 언어 == "ko" else 언어), exist_ok=True)
+                shutil.move(p, os.path.join(옛곳, "" if 언어 == "ko" else 언어, n))
+                옮김 += 1
+    색인 = {"형식": "덤프 1", "만든때": _지금(), "회차": os.environ.get("DCF_회차") or os.environ.get("DCF_ROUND"),
+          "옛덤프": os.path.relpath(옛곳, 판.폴더).replace("\\", "/") if 옮김 else None, "언어": {}}
+    rc = 통과
+    for 언어 in 판.언어들:
+        원 = 판.자리(언어)["워크북"]
+        if not 판.있나(원):
+            색인["언어"][언어] = {"상태": "없음", "까닭": "워크북이 없다"}
+            continue
+        줄 = (재기록.get("언어") or {}).get(언어) or {}
+        재 = 줄.get("재계산본")
+        됨 = (줄.get("상태") == "됨" and 재 and 판.있나(재) and 줄.get("원본해시") == 파일해시(판.상(원)))
+        읽을 = 재 if 됨 else 원
+        까닭 = None if 됨 else (줄.get("까닭") or ("재계산본이 지금 워크북과 다르다(원본해시)" if 줄.get("상태") == "됨" else "재계산본 없음"))
+        곳 = 덤프곳 if 언어 == "ko" else os.path.join(덤프곳, 언어)
+        os.makedirs(판.상(곳), exist_ok=True)
+        r_, L = _덤.뜨기(_덤.덤프인자(판.상(읽을), 검증용=True))
+        if r_ or L is None:
+            색인["언어"][언어] = {"상태": "없음", "까닭": "덤프 실패(rc %s)" % r_, "읽은": 읽을}
+            rc = 발견
+            쓰기("%s 덤프 실패, rc %s" % (언어말[언어], r_))
+            continue
+        try:
+            지 = _좌.지도찾기(판.상(읽을))
+        except _좌.좌표오류:
+            지 = None
+        조각, 지금 = [], None                                      # 시트 머리 줄로 자른다
+        for x in L:
+            m = re.match(r"^#{16} (.+?)  \(rows=", x)
+            if m:
+                지금 = [m.group(1), []]
+                조각.append(지금)
+            if 지금 is not None:
+                지금[1].append(x)
+        시트들 = []
+        for i, (이름, 줄들) in enumerate(조각, 1):
+            번호 = None
+            if 지 is not None:
+                try:
+                    번호 = 지.시트번호(이름)
+                except Exception:                                  # noqa: BLE001, 지도에 없는 시트(0번 요약 따위)
+                    번호 = None
+            앞 = re.match(r"^\s*(\d+)\s*[.)]?\s", 이름)                # 지도에 없으면 이름 앞 번호, 그것도 없으면 차례 번호
+            번호 = 번호 or (앞.group(1) if 앞 else "%d" % i)
+            p = os.path.join(곳, _시트파일이름(번호, 이름))
+            실제, 말 = _산.안전쓰기(판.상(p), "\n".join([""] + 줄들))
+            for x in 말:
+                쓰기(x)
+            시트들.append({"번호": 번호, "이름": 이름, "파일": os.path.relpath(실제, 판.폴더).replace("\\", "/"), "줄수": len(줄들)})
+        색인["언어"][언어] = {"상태": "됨", "읽은": 읽을.replace("\\", "/"), "읽은해시": 파일해시(판.상(읽을)),
+                            "재계산본": bool(됨), "값판정": bool(됨), "까닭": 까닭, "시트": 시트들}
+        if 됨:
+            쓰기("%s 덤프 %d 시트, %s (재계산본)" % (언어말[언어], len(시트들), 곳))
+        else:
+            rc = 발견
+            쓰기("%s 덤프 %d 시트, %s (원본에서 뜸. %s. V 는 값 판정을 하지 않는다)" % (언어말[언어], len(시트들), 곳, 까닭))
+    if 옮김:
+        쓰기("지난 덤프 %d 파일을 %s 로 옮김" % (옮김, 색인["옛덤프"]))
+    _쓰기(판.상(os.path.join(덤프곳, "덤프.json")), 색인)
+    return rc
+
+
+def _동인원천어긋남(판, p):
+    """8차 회차 2번: 보호할 `_raw/동인원천.json` 이 가정의 원가줄 정의와 어긋나면 그 까닭(`동인원천.원가줄어긋남`), 아니면 None.
+    가정 원가줄이 서기 전에 돈 A3 판(571 = 원재료 + 기타)을 보호만 하고 알리지 않았다. 도구 판에 그 함수가 없으면 None(옛 동작)."""
+    if not 판.가정:
+        return None
+    try:
+        if 판.도구 not in sys.path:
+            sys.path.insert(0, 판.도구)
+        import 동인원천 as _동                                        # noqa: PLC0415
+    except Exception:                                                  # noqa: BLE001
+        return None
+    f = getattr(_동, "원가줄어긋남", None)
+    return f(_읽기(판.상(판.가정), {}), _읽기(판.상(p), {})) if f else None
+
+
 def _동인원천명령(판):
     if 판.국가 == "US":
         a = ["동인원천.py", "--미국", "_raw/companyfacts.json", "--가정", 판.가정]
@@ -416,16 +717,32 @@ def _동인원천명령(판):
     return ["동인원천.py", "--가정", 판.가정]
 
 
-def _마감앞(판):
-    for p in ("짓기/워크북마감.json", "짓기/워크북마감.txt", 판.워크북, 판.워크북 + ".좌표지도.json"):   # 짝 지도도 — 구조를 바꾼 뒤 옛 지도가 남지 않게(N5)
+def _붓기앞(판):
+    """2026-12-03 결함대장 26. 템플릿 견본(근거 · 원천근거 · 방향선언)이 남은 채 붓는지 키 이름으로 알린다(붓기는 그대로 돈다)."""
+    try:
+        import 가정열맞춤 as _열                                   # noqa: PLC0415
+        남 = _열.견본남음(_읽기(판.상(판.가정), {}) if 판.가정 else None, 판.폴더)
+    except Exception:                                            # noqa: BLE001
+        return
+    if 남:
+        print("  [붓기 앞 경보] 템플릿 견본이 남은 키 %d개. 회사 근거로 바꾸거나 쓰지 않는 줄이면 지운다"
+              "(13번에 「(출처)」 자리표시가 찍히고 붓기 잔여로 남는다 · `가정열맞춤.py <가정> --견본`)" % len(남))
+        for x in _열.견본글(남):
+            print("    " + x)
+
+
+def _마감앞(판, 언어="ko"):
+    자 = 판.자리(언어)
+    for p in (자["마감"], 자["마감글"], 자["워크북"], 자["워크북"] + ".좌표지도.json"):   # 짝 지도도 — 구조를 바꾼 뒤 옛 지도가 남지 않게(N5)
         if 판.있나(p):
             os.remove(판.상(p))
 
 
-def _마감뒤(판, rc, 쓰기):
-    짝 = 판.상(판.워크북 + ".좌표지도.json")
-    원 = 판.상("짓기/부음.xlsx.좌표지도.json")
-    if 판.있나(판.워크북) and not os.path.exists(짝) and os.path.exists(원):
+def _마감뒤(판, rc, 쓰기, 언어="ko"):
+    자 = 판.자리(언어)
+    짝 = 판.상(자["워크북"] + ".좌표지도.json")
+    원 = 판.상(자["부음"] + ".좌표지도.json")
+    if 판.있나(자["워크북"]) and not os.path.exists(짝) and os.path.exists(원):
         with open(원, "rb") as f:
             b = f.read()
         with open(짝, "wb") as f:
@@ -434,263 +751,7 @@ def _마감뒤(판, rc, 쓰기):
     return rc
 
 
-_넣기방식 = {"거꾸로": "--거꾸로", "가정우선": "--가정우선", "묶음우선": "--묶음우선"}
-
-
-def _넣기명령(판):
-    a = ["레터원고.py", "넣기", 판.가정, "--덮어쓰기"]
-    m = 판.옵션.get("넣기방식")
-    if m in _넣기방식:
-        a.append(_넣기방식[m])
-    return a
-
-
-def _넣기다시(판):
-    """판단 산출(레터 원고 묶음)을 덮는 넣기만 `--다시 넣기` 를 요구한다. 1.1.3(H29) — `--옵션 넣기방식=묶음우선` 은 그 옵션이 곧 「묶음 글로 가정 쪽 원고를
-    덮는다」 는 뜻이라 매 실행 `--다시 넣기` 를 다시 묻지 않는다(사슬이 넣기 · 엔진 · 게이트 세 번으로 갈리던 자리). 거꾸로(가정 → 묶음)는 그대로 묻는다."""
-    m = 판.옵션.get("넣기방식")
-    if m == "거꾸로":
-        return "넣기 --거꾸로 는 가정 쪽 글을 레터 원고 묶음에 옮겨 쓴다(원고 묶음을 덮는다)"
-    return None
-
-
-def _넣기뒤(판, rc, 쓰기):
-    if rc != 0:
-        return rc
-    r = 도구돌기(판, ["레터.py", 판.가정, "--원고요건", "--json"], 담기=True)
-    try:
-        d = json.loads(r["글"][r["글"].index("{"):])
-    except ValueError:
-        쓰기("원고 요건을 읽지 못했다 — %s" % 끝줄(r["글"]))
-        return 입력오류
-    _쓰기(판.상("_raw/원고요건.json"), d)
-    누락 = d.get("누락") or []
-    쓰기("원고 요건 %d · 누락 %d" % (len(d.get("요건") or []), len(누락)))
-    if 누락:
-        쓰기("원고 누락 %d곳 — 판단 구간(레터 원고)으로 돌아간다: %s" % (
-            len(누락), " · ".join("%s" % (x.get("자리") if isinstance(x, dict) else x) for x in 누락)[:400]))
-        return 발견
-    return 통과
-
-
-def _게이트명령(판):
-    a = ["레터게이트.py", "레터_초안.md", "레터_편집.md", "-o", 판.레터, "--가정", 판.가정, "--마감", "짓기/워크북마감.json"]
-    if 인터랙티브새것(판):
-        a += ["--인터랙티브", 판.판html]
-    return a
-
-
-def 인터랙티브새것(판):
-    """1.1.2(P20) — 인터랙티브 판이 지금 초안의 장부보다 늦게 지어졌을 때만 게이트가 그 판을 맞댄다. 초안을 다시 지으면 옛 판이 남아
-    ⑦-2(장부 해시)에서 멈췄고, 사슬 차례(게이트 → 인터랙티브)로는 스스로 풀지 못했다. 옛 판이면 이 게이트는 판을 보지 않고,
-    인터랙티브 단계가 새 판을 지은 뒤 다시 돈 게이트가 맞댄다."""
-    if not 판.있나(판.판html):
-        return False
-    장 = 판.상("레터_초안.장부.json")
-    try:
-        return not os.path.exists(장) or os.path.getmtime(판.상(판.판html)) >= os.path.getmtime(장)
-    except OSError:
-        return False
-
-
-def _인터랙티브명령(판):
-    a = ["레터인터랙티브.py", "--장부", "레터_초안.장부.json", "--레터", 판.레터, "-o", 판.판html]
-    if 판.있나("레터_주가.csv"):
-        a += ["--주가", "레터_주가.csv"]
-    return a
-
-
 # ── 내부 단계
-
-합본머리, 합본끝 = "<!-- 합본:3분과같음 -->", "<!-- /합본:3분과같음 -->"
-
-
-def _합본짝(글, 원):
-    """1.1.3(CT25) — 원문이 두 번 나오고 그 가운데 꼭 하나가 본편 1절의 「합본:3분과같음」 블록 안이면 참(3분 레터와 1절은 같은 글로 둔 자리 —
-    둘을 함께 고쳐야 같게 남는다)."""
-    자리 = []
-    i = 글.find(원)
-    while i >= 0:
-        자리.append(i)
-        i = 글.find(원, i + 1)
-    if len(자리) != 2:
-        return False
-    블 = []
-    a = 글.find(합본머리)
-    while a >= 0:
-        b = 글.find(합본끝, a)
-        if b < 0:
-            break
-        블.append((a, b))
-        a = 글.find(합본머리, b)
-    안 = [any(a <= j < b for a, b in 블) for j in 자리]
-    return 안.count(True) == 1
-
-
-def 편집적용(초안글, 목록, 장부=None, 기록=None):
-    """편집 목록([{원문, 새글, 모두?}])을 초안 본문에 적용 → (새 글, 적용 수, 안 된 것[]). 원문이 본문에서 꼭 한 번 나와야 적용한다 —
-    1.1.3(CT25) 두 예외: `모두: true` 면 본문의 그 원문을 모두 고치고, 원문이 3분 레터와 본편 1절의 같은 글(「합본:3분과같음」 블록과 그 짝)에만
-    두 번 나오면 둘을 함께 고친다(같은 글로 남게). 부록(「# 부록」 줄 아래)은 건드리지 않는다 — 부록이 달라지면 ValueError.
-    v27 교열 — `종류: 다시쓰기` 항목(교열 검토가 표시한 문장만 다시 쓴다 · `레터교열.py`)은 새 글의 장부 자리표시를 장부(키 · 꼴)로 펴고,
-    숫자가 원문의 숫자 안에서만 나오고 열쇠 말이 남을 때만 적용한다(`레터교열.다시쓰기펴기`). 그 원문은 지금 글(앞 항목을 적용한 뒤)의
-    본문에서 찾는다 — 둘째 회의 다시 쓰기가 첫 회에 고친 문장을 다시 고친다. 기록(목록)을 주면 적용한 항목마다 {원문, 새글(편 글)} 을 더한다
-    (`_raw/편집적용.json` — 게이트가 문장 단위로 숫자를 맞댈 재료 · `레터교열.문장대조`)."""
-    표 = "\n# 부록\n"
-    부록 = 초안글.find(표)
-    본문끝 = 부록 if 부록 >= 0 else len(초안글)
-    본문 = 초안글[:본문끝]
-    글, 됨, 안됨 = 초안글, 0, []
-    for k, x in enumerate(목록, 1):
-        if not (isinstance(x, dict) and isinstance(x.get("원문"), str) and isinstance(x.get("새글"), str) and x["원문"]):
-            안됨.append("%d — 꼴이 아니다({원문, 새글})" % k)
-            continue
-        원, 새 = x["원문"], x["새글"]
-        if x.get("종류") == "다시쓰기":
-            import 레터교열 as _교                            # noqa: PLC0415
-            새, 걸 = _교.다시쓰기펴기(원, 새, 장부)
-            if 걸:
-                안됨.append("%d — 다시 쓰기 조건(%s): %s" % (k, " · ".join(걸[:3]), 원[:60]))
-                continue
-            끝 = 글.find(표) if 표 in 글 else len(글)
-            지금 = 글[:끝]
-            n = 지금.count(원)
-            if n == 0:
-                안됨.append("%d — 다시 쓸 원문이 지금 글의 본문에 없다(초안이 바뀌었거나 부록 안이다): %s" % (k, 원[:60]))
-                continue
-            if n != 1 and not (x.get("모두") is True or _합본짝(지금, 원)):
-                안됨.append("%d — 지금 글에서 %d번 나온다(「모두」: true 로 모두 고친다): %s" % (k, n, 원[:60]))
-                continue
-            글 = 지금.replace(원, 새) + 글[끝:]
-            됨 += 1
-            if 기록 is not None:
-                기록.append({"종류": "다시쓰기", "원문": 원, "새글": 새, "회": x.get("회")})
-            continue
-        n, n전 = 본문.count(원), 초안글.count(원)
-        if n == 0 and n전 == 1 and 0 <= 초안글.find(원) < 본문끝:       # 본문에서 시작해 부록으로 넘어가는 원문 — 고치면 부록이 달라진다(아래에서 막는다)
-            글 = 글.replace(원, 새, 1)
-            됨 += 1
-            continue
-        여럿 = x.get("모두") is True or _합본짝(본문, 원)
-        if n == 0 and n전:
-            안됨.append("%d — 부록 안이다: %s" % (k, 원[:60]))
-            continue
-        if n != 1 and not (여럿 and n >= 1):
-            안됨.append("%d — 초안에서 %d번 나온다%s: %s" % (k, n, "(3분 레터 · 1절의 같은 글이 아니면 「모두」: true 로 모두 고친다)" if n > 1 else "", 원[:60]))
-            continue
-        if n전 != n and not 여럿:
-            안됨.append("%d — 부록 안에도 있다: %s" % (k, 원[:60]))
-            continue
-        끝 = 글.find(표) if 표 in 글 else len(글)
-        if 글[:끝].count(원) != n:
-            안됨.append("%d — 앞 항목을 적용한 뒤 %d번 나온다(겹침): %s" % (k, 글[:끝].count(원), 원[:60]))
-            continue
-        글 = 글[:끝].replace(원, 새) + 글[끝:]
-        됨 += 1
-        if 기록 is not None:
-            기록.append({"원문": 원, "새글": 새})
-    if 부록 >= 0 and 초안글.split(표, 1)[1] != (글.split(표, 1)[1] if 표 in 글 else None):
-        raise ValueError("부록이 달라졌다 — 쓰지 않는다")
-    return 글, 됨, 안됨
-
-
-def _편집내부(판, 쓰기):
-    초p, 목p, 출p = 판.상("레터_초안.md"), 판.상("_raw/편집목록.json"), 판.상("레터_편집.md")
-    목록 = _읽기(목p)
-    if not isinstance(목록, list):
-        쓰기("편집 목록(_raw/편집목록.json)이 목록 꼴이 아니다")
-        return 입력오류
-    원바이트 = open(초p, "rb").read()
-    crlf = b"\r\n" in 원바이트
-    초 = 원바이트.decode("utf-8").replace("\r\n", "\n")
-    장부 = _읽기(판.상("레터_초안.장부.json"))                  # v27 교열 — 「다시쓰기」 항목의 자리표시를 펴는 장부
-    적용 = []
-    try:
-        글, 됨, 안됨 = 편집적용(초, 목록, 장부 if isinstance(장부, dict) else None, 적용)
-    except ValueError as e:
-        쓰기("%s" % e)
-        return 발견
-    if crlf:
-        글 = 글.replace("\n", "\r\n")
-    with open(출p, "wb") as f:
-        f.write(글.encode("utf-8"))
-    _쓰기(판.상("_raw/편집적용.json"), {"형식": "편집적용/1", "초안해시": hashlib.sha256(초.encode("utf-8")).hexdigest(), "항목": 적용})
-    for x in 안됨:
-        쓰기("  ! " + x)
-    다 = sum(1 for x in 목록 if isinstance(x, dict) and x.get("종류") == "다시쓰기")
-    쓰기("적용 %d / %d(다시 쓰기 %d) · 안 됨 %d → 레터_편집.md (%s)" % (됨, len(목록), 다, len(안됨), "CRLF" if crlf else "LF"))
-    return 발견 if 안됨 else 통과
-
-
-def _교열내부(판, 쓰기):
-    """v27 교열 — 교열 검토는 판단 구간(교열자 · `.claude/갈래/L2_레터교열.md`)이다. 이 단계는 기록만 확인한다(`레터교열.확인`):
-    표시 · 다시 쓰기 고리 두 회 · 남은 목록 · 교열 대장이 섰나. 덜 섰으면 발견(허용 — 진행판에 남고 사슬은 간다 · `--엄격` 이면 멈춘다)."""
-    try:
-        import 레터교열 as _교                                # noqa: PLC0415
-        rc, 줄 = _교.확인(판.상("."))
-    except Exception as e:                                       # noqa: BLE001
-        쓰기("교열 기록을 읽지 못했다 — %s: %s" % (type(e).__name__, e))
-        return 발견
-    if rc and 교열남은차례(판, _교):                                # 1.1.19 — 고리 두 회 뒤 · 남은 목록 전은 정상 흐름(남은 목록은 편집본을 읽는다)
-        줄 = [x for x in 줄 if not x.startswith("남은 목록이 없다")] + [
-            "다시 쓰기 %d회가 섰다 — 다음은 편집 단계 뒤 `레터교열.py 남은`(남은 목록은 편집본 레터_편집.md 를 읽는다 · 정상 흐름)" % _교.회상한]
-        rc = 0
-    for x in 줄:
-        쓰기(x)
-    _쓰기(판.상("_raw/교열/확인.json"), {"rc": rc, "줄": 줄})
-    return 발견 if rc else 통과
-
-
-def 교열남은차례(판, 교=None):
-    """다시 쓰기 고리가 두 회(`레터교열.회상한`) 섰고 교열 대장이 있는데 남은 목록만 없는가 — 사슬 차례(초안 → 교열 → 편집) 위에서 남은 목록은
-    편집 뒤에 낸다(`레터교열.py 남은` 은 레터_편집.md 를 읽는다). 그 사이의 교열 단계는 실패가 아니다."""
-    if 교 is None:
-        import 레터교열 as 교                                  # noqa: PLC0415
-    회차 = 판.상(".")
-    return (len(교.고리들(회차)) >= 교.회상한 and not os.path.isfile(os.path.join(회차, 교.곳, "남은목록.json"))
-            and bool(_읽기(os.path.join(회차, 교.대장곳 + ".json"))))
-
-
-def _편집해당(판):
-    if not 판.있나("_raw/편집목록.json"):
-        if 판.있나("레터_편집.md"):
-            return "편집 목록 없음 — 손으로 쓴 레터_편집.md 를 그대로 쓴다"
-        return None                                     # 입력 점검에서 멈춘다(판단 구간 대기)
-    return None
-
-
-def _편집입력(판):
-    if not 판.있나("_raw/편집목록.json") and not 판.있나("레터_편집.md"):
-        return [("레터_초안.md", "파일", True), ("_raw/편집목록.json 또는 레터_편집.md (판단 구간 — 편집)", "파일", True)]
-    return [("레터_초안.md", "파일", True), ("_raw/편집목록.json", "파일", True)]
-
-
-def _PDF도구(판):
-    return 판.옵션.get("PDF도구") or os.environ.get("DCF_PDF도구") or os.environ.get("DCF_PDF_TOOL")
-
-
-def _PDF해당(판):
-    if not _PDF도구(판):
-        return "PDF 도구가 없다 — --PDF도구 또는 환경변수 DCF_PDF도구(레터 HTML → PDF 를 찍는 도구)"
-    if not os.path.isfile(_PDF도구(판)):
-        return "PDF 도구 파일이 없다 — %s" % os.path.basename(_PDF도구(판))
-    return None
-
-
-def _PDF쌍(판):
-    밑 = 판.레터[:-3]
-    return [(h, h[:-5] + ".pdf") for h in (밑 + ".html", 밑 + "_3분.html") if 판.있나(h)]
-
-
-def _PDF내부(판, 쓰기):
-    rc = 통과
-    for h, p in _PDF쌍(판):
-        r = 바깥돌기(판, [sys.executable, "-X", "utf8", os.path.abspath(_PDF도구(판)), 판.상(h), 판.상(p)])
-        쓰기(r["글"].rstrip())
-        쓰기("PDF %s → %s · rc %s" % (h, p, r["rc"]))
-        if r["rc"] != 0:
-            rc = r["rc"] if isinstance(r["rc"], int) else 발견
-    return rc
-
 
 def _주가내부(판, 쓰기):
     if 판.국가 == "US":
@@ -703,8 +764,8 @@ def _주가내부(판, 쓰기):
         return 입력오류
     기 = datetime.date.fromisoformat(판.T)
     시작 = (기 - datetime.timedelta(days=int(판.옵션.get("주가일수") or 430))).strftime("%Y%m%d")
-    # 1.1.2(P5) — 창 끝은 평가기준일(T)이다. 오늘로 받으면 T 뒤 거래일이 레터_주가.csv 에 섞여 평가기준일 뒤 정보가 레터에 든다.
-    #   T 뒤 주가가 필요한 회차(평가기준일 뒤의 주가 경로를 일부러 싣는 판)만 `--옵션 주가뒤포함=1`
+    # 1.1.2(P5) — 창 끝은 평가기준일(T)이다. 오늘로 받으면 T 뒤 거래일이 레터_주가.csv 에 섞여 평가기준일 뒤 정보가 재료에 든다.
+    #   T 뒤 주가가 필요한 회차(평가기준일 뒤의 주가 경로를 일부러 보는 판)만 `--옵션 주가뒤포함=1`
     뒤포함 = ("%s" % (판.옵션.get("주가뒤포함") or "")).strip() not in ("", "0", "아니오", "false")
     끝 = (datetime.date.today() if 뒤포함 else min(datetime.date.today(), 기)).strftime("%Y%m%d")
     r = 도구돌기(판, ["naver_price.py", "--ticker", 판.종목, "--domestic", "--일봉", "--부터", 시작, "--까지", 끝], 담기=True)
@@ -718,7 +779,7 @@ def _주가내부(판, 쓰기):
         쓰기("주가를 받지 못했다 — 비슷한 값으로 메우지 않는다")
         return 발견
     with io.open(판.상("레터_주가.csv"), "w", encoding="utf-8-sig") as f:
-        f.write("# %s 일별 시세. 출처 api.finance.naver.com/siseJson.naver?symbol=%s (일봉 · 수정주가). 조회일 %s\n"
+        f.write("# %s 일별 시세. 출처 공공데이터포털 금융위원회 주식시세정보 %s (일봉 · 권리 사건 조정). 조회일 %s\n"
                 % (판.종목, 판.종목, datetime.date.today().isoformat()))
         f.write("date,close\n")
         for d, c in 줄:
@@ -737,7 +798,7 @@ def _지수해당(판):
 
 def _미국주가(판, 쓰기):
     """1.1.11 — 미국 종목 일봉(야후 차트 창구 — 대표 지수와 같은 창구 · `갭해석.지수받기`)을 레터_주가.csv 에. 창은 평가기준일 앞 430일 ~ 평가기준일
-    (T 뒤 거래일은 싣지 않는다 — `주가뒤포함=1` 이면 오늘까지). 레터는 이 파일로 평가 종가가 평가기준일 앞 마지막 거래일의 값인지 보고 그 날을 적는다
+    (T 뒤 거래일은 싣지 않는다 — `주가뒤포함=1` 이면 오늘까지). 이 파일로 평가 종가가 평가기준일 앞 마지막 거래일의 값인지 볼 수 있다
     (실측: 실적 발표 다음 날을 평가기준일로 둔 회차가 전날 종가를 「평가기준일 종가」로 찍었다). 받지 못하면 발견(비슷한 값으로 메우지 않는다)."""
     import urllib.parse                                         # noqa: PLC0415
     import urllib.request                                       # noqa: PLC0415
@@ -748,23 +809,19 @@ def _미국주가(판, 쓰기):
     시작 = 기 - datetime.timedelta(days=int(판.옵션.get("주가일수") or 430))
     뒤포함 = ("%s" % (판.옵션.get("주가뒤포함") or "")).strip() not in ("", "0", "아니오", "false")
     끝 = datetime.date.today() if 뒤포함 else min(datetime.date.today(), 기)
-    p1 = int(datetime.datetime(시작.year, 시작.month, 시작.day, tzinfo=datetime.timezone.utc).timestamp())
-    p2 = int(datetime.datetime(끝.year, 끝.month, 끝.day, tzinfo=datetime.timezone.utc).timestamp()) + 86400
-    u = "https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d" % (urllib.parse.quote(판.종목), p1, p2)
+    # 2026-11-29 — 공식 창구(`시세창구.py` — Alpha Vantage 일봉 · 분할 조정). 종전 야후 창구는 robots.txt 가 자동 접근을 금지한다
+    import 시세창구 as _창                                       # noqa: PLC0415
     try:
-        d = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=30).read().decode("utf-8"))
-    except Exception as e:                                       # noqa: BLE001
+        rows, _사건 = _창.미국일별(판.종목, 시작.strftime("%Y%m%d"), 끝.strftime("%Y%m%d"))
+    except (_창.키없음, _창.받기실패) as e:
         쓰기("주가를 받지 못했다 — %s (비슷한 값으로 메우지 않는다)" % e)
         return 발견
-    r = ((d.get("chart") or {}).get("result") or [None])[0] or {}
-    ts, cl = r.get("timestamp") or [], (((r.get("indicators") or {}).get("quote") or [{}])[0].get("close") or [])
-    줄 = sorted((datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date().isoformat(), float(c)) for t, c in zip(ts, cl) if c is not None)
-    줄 = [x for x in 줄 if x[0] <= 끝.isoformat()]
+    줄 = [("%s-%s-%s" % (d[:4], d[4:6], d[6:]), float(c)) for d, c in rows]
     if not 줄:
         쓰기("주가를 받지 못했다 — 빈 응답(비슷한 값으로 메우지 않는다)")
         return 발견
     with io.open(판.상("레터_주가.csv"), "w", encoding="utf-8-sig", newline="\n") as f:
-        f.write("# %s 일별 시세. 출처 query1.finance.yahoo.com/v8/finance/chart/%s (일봉 · 장 마감 값). 조회일 %s\n"
+        f.write("# %s 일별 시세. 출처 Alpha Vantage TIME_SERIES_DAILY %s (일봉 · 분할 조정). 조회일 %s\n"
                 % (판.종목, 판.종목, datetime.date.today().isoformat()))
         f.write("date,close\n")
         for 날, 값 in 줄:
@@ -801,9 +858,101 @@ def _종목필요(판):
     return None
 
 
+요약원고 = {"en": "_raw/요약원고.en.json"}      # 영어 저자 글(갈래 W_요약원고 가 쓴다). 없으면 영어판을 짓지 않는다
+언어말 = {"ko": "한국어판", "en": "영어판"}
+
+
+def _언해당(판, 언어):
+    """그 언어의 워크북 단계가 이 실행에서 도나. 돌면 None, 아니면 까닭(해당없음)."""
+    if 언어 not in 판.언어들:
+        return "이 실행은 %s을 짓지 않는다(--언어 %s)" % (언어말[언어], 판.옵션.get("언어") or "ko")
+    if 언어 in 요약원고 and not 판.있나(요약원고[언어]):
+        return "영어 원고(%s)가 없다. 영어 요약 글을 지을 수 없어 영어판을 짓지 않는다(원고는 갈래 W_요약원고 가 쓴다)" % 요약원고[언어]
+    return None
+
+
+def _키트파일(판, *길):
+    """키트가 싣는 파일(도구 폴더의 부모 아래)의 경로. 회사 폴더에 키트가 펴져 있으면 폴더 상대 경로와 같다."""
+    return os.path.join(os.path.dirname(판.도구), *길)
+
+
+def _요약입력(판, 언어):
+    """요약글.py 가 읽는 것: 「한계」 구획의 재료 · 판단값 · 언어별 문장 틀 · 영어 원고. 영어판은 한국어판도 지어 맞대므로 한국어 틀도 읽는다."""
+    낸 = [("_raw/%s" % x, "파일", False) for x in ("자체검사.txt", "넘긴몫.json", "모순장부.json", "기법검토.json", "정합경로.json")]
+    낸 += [(os.path.join(판.도구, x), "파일", False) for x in ("요약글설정.json", "요약시트설정.json")]
+    낸 += [(_키트파일(판, "templates", 언, "요약글.json"), "파일", False) for 언 in sorted({"ko", 언어})]
+    if 언어 in 요약원고:
+        낸.append((요약원고[언어], "파일", False))
+    return 낸
+
+
+def _붓기입력(판, 언어):
+    """붓기가 읽는 것: 스캐폴드 짝 · 0번 요약의 글과 설정 · 14번 결합 구획과 17번의 재료. 요약 글이나 재료를 다시 지으면 붓기도 다시 돈다."""
+    자 = 판.자리(언어)
+    낸 = [(자["틀"], "파일", True), (자["지도"], "파일", True), (자["요약글"], "파일", False)]
+    낸 += [(os.path.join(판.도구, x), "파일", False) for x in ("요약시트설정.json", "요약글설정.json")]
+    낸 += [(_키트파일(판, "templates", 언어, x), "파일", False) for x in ("요약시트.json", "요약글.json")]
+    if 언어 != "ko":                                   # 영어판 붓기는 시트라벨 사전으로 도구 글을 옮기고, 16번 글은 영어 원고에서 읽는다
+        낸 += [(_키트파일(판, "templates", 언어, "시트라벨.json"), "파일", False)]
+    낸 += [("_raw/%s" % x, "파일", False) for x in ("동인지도.json", "변수카드.json", "결합민감도.json")]
+    return 낸
+
+
+def _워크북단계(언어):
+    """언어 하나의 워크북 단계: {짓기, 요약글, 붓기, 마감, 대조, 요약검사}. 영어 단계는 이름 앞에 「영어」가 붙고 한국어 단계의 이름을 별명으로 가진다."""
+    영 = 언어 != "ko"
+    머, 꼬 = ("영어", " · 영어판") if 영 else ("", "")
+    깃 = ["--언어", 언어] if 영 else []
+    J = lambda 판: 판.자리(언어)                                        # noqa: E731
+    해 = lambda 판: _언해당(판, 언어)                                    # noqa: E731
+    별 = lambda 이름, *더: ((이름,) if 영 else ()) + tuple(더)            # noqa: E731
+    return {
+        "짓기": 단계(머 + "짓기", "스캐폴드 짓기(생성기) — 가정의 기간 · 구조로" + 꼬, 엑셀=True, 해당=해, 별명=별("짓기"),
+                   명령=lambda 판: ["스캐폴드짓기.py", 판.가정, J(판)["곳"]] + 깃,
+                   # 대한유화 8차 갈래 wb10: 생성기가 입히는 언어 사전(시트라벨 · 요약시트)을 바꾸면 영어판 스캐폴드도 다시 짓는다
+                   # 판정 2회차 2번: 한국어판 짓기도 templates/ko/요약시트.json 을 읽는다(배치_납품.언어입히기). 각 언어 짓기는 그 언어 폴더만 잰다
+                   입력=lambda 판: _가(판, "값") + [(_키트파일(판, "templates", 언어, x), "파일", False) for x in ("시트라벨.json", "요약시트.json")],
+                   산출=lambda 판: [J(판)["틀"], J(판)["지도"]]),
+        "요약글": 단계(머 + "요약글", "0번 요약에 실을 글 짓기(요약글.py · 불통은 납품관문이 막는다)" + 꼬, 허용=(0, 1), raw전체=True, 해당=해,
+                    별명=별("요약글"), 명령=lambda 판: ["요약글.py", 판.가정] + 깃,
+                    입력=lambda 판: _가(판) + _요약입력(판, 언어), 산출=lambda 판: [J(판)["요약글"]]),
+        "붓기": 단계(머 + "붓기", "가정 · 요약 글 · 재료를 스캐폴드에 붓기" + 꼬, 엑셀=True, 허용=(0, 1), 해당=해, 별명=별("붓기"),
+                   명령=lambda 판: ["붓기.py", J(판)["틀"], 판.가정, J(판)["부음"], "--보고", J(판)["보고"]]
+                   + (["--경보무시"] if 판.옵션.get("붓기경보무시") else []),
+                   입력=lambda 판: _가(판) + _붓기입력(판, 언어),
+                   산출=lambda 판: [J(판)["부음"], J(판)["보고"]], 부산출=lambda 판: [J(판)["부음"] + ".좌표지도.json"],
+                   앞=None if 영 else _붓기앞),
+        "마감": 단계(머 + "마감", "워크북 마감(재계산 · 판정 · 도구 기입 · 서식) → 평가 모델 파일" + 꼬, 엑셀=True, 허용=(0, 1), 해당=해,
+                   별명=별("마감", "재계산") if 영 else ("재계산",),
+                   명령=lambda 판: ["워크북마감.py", J(판)["부음"], 판.가정, "--낼", J(판)["워크북"], "--출력", J(판)["마감글"]],
+                   입력=lambda 판: _가(판) + [(J(판)["부음"], "파일", True)],
+                   산출=lambda 판: [J(판)["워크북"], J(판)["마감"], J(판)["마감글"]], 부산출=lambda 판: [J(판)["워크북"] + ".좌표지도.json"],
+                   앞=lambda 판: _마감앞(판, 언어), 뒤=lambda 판, rc, 쓰기: _마감뒤(판, rc, 쓰기, 언어)),
+        "대조": 단계(머 + "대조", "워크북 ↔ 엔진 대조" + 꼬, 엑셀=True, 허용=(0, 1), raw전체=True, 해당=해, 별명=별("대조"),
+                   명령=lambda 판: ["대조.py", J(판)["워크북"], 판.가정, "--출력", J(판)["대조"]],
+                   입력=lambda 판: _가(판) + [(J(판)["워크북"], "파일", True)], 산출=lambda 판: [J(판)["대조"]]),
+        "요약검사": 단계(머 + "요약검사", "요약 글 관문(요약글.py --검사 · 쓰지 않는다 · 불통은 납품관문이 막는다)" + 꼬, 허용=(0, 1), raw전체=True,
+                     해당=해, 별명=별("요약검사"), 명령=lambda 판: ["요약글.py", 판.가정] + 깃 + ["--검사"],
+                     입력=lambda 판: _가(판) + _요약입력(판, 언어) + [(J(판)["요약글"], "파일", True)]),
+    }
+
+
+def _관문입력(판):
+    낸 = _가(판)
+    for 언어 in ("ko", "en"):
+        자 = 판.자리(언어)
+        낸 += [(자[k], "파일", False) for k in ("워크북", "마감", "보고")]
+    return 낸
+
+
 def 단계표():
-    """사슬의 단계 — 이 차례가 정본이다(고른 단계도 이 차례로 돈다)."""
-    W = lambda 판: 판.워크북                                            # noqa: E731
+    """사슬의 단계 — 이 차례가 정본이다(고른 단계도 이 차례로 돈다). 워크북 길이 기본이고 납품관문에서 끝난다.
+
+    같은 단계가 두 번 서는 자리(둘째 돌기: 요약글 · 붓기 · 마감 · 대조)는 같은 단계 객체다. 진행판의 기록도 하나라, 첫 번 뒤에 입력(요약 글)이
+    바뀌지 않았으면 「같은 입력」으로 건너뛴다."""
+    한, 영 = _워크북단계("ko"), _워크북단계("en")
+    둘 = lambda k: [한[k], 영[k]]                                       # noqa: E731
+    둘째 = 둘("요약글") + 둘("붓기") + 둘("마감") + 둘("대조")
     return [
         단계("원천", "A2 원천 조립 도구(dart_원천 · sec_원천) — 보정본이 있으면 보호",
              명령=_원천명령, 해당=_원천해당, raw전체=True,
@@ -814,7 +963,13 @@ def 단계표():
              산출=lambda 판: ["_raw/IR묶음.json"], 별명=("IR묶음",)),
         단계("동인원천", "A3 동인 원천 도구 — 갈래가 고친 산출이면 보호",
              명령=_동인원천명령, 해당=_원천해당, raw전체=True, 입력=lambda 판: _가(판),
-             산출=lambda 판: ["_raw/동인원천.json"], 보호=lambda 판: ["_raw/동인원천.json"], 별명=("A3",)),
+             산출=lambda 판: ["_raw/동인원천.json"], 보호=lambda 판: ["_raw/동인원천.json"], 보호어긋남=_동인원천어긋남, 별명=("A3",)),
+        # 6차 회차 8번. F 도구 판(공시만 · 외부 호출 없음)을 A3 바로 뒤, 동인 지도 앞에 둔다. 깊이 1 에서 F 갈래를 빼도 _raw/투자능력.json 이 선다.
+        # F 갈래가 쓴 판(도구판 「갈래」 · CP2)이면 덮지 않는다
+        단계("투자능력", "F 도구 판(투자능력 --공시만 · 동인원천과 곁 공시만 읽는다), F 갈래 산출이면 보호",
+             명령=lambda 판: ["투자능력.py", "--공시만", "--동인원천", "_raw/동인원천.json", "--가정", 판.가정, "-o", "_raw/투자능력.json"],
+             해당=_투자능력해당, raw전체=True, 입력=lambda 판: _가(판, "값"), 산출=lambda 판: ["_raw/투자능력.json"],
+             보호=lambda 판: ["_raw/투자능력.json"] if _F갈래산출(판) else [], 보호표지=lambda 판, p: _F갈래산출(판), 별명=("F",)),
         단계("합류", "매출 구분 판정 초안(매출구분초안) — 본선이 고쳤으면 보호",
              명령=lambda 판: ["매출구분초안.py", "--가정", 판.가정], raw전체=True, 입력=lambda 판: _가(판),
              산출=lambda 판: ["_raw/매출구분판정.json"], 보호=lambda 판: ["_raw/매출구분판정.json"]),
@@ -827,79 +982,72 @@ def 단계표():
         단계("엔진", "계산 엔진(dcf엔진) — 가정 값만 읽는다",
              명령=lambda 판: ["dcf엔진.py", 판.가정, "_raw/엔진_결과.json"], 입력=lambda 판: _가(판, "값"),
              산출=lambda 판: ["_raw/엔진_결과.json"]),
-        단계("짓기", "스캐폴드 짓기(생성기) — 가정의 기간 · 구조로", 엑셀=True,
-             명령=lambda 판: ["스캐폴드짓기.py", 판.가정, "짓기"], 입력=lambda 판: _가(판, "값"),
-             산출=lambda 판: ["짓기/DCF_워크북_스캐폴드.xlsx", "짓기/DCF_워크북_좌표지도.json"]),
-        단계("붓기", "가정을 스캐폴드에 붓기", 엑셀=True, 허용=(0, 1),
-             명령=lambda 판: ["붓기.py", "짓기/DCF_워크북_스캐폴드.xlsx", 판.가정, "짓기/부음.xlsx"]
-             + (["--경보무시"] if 판.옵션.get("붓기경보무시") else []),
-             입력=lambda 판: _가(판, "값검토") + [("짓기/DCF_워크북_스캐폴드.xlsx", "파일", True), ("짓기/DCF_워크북_좌표지도.json", "파일", True)],
-             산출=lambda 판: ["짓기/부음.xlsx"], 부산출=lambda 판: ["짓기/부음.xlsx.좌표지도.json"]),
-        단계("마감", "워크북 마감(재계산 · 판정 · 도구 기입 · 서식) → 평가 모델 파일", 엑셀=True, 허용=(0, 1), 별명=("재계산",),
-             명령=lambda 판: ["워크북마감.py", "짓기/부음.xlsx", 판.가정, "--낼", W(판), "--출력", "짓기/워크북마감.txt"],
-             입력=lambda 판: _가(판, "값검토") + [("짓기/부음.xlsx", "파일", True)],
-             산출=lambda 판: [W(판), "짓기/워크북마감.json", "짓기/워크북마감.txt"], 부산출=lambda 판: [W(판) + ".좌표지도.json"],
-             앞=_마감앞, 뒤=_마감뒤),
-        단계("모순앞", "모순 장부(자체검사가 지금 장부를 읽게 먼저)", 허용=(0, 1), raw전체=True,
-             명령=lambda 판: ["모순장부.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/모순장부.json"]),
-        단계("자체검사", "자체 검사", 허용=(0, 1), raw전체=True,
-             명령=lambda 판: ["자체검사.py", 판.가정, "--출력", "_raw/자체검사.txt"], 입력=lambda 판: _가(판),
-             산출=lambda 판: ["_raw/자체검사.txt"]),
-        단계("대조", "워크북 ↔ 엔진 대조", 엑셀=True, 허용=(0, 1), raw전체=True,
-             명령=lambda 판: ["대조.py", W(판), 판.가정, "--출력", "_raw/대조.txt"],
-             입력=lambda 판: _가(판) + [(W(판), "파일", True)], 산출=lambda 판: ["_raw/대조.txt"]),
-        단계("모순장부", "모순 장부(대조 뒤 다시)", 허용=(0, 1), raw전체=True,
-             명령=lambda 판: ["모순장부.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/모순장부.json"]),
-        단계("넘긴몫", "넘긴 몫 장부(미결이 있으면 발견 — 게이트 ⑤ 가 다시 본다)", 허용=(0, 1), raw전체=True,
-             명령=lambda 판: ["넘긴몫.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/넘긴몫.json"]),
-        단계("거친바퀴", "거친 바퀴(민감도 순위 — 동인 지도에 되적는다)", 허용=(0, 1), raw전체=True,
+        한["짓기"], 영["짓기"],
+        # 신호 도구는 둘로 나눠 돈다(2026-11-30). 앞 단계 산출(변화점, 국면, 수축, 진실발견, 이례표시 등)은 거친 바퀴(통계범위, 구조 해), 자체검사 51, 모순장부 M-09, M-10 이 읽는다.
+        # 뒤, 끝 단계(정보가치, 변수카드 등)는 거꾸로 거친 바퀴와 결합 산출을 읽는다. 그래서 앞은 거친 바퀴보다 먼저, 뒤와 끝은 결합 뒤(아래 「신호」)에 돈다.
+        단계("신호앞", "신호 · 통계 도구 앞 단계(신호돌리기 --단계 앞: 거친 바퀴 · 자체검사 · 모순 장부가 읽을 산출을 먼저 낸다)", 허용=(0, 1), raw전체=True,
+             명령=lambda 판: ["신호돌리기.py", 판.가정, "--단계", "앞"],
+             입력=lambda 판: _가(판, "값"), 산출=lambda 판: ["_raw/신호돌리기.json"]),
+        # ── 재료: 워크북(14번 결합 구획 · 17번)과 0번 요약의 「한계」가 읽는 것을 붓기 앞에 짓는다. 워크북 파일을 읽는 단계는 여기에 없다
+        단계("거친바퀴", "거친 바퀴(민감도 순위 — 동인 지도에 되적는다 · 17번의 재료)", 허용=(0, 1), raw전체=True,
              명령=lambda 판: ["거친바퀴.py", 판.가정, "--json", "_raw/거친바퀴.json"], 입력=lambda 판: _가(판),
              산출=lambda 판: ["_raw/거친바퀴.json"], 부산출=lambda 판: ["_raw/동인지도.json"]),
-        단계("역산", "역산(그 가격이 성립하려면) — --종가 를 줄 때만", 기본=False, raw전체=True,
+        # 5차 결함 28: 기본 사슬에 넣는다. `--종가` 가 있으면 돌고, 없으면 해당없음으로 적는다(설명과 같게)
+        단계("역산", "역산(그 가격이 성립하려면). --종가 를 줄 때만", raw전체=True,
              명령=lambda 판: ["역산.py", 판.가정, "--주가", "%s" % 판.종가, "--날짜", 판.T],
              해당=lambda 판: None if 판.종가 else "--종가 가 없다", 입력=lambda 판: _가(판),
              산출=lambda 판: ["_raw/역산_독자.json"]),
-        단계("넣기", "레터 원고 넣기 → 원고 요건 대조(누락이면 멈춘다)",
-             명령=_넣기명령, 다시필요=_넣기다시, 뒤=_넣기뒤,
-             입력=lambda 판: _가(판) + [("_raw/레터원고", "파일", False)], 산출=lambda 판: ["_raw/원고요건.json"]),
+        단계("주가", "종목 일봉(레터_주가.csv — 국내 · 미국 일봉 · 갭해석 · 모델밖가치의 재료 · --종목 을 줄 때만 · 1.1.11)", 기본=False,
+             내부=_주가내부, 해당=_종목필요, 입력=lambda 판: [], 산출=lambda 판: ["레터_주가.csv"]),
         단계("지수", "대표 지수 일봉(레터_지수.csv — 날짜 둘 회차의 시장 변동 · 1.1.3)", 내부=_지수내부, 해당=_지수해당, 허용=(0, 1),
              입력=lambda 판: _가(판, "값"), 산출=lambda 판: ["레터_지수.csv"]),
-        단계("신호", "신호 · 통계 도구 앞 · 뒤 · 끝(신호돌리기 — 넣기 뒤 · 초안 앞. 격자 · 결합은 따로 선 단계)", 허용=(0, 1), raw전체=True,
-             명령=lambda 판: ["신호돌리기.py", 판.가정, "--건너뛰기", "결합민감도,민감도격자"],
+        단계("결합", "결합 민감도(14번 결합 구획 · 17번 결합 몫 · 변수 카드의 재료)", 허용=(0, 1), raw전체=True, 별명=("재료",),
+             명령=lambda 판: ["결합민감도.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/결합민감도.json"]),
+        단계("신호", "신호 · 통계 도구 뒤 · 끝(신호돌리기: 거친 바퀴 · 결합 뒤. 앞 단계는 「신호앞」. 변수 카드가 17번의 재료)", 허용=(0, 1), raw전체=True,
+             명령=lambda 판: ["신호돌리기.py", 판.가정, "--단계", "뒤,끝", "--앞다시", "동인그래프", "--건너뛰기", "결합민감도"],
              입력=lambda 판: _가(판, "값") + [("레터_주가.csv", "파일", False), ("레터_지수.csv", "파일", False)],
              산출=lambda 판: ["_raw/신호돌리기.json"]),
-        단계("격자", "민감도 격자(레터 재료)", raw전체=True, 별명=("재료",),
-             명령=lambda 판: ["민감도격자.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/민감도격자.json"]),
-        단계("결합", "결합 민감도(레터 재료)", 허용=(0, 1), raw전체=True, 별명=("재료",),
-             명령=lambda 판: ["결합민감도.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/결합민감도.json"]),
-        단계("초안", "레터 초안 · 숫자 장부", 허용=(0, 1), raw전체=True,
-             명령=lambda 판: ["레터.py", 판.가정, "--엑셀", W(판), "--마감", "짓기/워크북마감.json", "-o", "레터_초안.md"],
-             입력=lambda 판: _가(판) + [(W(판), "파일", True), ("짓기/워크북마감.json", "파일", True)],
-             산출=lambda 판: ["레터_초안.md", "레터_초안.장부.json"]),
-        단계("교열", "교열 검토 기록 확인(판단 구간 — 교열자 표시 · 다시 쓰기 고리 두 회 · 남은 목록 · 교열 대장 · `레터교열.py`)", 허용=(0, 1),
-             내부=_교열내부, 입력=lambda 판: [("레터_초안.md", "파일", True), ("_raw/편집목록.json", "파일", False)]
-             + [("_raw/교열/%s.json" % x, "파일", False) for x in ("고리_1", "고리_2", "남은목록")],
-             산출=lambda 판: ["_raw/교열/확인.json"]),
-        단계("편집", "편집 목록 적용(_raw/편집목록.json → 레터_편집.md · 「다시쓰기」 항목은 장부로 편다) — 손으로 쓴 편집본이면 보호",
-             내부=_편집내부, 해당=_편집해당, 입력=lambda 판: _편집입력(판) + [("레터_초안.장부.json", "파일", False)],
-             산출=lambda 판: ["레터_편집.md"], 보호=lambda 판: ["레터_편집.md"], 부산출=lambda 판: ["_raw/편집적용.json"]),
-        단계("게이트", "레터 게이트(배포 조건 판정 · 최종 레터)", raw전체=True,
-             명령=_게이트명령,
-             입력=lambda 판: _가(판) + [("레터_초안.md", "파일", True), ("레터_편집.md", "파일", True),
-                                       ("레터_초안.장부.json", "파일", True), ("짓기/워크북마감.json", "파일", True)],
-             산출=lambda 판: [판.레터, 판.레터[:-3] + ".html"]),
-        단계("주가", "레터 주가 파일(레터_주가.csv — 국내 · 미국 일봉 · 1.1.11)", 기본=False, 내부=_주가내부, 해당=_종목필요,
-             입력=lambda 판: [], 산출=lambda 판: ["레터_주가.csv"]),
-        단계("인터랙티브", "인터랙티브 판", 명령=_인터랙티브명령,
-             입력=lambda 판: [("레터_초안.장부.json", "파일", True), (판.레터, "파일", True), ("레터_주가.csv", "파일", False),
-                             ("_raw/민감도격자.json", "파일", False), ("_raw/결합민감도.json", "파일", False)],
-             산출=lambda 판: [판.판html]),
-        단계("모션", "레터 모션(영상 · 포스터 — 블로그 · SNS 배포물 · 기본 꺼짐: `--단계 모션` 으로 켠다 · v27 7단계)", 기본=False, 허용=(0, 1),
-             명령=lambda 판: ["레터모션.py", 판.레터, "--장부", "레터_초안.장부.json"],
-             입력=lambda 판: [(판.레터, "파일", True), ("레터_초안.장부.json", "파일", True)], 산출=lambda 판: ["모션"]),
-        단계("PDF", "레터 PDF(바깥 PDF 도구 — 없으면 해당없음)", 내부=_PDF내부, 해당=_PDF해당, 허용=(0, 1),
-             입력=lambda 판: [(h, "파일", True) for h, _p in _PDF쌍(판)] or [(판.레터[:-3] + ".html", "파일", True)],
-             산출=lambda 판: [p for _h, p in _PDF쌍(판)]),
+        # 기법 검토(2026-11-30). 「기법재료」 가 신호 산출을 기법마다 한 줄로 모으고, 본선이 S 갈래(.claude/갈래/S_기법검토.md)를 던져
+        # _raw/기법검토.json 을 받은 뒤 「기법검토」 가 재료와 맞대어 본다. 갈래를 돌리지 않은 회차는 「기법검토」 를 건너뛴다.
+        # 자체검사 72 와 0번 요약의 「한계」 가 그 판정을 읽으므로 둘보다 앞에 선다.
+        # 9차 회차 17번. 재료는 제안이 닿는 가정 칸의 값과 근거를 싣는다. 근거만 고쳐도 다시 짓게 가정 전체를 입력으로 잰다
+        단계("기법재료", "기법 검토 재료(기법마다 돌았나 · 까닭 · 제안과 닿는 가정 칸)", 허용=(0,), raw전체=True,
+             명령=lambda 판: ["기법검토.py", 판.가정], 입력=lambda 판: _가(판),
+             산출=lambda 판: ["_raw/기법검토_재료.json"]),
+        단계("기법검토", "기법 검토 대조(S 갈래가 적은 판정을 재료와 맞댄다)", 허용=(0, 1), raw전체=True,
+             명령=lambda 판: ["기법검토.py", 판.가정, "--대조"], 입력=lambda 판: _가(판),
+             해당=lambda 판: None if os.path.exists(os.path.join(판.폴더, "_raw", "기법검토.json"))
+             else "S 갈래를 돌리지 않았다(_raw/기법검토.json 없음)",
+             산출=lambda 판: ["_raw/기법검토_대조.json"]),
+        단계("모순앞", "모순 장부(신호 뒤 · 자체검사가 지금 장부를 읽게 먼저)", 허용=(0, 1), raw전체=True,
+             명령=lambda 판: ["모순장부.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/모순장부.json"]),
+        단계("자체검사", "자체 검사(0번 요약의 「한계」가 이 결과를 읽는다)", 허용=(0, 1), raw전체=True,
+             명령=lambda 판: ["자체검사.py", 판.가정, "--출력", "_raw/자체검사.txt"], 입력=_자체검사입력,
+             산출=lambda 판: ["_raw/자체검사.txt"]),
+        # ── 워크북: 요약 글, 붓기, 마감, 대조의 차례(언어마다)
+        한["요약글"], 영["요약글"], 한["붓기"], 영["붓기"], 한["마감"], 영["마감"], 한["대조"], 영["대조"],
+        단계("모순장부", "모순 장부(대조 뒤 다시)", 허용=(0, 1), raw전체=True,
+             명령=lambda 판: ["모순장부.py", 판.가정], 입력=lambda 판: _가(판), 산출=lambda 판: ["_raw/모순장부.json"]),
+        단계("넘긴몫", "넘긴 몫 장부(마감 기록을 읽는다 · 미결이 있으면 발견. 납품관문이 다시 본다)", 허용=(0, 1), raw전체=True,
+             명령=lambda 판: ["넘긴몫.py", 판.가정], 입력=lambda 판: _가(판) + [("짓기/워크북마감.json", "파일", False)],
+             산출=lambda 판: ["_raw/넘긴몫.json"]),
+        # ── 둘째 돌기: 넘긴 몫 · 모순 장부가 선 뒤의 요약 글. 첫 번과 같으면 넷 다 「같은 입력」으로 건너뛴다
+        *둘째,
+        한["요약검사"], 영["요약검사"],
+        # 6차 회차 15번. V 갈래가 읽을 계산값 든 사본(LibreOffice 로 다시 저장). 못 지으면 발견으로 적고 V 는 값 판정을 하지 않는다
+        단계("재계산본", "V 갈래용 재계산본(LibreOffice 로 다시 저장한 워크북 사본 · _회차실행/재계산/)", 내부=_재계산본내부, 엑셀=True, 허용=(0, 1),
+             해당=lambda 판: None if any(판.있나(판.자리(언)["워크북"]) for 언 in 판.언어들) else "워크북이 없다(마감 전)",
+             입력=lambda 판: [(판.자리(언)["워크북"], "파일", False) for 언 in 판.언어들],
+             산출=lambda 판: [os.path.join(작업곳, "재계산", "재계산본.json")]),
+        # 7차 회차 27번. V1 · V2 · V4 가 같은 덤프를 읽게 재계산본에서 시트별 덤프를 한 번 뜬다(_raw/덤프/ · 덤프.json)
+        단계("덤프", "V 갈래용 시트별 덤프(재계산본에서. _raw/덤프/ · 덤프.json)", 내부=_덤프내부, 허용=(0, 1),
+             해당=lambda 판: None if any(판.있나(판.자리(언)["워크북"]) for 언 in 판.언어들) else "워크북이 없다(마감 전)",
+             입력=lambda 판: ([(os.path.join(작업곳, "재계산", "재계산본.json"), "파일", False)]
+                             + [(판.자리(언)["워크북"], "파일", False) for 언 in 판.언어들]),
+             산출=lambda 판: [os.path.join(덤프곳, "덤프.json")]),
+        단계("납품관문", "납품 관문(자체검사 · 모순 · 넘긴 몫 · 마감 · 지금 가정 · 대조 · 요약 글 · 붓기 보고. 막기만 한다)", raw전체=True,
+             명령=lambda 판: ["납품관문.py", 판.가정] + (["--언어", 판.옵션["언어"]] if 판.옵션.get("언어") in ("en", "둘다") else []),
+             입력=_관문입력, 산출=lambda 판: ["_raw/납품관문.json", "_raw/납품관문.txt"]),
         단계("원천넣기", "공시 원천을 공용 캐시에(원천축적 넣기)", 기본=False, 해당=_종목필요, raw전체=True, 허용=(0, 1),
              명령=lambda 판: ["원천축적.py", "넣기", "--국가", 판.국가, "--종목", 판.종목, "--raw", "_raw"]),
         단계("조사넣기", "조사 갈래 산출을 공용 캐시에(조사축적 넣기)", 기본=False, 해당=_종목필요, raw전체=True, 허용=(0, 1),
@@ -910,7 +1058,7 @@ def 단계표():
 
 def 판단산출(판):
     """어느 단계도 산출로 쓰면 안 되는 판단 파일(보호로 선언한 자리는 예외)."""
-    낸 = ["_raw/레터원고", "_raw/편집목록.json"]
+    낸 = sorted(요약원고.values())                    # 영어 요약 원고(갈래 W_요약원고 가 쓴다)
     if 판.가정:
         낸.append(판.가정)
     return 낸
@@ -1063,10 +1211,11 @@ def 입력해시(판, s, 단계들, 기록판, 명령, 덤뺄=()):
             raw줄.append("%s=%s" % (p, 파일해시(판.상(p))))
         nraw = len(raw줄)
         쪽["_raw/*"] = _sha("\n".join(raw줄).encode("utf-8"))
-    도구파일 = os.path.join(판.도구, 명령[0]) if 명령 else None
-    줄.append("도구=%s" % (파일해시(도구파일) if 도구파일 else "내부:%s" % s.이름))
+    줄.append("도구=%s" % (도구지문(판.도구, 명령[0]) if 명령 else "내부:%s" % s.이름))     # 대한유화 오픈 판정 C. 도구가 읽는 키트 파일 묶음
     줄.append("명령=%s" % json.dumps(명령 or [], ensure_ascii=False))
     줄.append("판=%s" % json.dumps(판.키트판(), sort_keys=True, ensure_ascii=False))
+    if s.이름.endswith("짓기"):                                   # 스캐폴드는 생성기 줄 명세로 짓는다. 명세가 바뀌면 다시 지어야 대조가 명세 지문으로 멈추지 않는다
+        줄.append("생성기=%s" % 생성기지문(생성기곳(판)))
     for k in sorted(쪽):
         줄.append("%s=%s" % (k, 쪽[k]))
     return _sha("\n".join(줄).encode("utf-8")), 쪽, nraw, 빠짐
@@ -1189,8 +1338,12 @@ def 실행(판, 단계들, 고른, 다시=(), 새로=False, 엄격=False, 보기
         return 입력오류
     로그곳 = os.path.join(판.폴더, 작업곳, "로그")
     if 보기:                                                          # 보기는 회사 폴더에 아무것도 쓰지 않는다
+        채운, 어긋 = 종가채우기(판, 보기=True)
+        for x in 채운 + ["경보: " + y for y in 어긋]:
+            알림(x)
         return _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, 잠금대기, 알림, 로그곳)
     os.makedirs(로그곳, exist_ok=True)
+    os.makedirs(판.상("_raw"), exist_ok=True)                        # 원천 단계 없이 엔진부터 도는 폴더(예시 가정)에도 산출 자리가 있게
     try:
         폴더잠금 = 잠금(os.path.join(판.폴더, 작업곳, "실행.lock"), 대기초=0, 누구="회차실행 %s" % 판.표기)
         폴더잠금.__enter__()
@@ -1207,9 +1360,82 @@ def 실행(판, 단계들, 고른, 다시=(), 새로=False, 엄격=False, 보기
         if 남:
             표식인수(판, 남)
             알림("표식 인수 — %d개를 이 회차(%s)의 산출로 받았다: %s" % (len(남), 이회차(판), " · ".join(p for p, _r in 남[:6])))
+        채운, 어긋 = 종가채우기(판)                                      # 9차 회차 8번. 99 를 채운 뒤 돈다(엔진 · 자체검사가 같은 가정을 읽게)
+        for x in 채운:
+            알림(x)
+        for x in 어긋:
+            알림("경보: " + x)
         return _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, 잠금대기, 알림, 로그곳)
     finally:
         폴더잠금.__exit__()
+
+
+def _시세행(판):
+    """`_raw/종가_*.json`(시세창구 산출 · rows [[YYYYMMDD, 값]]) 가운데 평가기준일 T 이하 마지막 행. 반환 (파일 이름, 날 YYYY-MM-DD, 값) | None."""
+    T = ("%s" % (판.T or "")).replace("-", "")
+    if len(T) != 8:
+        return None
+    낸 = None
+    for p in sorted(glob.glob(판.상(os.path.join("_raw", "종가_*.json")))):
+        if 판.종목 and 판.종목 not in os.path.basename(p):
+            continue
+        d = _읽기(p)
+        행 = [r for r in ((d or {}).get("rows") or []) if isinstance(r, (list, tuple)) and len(r) >= 2 and "%s" % r[0] <= T
+             and isinstance(r[1], (int, float)) and not isinstance(r[1], bool)]
+        if 행:
+            r = max(행, key=lambda r: "%s" % r[0])
+            if 낸 is None or "%s" % r[0] > 낸[1].replace("-", ""):
+                s = "%s" % r[0]
+                낸 = (os.path.basename(p), "%s-%s-%s" % (s[:4], s[4:6], s[6:8]), float(r[1]))
+    return 낸
+
+
+def 종가채우기(판, 보기=False):
+    """9차 회차 8번(8차와 같음). `--종가` 를 주면 가정 13번 99(평가기준일 종가)의 기준일 열을 채운다. 반환 (알림 줄, 경보 줄).
+
+    전에는 `--종가` 가 역산에만 가고 99 는 비어 자체검사 ⑲ 오류(D/E 0 · 리레버 사라짐)가 났다. 빈칸만 채운다. 이미 다른 값이 있으면
+    덮지 않고 어긋남을 알린다. `_raw/종가_*.json`(시세창구)이 있으면 평가기준일 이하 마지막 행과 맞대고, 다르면 채우지 않고 알린다.
+    근거 칸은 [관측] 딱지 · 둘째 칸 날짜(시세 파일의 행 날짜, 없으면 T)로 적는다(자체검사 「날짜의 자리」 가 이 날을 읽는다)."""
+    if not 판.종가 or not 판.가정 or not 판.있나(판.가정):
+        return [], []
+    p = 판.상(판.가정)
+    g = _읽기(p)
+    if not isinstance(g, dict):
+        return [], ["--종가 를 99 에 넣지 못했다(가정 파일을 못 읽음)"]
+    try:
+        if 판.도구 not in sys.path:
+            sys.path.insert(0, 판.도구)
+        from 기간축 import 기간축                                        # noqa: PLC0415
+        축 = 기간축(g)
+        열 = 축.ID[축.기준일]
+    except Exception as e:                                             # noqa: BLE001
+        return [], ["--종가 를 99 에 넣지 못했다(기간 축을 못 읽음 · %s). 13번 99 기준일 열에 손으로 적는다" % type(e).__name__]
+    v = float(판.종가)
+    줄 = (g.get("원천") or {}).get("99") if isinstance(g.get("원천"), dict) else None
+    옛 = 줄.get(열) if isinstance(줄, dict) else None
+    if isinstance(옛, (int, float)) and not isinstance(옛, bool):
+        if abs(float(옛) - v) > 1e-9 * max(1.0, abs(v)):
+            return [], ["--종가 %s 이(가) 가정 13번 99 %s 열 %s 와 다르다. 덮지 않았다(역산은 --종가 를 쓴다). 평가기준일 종가가 어느 쪽인지 확인한다"
+                        % ("{:,.2f}".format(v), 열, "{:,.2f}".format(float(옛)))]
+        return [], []
+    시세 = _시세행(판)
+    if 시세 and abs(시세[2] - v) > 1e-9 * max(1.0, abs(v)):
+        return [], ["--종가 %s 이(가) %s 의 %s 종가 %s 와 다르다. 99 를 채우지 않았다. 어느 쪽이 평가기준일 종가인지 확인한다"
+                    % ("{:,.2f}".format(v), 시세[0], 시세[1], "{:,.2f}".format(시세[2]))]
+    날 = 시세[1] if 시세 else 판.T
+    출처 = ("%s %s 종가와 같음" % (시세[0], 시세[1])) if 시세 else "시세 파일 대조 없음(조회처 · 조회일을 근거 첫 칸에 더한다)"
+    근거 = ["[관측] 평가기준일 종가 %s(%s) · 회차실행.py --종가" % ("{:,.2f}".format(v).rstrip("0").rstrip("."), 출처), 날,
+          "도구 채움 · --종가 인자를 13번 99 %s 열에 옮김" % 열, None]
+    if 보기:
+        return ["(보기) --종가 %s 를 가정 13번 99 %s 열에 넣는다" % ("{:,.2f}".format(v), 열)], []
+    원 = g.setdefault("원천", {})
+    if not isinstance(원.get("99"), dict):
+        원["99"] = {}
+    원["99"][열] = v
+    g.setdefault("원천근거", {})["99"] = 근거
+    _쓰기(p, g)
+    판.가정자료 = g
+    return ["--종가 %s 를 가정 13번 99 %s 열에 넣었다(근거 [관측] · %s)" % ("{:,.2f}".format(v), 열, 출처)], []
 
 
 def 이회차(판):
@@ -1249,6 +1475,7 @@ def 표식인수(판, 남):
 def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, 잠금대기, 알림, 로그곳):
     발견수 = 0
     첫문제 = []                                                       # 보기 — 문제를 적고 끝까지 훑은 뒤 첫 코드를 돌려준다
+    지난이름 = set()                                                  # 이 실행에서 이미 지나간 단계(둘째 돌기를 가린다)
 
     def 멈(s, rc, 글):
         if 보기:
@@ -1258,11 +1485,15 @@ def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, �
         return _멈춤(판, s, rc, 글, 알림)
 
     for s in 고른:
+        둘째 = s.이름 in 지난이름                                     # 둘째 돌기: --새로 · --다시 는 첫 번에만 듣는다(같은 입력이면 건너뛴다)
+        지난이름.add(s.이름)
         기록판 = 판읽기(판)
         rec = (기록판.get("단계") or {}).get(s.이름)
         시작 = time.time()
         해당 = s.해당(판)
         if 해당:
+            if 둘째:
+                continue
             알림("%-10s 해당없음 — %s" % (s.이름, 해당))
             if not 보기:
                 _기록(판, s, {"상태": "해당없음", "rc": 0, "끝줄": 해당, "시작": _지금(), "끝": _지금(), "초": 0.0})
@@ -1307,6 +1538,15 @@ def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, �
                     막.append("%s(이 실행기가 지은 기록이 없다)" % p)
                 elif 지난 != 파일해시(판.상(p)):
                     막.append("%s(지은 뒤 고쳐졌다)" % p)
+            # 8차 회차 2번: 보호할 산출이 가정과 어긋나면(동인원천 원가줄) 보호하고 지나가지 않고 멈춘다. 덮으면 갈래가 고친 몫이 사라지므로
+            # 스스로 다시 돌리지 않는다. 사람이 갈래 판을 남기고 --다시 로 덮는다
+            어긋 = ["%s(%s)" % (p, x) for p in s.보호(판) if 판.있나(p) for x in [s.보호어긋남(판, p)] if x] if 막 else []
+            if 어긋:
+                r = 멈(s, 입력오류, "보호된 판단 산출이 가정과 어긋난다: %s. 갈래 판을 따로 남긴 뒤 --다시 %s 로 다시 돌린다"
+                      % (" · ".join(어긋), s.이름))
+                if r is None:
+                    continue
+                return r
             if 막:
                 글 = "판단 산출이 있다 — 덮지 않는다: %s · 덮으려면 --다시 %s" % (" · ".join(막), s.이름)
                 알림("%-10s 보호 — %s" % (s.이름, 글))
@@ -1315,11 +1555,11 @@ def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, �
                                 "입력해시": h, "보호산출": 산출해시(판, s)})
                 continue
         # 건너뛰기 — 같은 입력으로 끝났고 산출이 남아 있다
-        if (not 새로 and s.이름 not in 다시 and rec and rec.get("상태") in 끝난상태
+        if ((둘째 or (not 새로 and s.이름 not in 다시)) and rec and rec.get("상태") in 끝난상태
                 and not (엄격 and rec.get("rc") != 0)
                 and h in (rec.get("입력해시"), rec.get("끝입력해시"))
                 and all(판.있나(p) for p in s.산출(판))):
-            알림("%-10s 건너뜀 — 같은 입력(%s · %s)" % (s.이름, h[:10], rec.get("끝")))
+            알림("%-10s 건너뜀 — 같은 입력(%s · %s)%s" % (s.이름, h[:10], rec.get("끝"), " · 둘째 돌기" if 둘째 else ""))
             continue
         if 보기:
             알림("%-10s 돈다 — %s%s" % (s.이름, " ".join(명령) if 명령 else "(내부)", " [엑셀 잠금]" if s.엑셀 else ""))
@@ -1382,7 +1622,7 @@ def _실행(판, 단계들, 고른, 다시, 새로, 엄격, 보기, 잠금곳, �
     if 첫문제:
         return 첫문제[0]
     if 발견수:
-        알림("다 돌았다 — 허용된 발견 %d단계(게이트가 다시 본다)" % 발견수)
+        알림("다 돌았다 — 허용된 발견 %d단계(납품관문이 다시 본다)" % 발견수)
     return 통과
 
 
@@ -1430,7 +1670,11 @@ def 판단기록(판, 단계이름, 토큰, 호출, 초, 기록자, 모델=None,
 def 상태글(판, 단계들):
     d = 판읽기(판)
     L = ["진행판 — %s · %s · T %s · F %s · 결산월 %s" % (판.표기, 판.국가, 판.T, 판.F, 판.결산월)]
+    본 = set()
     for s in 단계들:
+        if s.이름 in 본:                                              # 둘째 돌기 자리: 기록은 하나다
+            continue
+        본.add(s.이름)
         r = d["단계"].get(s.이름)
         if not r:
             if s.기본:
@@ -1451,58 +1695,50 @@ def 상태글(판, 단계들):
 
 
 재실행차례 = (
-    ("판 올리기", "`/adder:키트갱신`(또는 키트 사본 갈기) — 스크립트 · 생성기를 새 판으로. 회사 폴더의 가정 · 원고 · _raw 는 그대로"),
+    ("판 올리기", "`/adder:키트갱신`(또는 키트 사본 갈기) — 스크립트 · 생성기를 새 판으로. 회사 폴더의 가정 · _raw 는 그대로"),
+    ("워크북 길", "결과물은 워크북이다(한국어판 · 영어판). 레터는 내지 않는다. 옛 회차의 레터 산출(레터_*.md · 레터_*.html · 레터_초안.장부.json · "
+               "_raw/레터원고/ · _raw/편집목록.json · _raw/교열/ · 모션/)은 워크북 길이 읽지 않는다. 그대로 두거나 `_기록/` 으로 옮긴다. "
+               "0번 요약의 저자 글은 가정의 Narrative 짧은 키에 쓴다(갈래 W_요약원고). 레터부록.json · 레터_가격성립.json · 레터_주가.csv · 레터_지수.csv 는 "
+               "남는 도구가 읽으니 옮기지 않는다"),
     ("원천 리스구분(미국 · US GAAP)", "A2 보정본이 보호돼 원천 단계가 다시 돌지 않는다 — `sec_원천.py` 를 다른 출력으로 돌려 「리스구분」 칸만 보정본에 옮긴 뒤 `리스판정.py <가정> --고치기`"),
     ("βU 재료", "`βU다시셈.py 축소 <T 창 산출> --비교 <F 창 산출> --가정 <가정>`(창 이동 폭 · 서열 하한 · 미국 대상 자체) — 판단으로 받으면 가정 3번 10 · 근거에. "
                "βU 재료가 여럿이면 `구조.할인.유사기업파일` 에 쓴 판을 적는다(없으면 창 끝 날짜로 고른다)"),
     ("영구기간 자본비용 · 안정 성장 정합(1.1.5)", "`안정성장.py <가정>` 으로 영구기간 βU · D/E 세 판(업종 성숙 평균 · Levered Beta 1.0 · 수렴 없음)을 보고, 기본 규칙을 받으면 "
                                          "`--쓰기 업종성숙`(WACC 부터 전면 — 자체검사 54). 재투자 방향 요건이 서면 판단대장에 「재투자 방향」 줄(55), 연장 트리거 · 주식보상 · "
-                                         "적자 부문 경보는 원고 관측 또는 검토의견 R-171 ~ R-173(56 ~ 58)"),
+                                         "적자 부문 경보는 가정의 관측 또는 검토의견 R-171 ~ R-173(56 ~ 58)"),
     ("RONIC 정의 · 레짐 · 고객 경로(1.1.6)", "`안정성장.py <가정>` 의 ⑦ RONIC 정합이 경보면 판단대장에 「RONIC 기준」 줄(어느 투하자본 기준으로 정했나 — 60). "
-                                        "레짐 기대값을 실을 회차는 원고 `관측.레짐`(묶음 · 확률 규칙) → `레짐.py <가정>`(61). 고객 수 · 고객당 매출이 공시된 회차는 최상위 "
+                                        "레짐 기대값을 셈할 회차는 가정 `관측.레짐`(묶음 · 확률 규칙) → `레짐.py <가정>`(61). 고객 수 · 고객당 매출이 공시된 회차는 최상위 "
                                         "`고객경로` → `고객경로.py <가정> --쓰기`(원가가 판매량에 연동하면 `--원가 매출` · 가리키는 자리는 `--걷기` — 62) → 짓기부터"),
-    ("레짐 기저율 밖 · 첫 장 지렛대 · 그림 상한(1.1.7)", "레짐 표를 실은 회차는 `레짐.py <가정>` 을 다시(기저율 밖이면 확률 · 기대값 줄이 빠지고 사실만 · 구간 · 넓힌 집단). "
-                                              "격자 · 결합 재료를 다시 지은 뒤 초안 — 첫 장 「갈림」 줄이 대안 사양까지 같은 잣대로 잰 폭 1위를 고르고(선언이 좁으면 선언한 가정의 폭을 나란히), "
-                                              "본편 그림이 상한(정합설정 「그림.본편상한」)을 넘으면 부록으로 옮긴다. 손 편집본이 옛 결론 · 그림 자리를 쥐고 있으면 `--다시 편집`"),
-    ("원천 조립 태그 · 넣기 · 지렛대 그림(1.1.8)", "원천 조립(국내 `dart_원천` · 미국 `sec_원천`)이 흔한 계정 태그 · 회계연도 말 재무기준일을 새로 안다 — A2 보정본은 보호되니 "
-                                             "그대로 두고, 원천부터 다시 도는 회차만 새 조립을 본다(미국 Other current assets 는 13 → 15 · 값 영향). 원고 묶음에 "
-                                             "`자본비용` · `관측.실측분포` 를 썼으면 `--다시 넣기`(종전에는 넣기가 버렸다). 초안을 다시 지으면 지렛대 그림이 본편에 남는다"),
+    ("레짐 기저율 밖(1.1.7)", "레짐 표를 선언한 회차는 `레짐.py <가정>` 을 다시(기저율 밖이면 확률 · 기대값 줄이 빠지고 사실만 · 구간 · 넓힌 집단)"),
+    ("원천 조립 태그(1.1.8)", "원천 조립(국내 `dart_원천` · 미국 `sec_원천`)이 흔한 계정 태그 · 회계연도 말 재무기준일을 새로 안다 — A2 보정본은 보호되니 "
+                           "그대로 두고, 원천부터 다시 도는 회차만 새 조립을 본다(미국 Other current assets 는 13 → 15 · 값 영향)"),
     ("52/53주 회계연도 · βU 재료(1.1.9)", "재무기준일이 월말이 아닌 52/53주 회사는 기간 축이 가장 가까운 월말로 선다 — 가정의 소수 개월 열 키(8.9M26A 따위)를 "
                                      "`가정열맞춤.py <가정> --옛ID` 로 새 ID(9M26A · 4Q26E)로 옮긴 뒤 `--새로 --부터 짓기`(결산월이 어긋나면 기간 축이 오류로 바른 결산월을 알린다). "
-                                     "월말 재무기준일 회사는 축 · 값이 그대로다. 레터 Peer 표는 채택 βU 와 같은 값을 내는 재료를 고른다(초안부터). "
-                                     "1.1.20 — 열을 옮기면 엔진으로 셈해 둔 재료(`Narrative.자료` · 원고가 「파일:」 로 부르는 `_raw/<이름>.json` — 대안 · 반대 논거의 "
+                                     "월말 재무기준일 회사는 축 · 값이 그대로다. "
+                                     "1.1.20 — 열을 옮기면 엔진으로 셈해 둔 재료(`Narrative.자료` · 글이 「파일:」 로 부르는 `_raw/<이름>.json` — 대안 · 반대 논거의 "
                                      "주당가치 따위)는 옛 열 · 옛 엔진 값이다. 도구가 `_raw/열옮김.json` 에 낡음을 표시하니 지금 가정으로 다시 셈해 넣는다"
                                      "(그대로 두면 자체검사 65 가 막는다 · 열 · 엔진과 무관한 재료는 `--재료확인 <키>`)"),
-    ("추정 블록의 꼴(1.1.14)", "`추정근거.py <가정>` → 원고 갈래가 블록 원고를 다시 쓴다(요건판 5 — 옛 꼴 원고는 넣기가 누락으로 멈춘다) → 넣기 → 초안 → 교열 두 회. "
-                              "앞 판의 편집 목록(`_raw/편집목록.json`)은 옛 꼴 초안의 조립 문장을 가리켜 새 초안에서 「안 됨」 으로 편집을 멈춘다 — "
-                              "`_기록/` 로 옮겨 두고 빈 목록(`[]`)에서 교열을 다시 돈다"),
-    ("옛 판 빈 자리(1.1.19)", "앞 판 회차는 새 판이 읽는 칸이 비어 있을 수 있다 — 부록 B 「채택」 줄의 근거 · `관측.외부범위` 줄의 「독립」 · "
-                          "`WACC근거` 의 템플릿 자리표시 · 원고 요건이 까닭을 묻는 줄의 근거 셋째 칸. 아래 「할 일」 이 자리만 알린다(값 · 글은 짓지 않는다 — "
-                          "판단대장 · 조사 산출의 글을 옮겨 채운다). 교열 단계는 고리 두 회 뒤 남은 목록 전이면 통과다(남은 목록은 편집 뒤)"),
-    ("넣기 차례", "앞 판에서 게이트를 맞추며 가정 쪽에서 고친 원고가 있으면 `레터원고.py 넣기 --거꾸로` 로 묶음에 먼저 옮기고 묶음을 고친 뒤 `--넣기방식 묶음우선`"),
-    ("주가 · 지수", "날짜 둘 회차는 `--단계 주가,지수` 를 신호 앞에 — 주가를 다시 받았으면 초안 · 인터랙티브 · 게이트를 그 뒤에 다시"),
+    ("옛 판 빈 자리(1.1.19)", "앞 판 회차는 새 판이 읽는 칸이 비어 있을 수 있다 — `자본비용.채택` 의 근거 · `관측.외부범위` 줄의 「독립」 · "
+                          "`WACC근거` 의 템플릿 자리표시 · 추정 근거표가 까닭을 묻는 줄의 근거 셋째 칸. 아래 「할 일」 이 자리만 알린다(값 · 글은 짓지 않는다 — "
+                          "판단대장 · 조사 산출의 글을 옮겨 채운다)"),
+    ("주가 · 지수", "날짜 둘 회차는 `--단계 주가,지수` 를 신호 앞에(갭해석의 재료 — `--종목` 이 있어야 주가를 받는다)"),
     ("짓기부터", "생성기 · 명세 지문이 바뀐 판이면 `--새로` 로 짓기부터(붓기 · 마감은 검토의견만 고쳐도 다시 돈다 — 1.1.4)"),
-    ("편집", "앞 판의 손 편집본(`레터_편집.md`)은 판단 산출로 보호된다 — 새 초안에 편집 목록을 다시 대려면 `--다시 편집`(옛 편집본은 따로 둔다)"),
-    ("게이트", "판단 변경 전파 관문 — 앞 판 장부(`레터_초안.장부.옛.json` · 레터.py 가 남긴다)의 바뀐 값이 원고 · 검토의견에 남았으면 막는다. "
-             "원고의 글자 숫자는 「{키|꼴}」 자리표시로 바꾼다. 버린 판단의 글은 `관측.판단변경[].옛` 에 적어 두면 같은 관문이 본다"),
 )
 
 
 def 재실행안내(폴더, 가정경로=None):
     """1.1.4(R2 · R20 · P-08 · P-11) — 앞 판으로 완주한 회차를 새 판으로 다시 돌 때의 차례와, 이 폴더에서 걸릴 자리 → 글 줄 목록."""
-    줄 = ["재실행 차례 — 앞 판으로 완주한 회차(판단 산출 · 손 편집이 있는 폴더)"]
+    줄 = ["재실행 차례 — 앞 판으로 완주한 회차(판단 산출이 있는 폴더)"]
     for i, (이름, 글) in enumerate(재실행차례, 1):
         줄.append("  %d. %s — %s" % (i, 이름, 글))
     본 = []
-    if os.path.exists(os.path.join(폴더, "레터_편집.md")):
-        본.append("레터_편집.md 가 있다 — 새 초안에는 `--다시 편집`(편집 목록 `_raw/편집목록.json` 이 있으면 그것으로)")
     피 = glob.glob(os.path.join(폴더, "_raw", "peers", "βU_*.json"))
     if len(피) > 1:
         try:
             import 피어경로                                     # noqa: PLC0415
             g = _읽기(가정경로) if 가정경로 else None
             r = 피어경로.βU재료고르기(폴더, g if isinstance(g, dict) else None)
-            본.append("βU 재료 %d판 — 레터 · 갭해석이 고르는 판: %s(%s)" % (len(피), r["상대"] if r else "없음", r["까닭"] if r else "-"))
+            본.append("βU 재료 %d판 — 갭해석이 고르는 판: %s(%s)" % (len(피), r["상대"] if r else "없음", r["까닭"] if r else "-"))
         except Exception:                                    # noqa: BLE001
             pass
     try:
@@ -1524,15 +1760,13 @@ def 재실행안내(폴더, 가정경로=None):
                     본.append("고객경로 구분 %s 선언이 있는데 엔진 칸에 옮기지 않았다 — `고객경로.py <가정> --쓰기`(1.1.6 · 자체검사 62)" % 선["구분"])
     except Exception:                                        # noqa: BLE001
         pass
-    if glob.glob(os.path.join(폴더, "*.장부.옛.json")):
-        본.append("옛 장부가 있다 — 게이트 ⑳ 판단 변경 전파 관문이 원고 · 검토의견의 옛 값을 본다")
     try:                                                     # 1.1.20 — 열을 옮긴 뒤 다시 셈하지 않은 재료(`가정열맞춤` 의 낡음 표시)
         g = _읽기(가정경로) if 가정경로 else None
         import 가정열맞춤 as _열                               # noqa: PLC0415
         낡 = _열.낡은재료(g if isinstance(g, dict) else None, 폴더)
         if 낡:
-            본.append("열을 옮긴 뒤 다시 셈하지 않은 재료 %d개를 원고가 부른다 — %s. 옛 열 · 옛 엔진 값이니 지금 가정으로 다시 셈해 넣는다"
-                      "(재료를 지은 스크립트를 다시 돈 뒤 `--다시 넣기` · 초안부터). 열 · 엔진과 무관하면 "
+            본.append("열을 옮긴 뒤 다시 셈하지 않은 재료 %d개를 글이 부른다 — %s. 옛 열 · 옛 엔진 값이니 지금 가정으로 다시 셈해 넣는다"
+                      "(재료를 지은 스크립트를 다시 돈다). 열 · 엔진과 무관하면 "
                       "`가정열맞춤.py <가정> --재료확인 <키>`(자체검사 65)" % (len(낡), " · ".join(x["키"] for x in 낡[:8])))
     except Exception:                                        # noqa: BLE001
         pass
@@ -1540,7 +1774,7 @@ def 재실행안내(폴더, 가정경로=None):
         g = _읽기(가정경로) if 가정경로 else None
         if isinstance(g, dict) and ((g.get("메타") or {}).get("재무기준일") not in (None, "", (g.get("메타") or {}).get("평가기준일"))) \
                 and not os.path.exists(os.path.join(폴더, "레터_주가.csv")):
-            본.append("날짜 둘 회차인데 레터_주가.csv 가 없다 — `--단계 주가` 를 신호 앞에")
+            본.append("날짜 둘 회차인데 레터_주가.csv 가 없다 — `--단계 주가` 를 신호 앞에(`--종목` 과 함께)")
     except Exception:                                        # noqa: BLE001
         pass
     if 본:
@@ -1560,33 +1794,20 @@ def 재실행안내(폴더, 가정경로=None):
 _틀자리꼴 = re.compile(r"\((?:출처|기준일)\s*—[^)]*\)|^\(비고(?:\s*—[^)]*)?\)$")
 
 
-def _묶음들(폴더):
-    """원고 묶음(`_raw/레터원고/*.json` — 「_」 로 시작하는 파일은 뺀다 · 넣기와 같은 고르기) → [(파일 이름, dict)]."""
-    낸 = []
-    for p in sorted(glob.glob(os.path.join(폴더, "_raw", "레터원고", "*.json"))):
-        if os.path.basename(p).startswith("_"):
-            continue
-        d = _읽기(p)
-        if isinstance(d, dict):
-            낸.append((os.path.basename(p), d))
-    return 낸
-
-
 def 빈자리할일(폴더, 가정경로=None):
     """1.1.19 — 앞 판으로 완주한 회차에서 새 판이 읽는 칸이 빈 자리 → [글]. 값 · 글을 짓지 않고 자리만 알린다.
-      ① 부록 B 「채택」 줄의 근거(가정 · 원고 묶음 · 레터부록의 `자본비용` — 대안이 있는데 `채택.근거` 가 비면 게이트 ⑱ 이 막는다)
-      ② `관측.외부범위` 줄의 「독립」(비우면 추정 근거표가 독립 대조로 센다 — 가정 · 원고 묶음)
+      ① `자본비용.채택` 의 근거(가정 · 레터부록.json 의 `자본비용` — 대안이 있으면 채택 사양과 근거 글을 적는다)
+      ② `관측.외부범위` 줄의 「독립」(비우면 추정 근거표가 독립 대조로 센다)
       ③ `WACC근거` 의 템플릿 자리표시(Unlevered Beta 10 은 언제나 · 다른 줄은 사실 글과 섞였을 때 — 자체검사 ⑬ 과 같은 꼴)
-      ④ 추정 근거표(`_raw/추정근거.json` — 지금 가정과 해시가 같을 때)의 원고 요건 줄(무게 한 문단 이상) 가운데 까닭이 빈 줄 ·
+      ④ 추정 근거표(`_raw/추정근거.json` — 지금 가정과 해시가 같을 때)의 무게 한 문단 이상인 줄 가운데 까닭이 빈 줄 ·
          근거 칸이 없는 규칙 줄 · 범위 판정을 하지 않은 줄(정의 다름 · 한 점) · 근거 칸 글 안의 숫자 알림. 해시가 다르거나 없으면 다시 지으라고 알린다"""
     g = _읽기(가정경로) if 가정경로 else None
     if not isinstance(g, dict):
         return []
     낸 = []
-    묶 = _묶음들(폴더)
-    # ① 자본비용 「채택」 근거 — 묶음에 자본비용이 있으면 넣기가 그것을 가정으로 옮긴다
-    자 = next(((n, d["자본비용"]) for n, d in 묶 if isinstance(d.get("자본비용"), dict)), None)
-    if 자 is None and isinstance(g.get("자본비용"), dict):
+    # ① 자본비용 「채택」 근거
+    자 = None
+    if isinstance(g.get("자본비용"), dict):
         자 = (os.path.basename(가정경로), g["자본비용"])
     if 자 is None:
         try:
@@ -1599,11 +1820,11 @@ def 빈자리할일(폴더, 가정경로=None):
     if 자 is not None:
         채 = 자[1].get("채택")
         if not (isinstance(채, dict) and ("%s" % (채.get("근거") or "")).strip()):
-            낸.append("부록 B 「채택」 줄 근거가 비었다(%s `자본비용.채택` %s) — 채택 사양 · 근거 글(판단대장의 자본비용 판단)을 적는다(게이트 ⑱)"
+            낸.append("자본비용 「채택」 근거가 비었다(%s `자본비용.채택` %s) — 채택 사양 · 근거 글(판단대장의 자본비용 판단)을 적는다"
                      % (자[0], "없음" if not isinstance(채, dict) else "의 근거 빔"))
     # ② 외부 범위 「독립」
     없는 = []
-    for n, d in [(os.path.basename(가정경로), g)] + 묶:
+    for n, d in [(os.path.basename(가정경로), g)]:
         for i, x in enumerate(((d.get("관측") or {}) if isinstance(d.get("관측"), dict) else {}).get("외부범위") or []):
             if isinstance(x, dict) and not isinstance(x.get("독립"), bool):
                 없는.append("%s 관측.외부범위[%d] %s" % (n, i, ("%s" % (x.get("항목") or x.get("이름") or ""))[:30]))
@@ -1631,7 +1852,7 @@ def _근거표할일(폴더, 가정경로, g):
     if not isinstance(근, dict):
         return ["추정 근거표(_raw/추정근거.json)가 없다 — " + 다시]
     try:
-        import 레터 as _L                                     # noqa: PLC0415
+        import 장부 as _L                                     # noqa: PLC0415
         if 근.get("가정해시") != _L._해시(g):
             return ["추정 근거표가 지금 가정과 다르다(가정 해시) — " + 다시]
     except Exception:                                        # noqa: BLE001
@@ -1653,25 +1874,30 @@ def _근거표할일(폴더, 가정경로, g):
             elif 출 == "근거 칸 없음":
                 규칙.append(z.get("id"))
     if 빔:
-        낸.append("원고 요건 줄의 근거 셋째 칸(까닭)이 비었다 — %s(근거 칸에 까닭 글을 옮긴다 · 넣기가 누락으로 멈춘다)" % " · ".join(빔[:8]))
+        낸.append("무게가 한 문단 이상인 줄의 근거 셋째 칸(까닭)이 비었다 — %s(근거 칸에 까닭 글을 옮긴다)" % " · ".join(빔[:8]))
     if 규칙:
-        낸.append("근거 칸이 없는 규칙 · 장부 줄이 원고 요건에 선다 — %s(문단이 규칙을 쓴 까닭을 적는다 · 근거 칸 글이 없다)" % " · ".join(규칙[:8]))
+        낸.append("근거 칸이 없는 규칙 · 장부 줄이 무게 한 문단 이상으로 선다 — %s(규칙을 쓴 까닭을 적을 근거 칸 글이 없다)" % " · ".join(규칙[:8]))
     없음 = 근.get("범위판정없음") or []
     if 없음:
         낸.append("실적 범위를 판정하지 않은 줄 %d(정의 다름 · 한 점 — 「범위 밖」 을 쓰지 않는다): %s" % (
             len(없음), " · ".join("%s %s" % (x.get("줄"), x.get("대조")) for x in 없음[:6])))
     알 = 근.get("알림") or []
     if 알:
-        낸.append("근거 칸 글 안의 숫자가 지금 값과 다른 자리 %d(값은 그대로 · 원고는 장부 키로 부른다 — 근거 글을 고칠지 본다): %s" % (
+        낸.append("근거 칸 글 안의 숫자가 지금 값과 다른 자리 %d(값은 그대로 · 글은 자리표시 키로 부른다 — 근거 글을 고칠지 본다): %s" % (
             len(알), " / ".join(알[:3])))
     return 낸
 
 
 def 목록글(단계들):
     L = []
+    본 = set()
     for s in 단계들:
-        L.append("%-10s %s%s%s%s" % (s.이름, "" if s.기본 else "[고를 때만] ", "[엑셀 잠금] " if s.엑셀 else "",
-                                    ("[별명 %s] " % "·".join(s.별명)) if s.별명 else "", s.설명))
+        if s.이름 in 본:
+            L.append("%-10s [둘째 돌기: 같은 입력이면 건너뛴다]" % s.이름)
+            continue
+        본.add(s.이름)
+        L.append("%-10s %s%s%s%s" % (s.이름, "" if s.기본 else "[고를 때만] ",
+                                    "[엑셀 잠금] " if s.엑셀 else "", ("[별명 %s] " % "·".join(s.별명)) if s.별명 else "", s.설명))
     return "\n".join(L)
 
 
@@ -1699,7 +1925,7 @@ def main(argv=None):
     ap.add_argument("--해수", type=int, default=None, help="A2 실적 회계연도 열 수 — 비우면 가정의 기간.실적연도수")
     ap.add_argument("--표기", default=None, help="파일 이름의 회사 표기 — 비우면 가정의 메타.회사명")
     ap.add_argument("--종목", default=None, help="국내 6자리 · 미국 티커(주가 · 캐시 넣기)")
-    ap.add_argument("--종가", type=float, default=None, help="역산 단계의 가격")
+    ap.add_argument("--종가", type=float, default=None, help="평가기준일 종가. 역산 단계의 가격이고, 가정 13번 99 기준일 열이 비었으면 거기에도 넣는다")
     ap.add_argument("--단계", default=None, help="쉼표 — 고른 단계만(사슬 차례로)")
     ap.add_argument("--부터", default=None)
     ap.add_argument("--까지", default=None)
@@ -1707,12 +1933,12 @@ def main(argv=None):
     ap.add_argument("--새로", action="store_true", help="같은 입력이어도 다시 돈다(판단 산출은 덮지 않는다)")
     ap.add_argument("--엄격", action="store_true", help="발견(1)도 멈춘다")
     ap.add_argument("--보기", action="store_true", help="돌지 않고 할 일만")
-    ap.add_argument("--넣기방식", default=None, choices=("기본", "거꾸로", "가정우선", "묶음우선"))
     ap.add_argument("--붓기경보무시", action="store_true")
+    ap.add_argument("--언어", default="ko", choices=("ko", "en", "둘다"),
+                    help="지을 워크북의 언어: ko(기본) · en(영어판만) · 둘다. 영어판은 영어 원고(_raw/요약원고.en.json)가 있어야 짓는다")
     ap.add_argument("--생성기", default=None, help="스캐폴드 생성기 폴더(환경변수 DCF_GENERATOR 로 넘긴다)")
     ap.add_argument("--표식인수", action="store_true",
                     help="돌 단계의 산출에 다른 회차의 표식이 있으면(다른 폴더에서 복사해 온 회차) 그 표식을 이 회차 것으로 고쳐 쓰고 돈다")
-    ap.add_argument("--PDF도구", default=None, help="레터 HTML → PDF 도구(.py) — 비우면 환경변수 DCF_PDF도구")
     ap.add_argument("--잠금곳", default=None, help="엑셀 잠금 파일 폴더")
     ap.add_argument("--잠금대기", type=float, default=3600.0, help="엑셀 잠금 기다림(초)")
     ap.add_argument("--상한분", type=float, default=60.0, help="단계 하나의 벽시계 상한(분)")
@@ -1739,8 +1965,8 @@ def main(argv=None):
     try:
         p = 판(폴더, 가정=a.가정, 국가=("US" if a.미국 else a.국가), 평가기준일=a.평가기준일, 재무기준일=a.재무기준일, 결산월=a.결산월,
               표기=a.표기, 종목=a.종목, 종가=a.종가, 해수=a.해수, 도구=a.도구,
-              넣기방식=a.넣기방식, 붓기경보무시=a.붓기경보무시, 생성기=a.생성기, PDF도구=a.PDF도구, 상한초=a.상한분 * 60,
-              표식인수=a.표식인수)
+              붓기경보무시=a.붓기경보무시, 생성기=a.생성기, 상한초=a.상한분 * 60,
+              표식인수=a.표식인수, 언어=a.언어)
     except 입력문제 as e:
         print("입력 오류 — %s" % e)
         return 입력오류
@@ -1770,6 +1996,9 @@ def main(argv=None):
         if x not in {s.이름 for s in 고른}:
             고른 = [s for s in 단계들 if s in 고른 or s.이름 == x]
     print("회차실행 — %s · %s · T %s · F %s · 결산월 %s · 단계 %d%s" % (p.표기, p.국가, p.T, p.F, p.결산월, len(고른), " (보기)" if a.보기 else ""))
+    if any(s.이름 in ("원천", "동인원천") for s in 고른):
+        for x in _A1안내(p):
+            print(x)
     return 실행(p, 단계들, 고른, 다시=a.다시, 새로=a.새로, 엄격=a.엄격, 보기=a.보기, 잠금곳=a.잠금곳, 잠금대기=a.잠금대기)
 
 
