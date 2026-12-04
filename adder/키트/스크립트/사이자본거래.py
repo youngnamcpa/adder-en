@@ -60,6 +60,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import time
 import zipfile
 
@@ -248,8 +249,66 @@ def _사이(d, F, T):
 
 
 # ════════════════════════════════════════ 판정(순수 — 시험이 직접 부른다)
-def 배당판정(결정일, 기준일, 지급일, F, T):
-    """→ (반영 True/False/None, 판정 날짜, 표지 글). 모두 ISO 글 · 없으면 None. 규칙 ④."""
+_안봄 = object()          # 배당판정의 F미지급 기본값: 국내 경로(F 재무상태표 미지급배당을 보지 않는 옛 규칙 ④ 그대로)
+
+
+def _F미지급상태(F미지급, 총액):
+    """F 재무상태표 미지급배당이 이 배당을 품는가. 돌려줌 (상태, 글). 상태 「있음」 · 「없음」 · 「모자람」 · 「모름」.
+    F미지급 = {"값", "끝", "태그"}(값 None 이면 태그가 F 에 없다: 0 으로 본다) | None(companyfacts 를 못 읽었다). 문턱 `미지급배당여유몫`."""
+    if F미지급 is None:
+        return "모름", "F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음)"
+    v = F미지급.get("값") or 0.0
+    글 = ("F 미지급배당 %s(%s · %s)" % (_글수(v), F미지급.get("태그"), F미지급.get("끝")) if v
+          else "F 재무상태표에 미지급배당이 없다(문턱 미지급배당태그 %s 가 F 에 없거나 0)" % "/".join(문턱["미지급배당태그"]))
+    여 = 문턱["미지급배당여유몫"]
+    if not 총액:
+        return ("없음", 글) if v <= 0 else ("모름", 글 + ": 선언 총액을 못 세워 견주지 못했다")
+    if v >= abs(총액) * (1 - 여):
+        return "있음", 글
+    if v <= abs(총액) * 여:
+        return "없음", 글
+    return "모자람", 글 + ": 선언 총액 %s 보다 작다" % _글수(abs(총액))
+
+
+def _T판정(기준일, 지급일, T, 머리, 미국):
+    """F 재무상태표에 없는 배당의 평가기준일 판정(규칙 ④ 의 (F, T] 결정 쪽)."""
+    if 지급일 and 지급일 <= T:
+        return True, 지급일, "%s · 지급 %s ≤ T" % (머리, 지급일)
+    if 기준일:
+        if 기준일 <= T:
+            return True, 기준일, "%s · 배당기준일 %s ≤ T: T 주가는 배당락 뒤다(뺀다)" % (머리, 기준일)
+        return False, 기준일, "%s · 배당기준일 %s 이 평가기준일 뒤: T 주가가 배당 권리를 품는다(빼지 않는다)" % (머리, 기준일)
+    if 지급일 and 미국:
+        return None, 지급일, ("확인 불가: %s · 지급 %s 는 T 뒤인데 배당기준일을 원문에서 못 읽었다(기준일이 T 앞이면 T 주가는 배당락 뒤라 뺀다). "
+                            "사람이 회사 발표로 배당기준일을 보고 133 을 적는다" % (머리, 지급일))
+    return None, None, "확인 불가: %s · 지급 예정일 · 배당기준일을 둘 다 원문에서 못 읽었다" % 머리
+
+
+def 배당판정(결정일, 기준일, 지급일, F, T, F미지급=_안봄, 총액=None, 공시일=None):
+    """돌려줌 (반영 True/False/None, 판정 날짜, 표지 글). 모두 ISO 글 · 없으면 None. 규칙 ④.
+    F미지급(미국 경로)을 주면 결정일 ≤ F 인 배당이 F 재무상태표 미지급배당에 실제로 있는지 본다(us5 McDonald's: 9월 선언 · F 미지급배당 없음).
+    없으면 (F, T] 에 빠질 몫으로 평가기준일 판정을 하고, 판정할 수 없으면 확인 불가다. 결정일을 못 읽으면 공시일을 대신 쓰지 않는다
+    (공시일 ≤ F 면 결정일도 F 앞이다). F미지급을 주지 않으면(국내) 옛 규칙 그대로다."""
+    if F미지급 is not _안봄:
+        if 지급일 and 지급일 <= F:
+            return False, 지급일, "재무기준일 전에 지급: F 현금에 이미 빠져 있다"
+        if 결정일 and 결정일 > T:
+            return False, 결정일, "결정이 평가기준일 뒤: 평가기준일 후 사건"
+        if 결정일 and 결정일 > F:
+            return _T판정(기준일, 지급일, T, "(F, T] 결정 %s" % 결정일, True)
+        상, 글 = _F미지급상태(F미지급, 총액)
+        if 결정일 or (공시일 and 공시일 <= F):
+            머리 = "결정일 %s ≤ 재무기준일" % 결정일 if 결정일 else "결정일 미기재 · 공시일 %s ≤ 재무기준일" % 공시일
+            if 상 == "있음":
+                return False, 지급일 or 기준일, "%s · 지급이 F 뒤 · %s: F 재무상태표의 미지급배당이다(이월 다리에서 빼지 않는다)" % (머리, 글)
+            if 상 == "없음":
+                return _T판정(기준일, 지급일, T, "%s 이나 %s: (F, T] 에 빠질 몫" % (머리, 글), True)
+            return None, 지급일 or 기준일, ("확인 불가: %s · 지급이 F 뒤 · %s. F 재무상태표가 이 배당을 품는지 판정하지 못했다(사람이 F 재무상태표 · 다음 10-Q 로 133 을 적는다)"
+                                         % (머리, 글))
+        if 상 == "없음":
+            return _T판정(기준일, 지급일, T, "결정일을 원문에서 못 읽었으나 %s: 선언이 언제든 F 재무상태표에 없다" % 글, True)
+        return None, 지급일 or 기준일, ("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 %s 는 선언일이 아니다) · %s. 선언이 F 앞이면 F 미지급배당, "
+                                     "F 뒤면 (F, T] 판정이다(사람이 회사 발표로 선언일을 보고 133 을 적는다)" % (공시일 or "?", 글))
     if not 결정일:
         return None, 지급일 or 기준일, "확인 불가 — 이사회결의일(결정일)을 원문에서 못 읽었다"
     if 결정일 <= F:
@@ -654,15 +713,31 @@ def 줄합계(산출):
 def 사람닫음(가정, 번호, 열):
     """13번 번호의 기준일 열에 수가 있고 원천근거 셋째 칸(확인상태)이 문턱 `사람닫음꼴`(「사람 확인」 · 「없음 확인」)로 시작하면 사람이 닫은 칸이다.
     시작만 본다: 도구가 적는 확인 불가 글(「확인 불가: … 닫는 길: … 「사람 확인: 출처」 …」)은 안내 속에 그 낱말을 품는다.
-    표지 뒤 출처가 비었거나 공백 · 구두점뿐이면 닫지 않는다(us4: 「Human confirmed:」 만 적어도 닫혔다)."""
+    표지 뒤 출처가 비었거나 공백 · 구두점뿐이면 닫지 않는다(us4: 「Human confirmed:」 만 적어도 닫혔다).
+    표지는 낱말 경계로 맞춘다: 표지 바로 뒤가 글자 · 숫자면 표지가 아니다(판정 26: 「사람 확인함」 · 「Human confirmedx」 가 닫혔다).
+    출처가 자리표시(문턱 `사람닫음자리표시`: 미확인 · 추후 · N/A · TBD · 「출처」 따위)뿐이면 닫지 않는다(판정 26 D26-7)."""
+    return 사람닫음까닭(가정, 번호, 열) is None
+
+
+def 사람닫음까닭(가정, 번호, 열):
+    """사람닫음 판정의 까닭. 닫혔으면 None, 아니면 까닭 글(표지가 없으면 "", 표지는 있는데 받지 않았으면 그 까닭)."""
     원 = ((가정 or {}).get("원천") or {}).get(번호)
     v = 원.get(열) if isinstance(원, dict) else None
     근 = ((가정 or {}).get("원천근거") or {}).get(번호)
     확 = 근[2] if isinstance(근, list) and len(근) > 2 else None
-    if not (isinstance(v, (int, float)) and not isinstance(v, bool) and isinstance(확, str)):
-        return False
-    m = re.match(r"\s*(?:%s)" % 문턱["사람닫음꼴"], 확)
-    return bool(m and 출처있음(확[m.end():]))
+    if not isinstance(확, str):
+        return ""
+    m = re.match(r"\s*(?:%s)(?![^\W_])" % 문턱["사람닫음꼴"], 확)
+    if not m:
+        return ""
+    if not (isinstance(v, (int, float)) and not isinstance(v, bool)):
+        return "기준일 열(%s)에 수가 없다" % 열
+    글 = 확[m.end():]
+    if not 출처있음(글):
+        return "표지 뒤 출처가 비었다"
+    if 자리표시출처(글):
+        return "표지 뒤 출처 「%s」 는 자리표시라 출처로 받지 않는다" % re.sub(r"^[\W_]+", "", 글).strip()[:40]
+    return None
 
 
 def 출처있음(글):
@@ -670,10 +745,25 @@ def 출처있음(글):
     return bool(re.search(r"[^\W_]", "%s" % (글 or "")))
 
 
+def _낱말(글):
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFC", "%s" % (글 or "")).casefold())
+
+
+def 자리표시출처(글):
+    """출처 글이 자리표시뿐인가. 글자 · 숫자 덩어리로 자른 뒤 덩어리 전부가 문턱 `사람닫음자리표시` 의 낱말이면 자리표시다.
+    「사람 확인: 미확인」 · 「Human confirmed: N/A」 · 「사람 확인: 출처」(안내 글 그대로) · 「추후 확인」 따위. 「주요사항보고서 없음」 은 출처다."""
+    덩 = _낱말(글)
+    if not 덩:
+        return False
+    낱 = {w for x in 문턱["사람닫음자리표시"] for w in _낱말(x)}
+    return all(w in 낱 for w in 덩)
+
+
 def 닫는길(번호, 열):
     """열린 칸을 닫는 길 하나(안내 글)."""
     return ("13번 %s 기준일 열(%s)에 회사 발표 · 다음 10-Q 의 값을 적고(사건이 없으면 0) 원천근거.%s 셋째 칸을 「사람 확인: 출처」"
-            "(사건이 없으면 「없음 확인: 출처」)로 적는다. 출처가 비면 닫히지 않는다" % (번호, 열, 번호))
+            "(사건이 없으면 「없음 확인: 출처」)로 적는다(예: 사람 확인: 10-Q 2026-09-30 p.12). 출처가 비었거나 자리표시(미확인 · 추후 · N/A · TBD 따위)면"
+            " 닫히지 않는다" % (번호, 열, 번호))
 
 
 def 열린칸(가정, 산출):
@@ -692,11 +782,15 @@ def 열린칸(가정, 산출):
         return []
     낸 = []
     for 번호, 까닭 in sorted(줄합계(산출)["빈칸까닭"].items()):
-        if 사람닫음(가정, 번호, 열):
+        못닫음 = 사람닫음까닭(가정, 번호, 열)
+        if 못닫음 is None:
             continue
         원 = ((가정.get("원천") or {}).get(번호))
+        길 = 닫는길(번호, 열)
+        if 못닫음:                                                    # 표지는 적었는데 받지 않았다: 왜 안 닫혔는지 닫는 길 앞에 적는다
+            길 = "적은 표지를 받지 않았다(%s). %s" % (못닫음, 길)
         낸.append({"번호": 번호, "이름": 칸이름.get(번호, 번호), "열": 열, "값": 원.get(열) if isinstance(원, dict) else None,
-                   "까닭": 까닭.strip(), "닫는길": 닫는길(번호, 열)})
+                   "까닭": 까닭.strip(), "닫는길": 길})
     return 낸
 
 
@@ -860,8 +954,57 @@ def 미국배당읽기(글, 공시일):
                 pass
             if 달만:
                 결일 = 영문날짜("%s 1, %s" % (달만.group(1), 달만.group(2)))      # 「In October 2026, we declared」: 그 달 1일로 본다(표지)
+        # us5 McDonald's · Texas Instruments: 결정일을 못 읽으면 공시일로 메우지 않는다(공시일은 선언일이 아니다). 판정에 공시일을 따로 넘긴다
         낸.append({"주당": float(m.group(2)), "지급일": 영문날짜(지.group(1)) if 지 else None, "기준일": 영문날짜(기.group(1)) if 기 else None,
-                  "결정일": 결일 or 공시일, "결정일달만": bool(결일 and 달만), "문장": 문장[:300]})
+                  "결정일": 결일, "결정일달만": bool(결일 and 달만), "공시일": 공시일, "문장": 문장[:300]})
+    낸 += _증액배당읽기(글, 공시일, [d["문장"] for d in 낸])
+    return 낸
+
+
+def _증액배당읽기(글, 공시일, 읽은문장):
+    """「declared a 4% increase in its quarterly cash dividend to $1.93 per share, payable on D」(us5 McDonald's) 와
+    「will raise its quarterly cash dividend 7%, from $1.42 per share to $1.52 … payable D, to stockholders of record on D, contingent upon formal
+    declaration by the board of directors at its regular meeting in October」(us5 Texas Instruments 조건부 예고) 꼴을 읽는다.
+    문턱 `증액배당꼴` 이 맞고 문장에 「declared」 나 문턱 `조건부배당꼴` 이 있을 때만 센다(지난 증액 서술은 세지 않는다). 소수점이 문장을 끊지 않게 문장은
+    「마침표 + 빈칸 + 대문자」 로 가른다. 조건부면 예정 결정 달(「meeting in October」)을 결정일(달만)로 두고 「조건부」 표지를 단다."""
+    _날 = r"([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})"
+    문장들 = re.split(r"(?<=[a-z0-9)%\]])\.\s+(?=[A-Z(])", 글)
+    낸 = []
+    for i, 문장 in enumerate(문장들):
+        m = re.search(문턱["증액배당꼴"], 문장, re.I)
+        if not m:
+            continue
+        볼 = " ".join([문장[m.start():]] + 문장들[i + 1:i + 2])[:800]      # 날짜 · 조건이 다음 문장에 오는 꼴(머리글이 붙은 긴 문장은 꼴부터)
+        조 = re.search(문턱["조건부배당꼴"], 볼, re.I)
+        if not (조 or re.search(r"\bdeclared\b", 문장, re.I)):
+            continue
+        if any(문장[:60] in x or x[:60] in 문장 for x in 읽은문장):
+            continue                                                      # 「declared … dividend of $X per share」 로 이미 읽었다
+        지 = re.search(r"payable\s+(?:in\s+cash\s+)?(?:on\s+)?" + _날, 볼, re.I) or re.search(r"payment\s+date\s+(?:of|is|will\s+be)\s+" + _날, 볼, re.I)
+        기 = re.search(r"of\s+record\s+(?:(?:at|as\s+of)\s+the\s+close\s+of\s+business\s+)?(?:on|as\s+of)?\s*" + _날, 볼, re.I)
+        지일, 기일 = (영문날짜(지.group(1)) if 지 else None), (영문날짜(기.group(1)) if 기 else None)
+        결일, 달만 = None, False
+        if 조:
+            예 = re.search(r"meeting\s+in\s+([A-Za-z]{3,9})(?:\s+(\d{4}))?", 볼, re.I)
+            if 예:
+                기해 = re.search(r"\b(20\d\d)\b", 볼)
+                해 = 예.group(2) or (공시일 or "")[:4] or (기해.group(1) if 기해 else "")
+                결일 = 영문날짜("%s 1, %s" % (예.group(1), 해)) if 해 else None
+                if 결일 and 공시일 and 결일[:7] < 공시일[:7]:
+                    결일 = 영문날짜("%s 1, %d" % (예.group(1), int(해) + 1))       # 「in January」 를 해 넘겨 예고한 꼴
+                달만 = bool(결일)
+        else:
+            on = None
+            for on in re.finditer(r"\b[Oo]n\s+" + _날, 문장[:m.start() + 1]):
+                pass
+            if on:
+                결일 = 영문날짜(on.group(1))
+            else:
+                달 = re.search(r"\b[Ii]n\s+([A-Za-z]{3,9})\s+(\d{4})\b", 문장[:m.start() + 1])
+                결일 = 영문날짜("%s 1, %s" % (달.group(1), 달.group(2))) if 달 else None
+                달만 = bool(결일)
+        낸.append({"주당": float(m.group(1)), "지급일": 지일, "기준일": 기일, "결정일": 결일, "결정일달만": 달만, "공시일": 공시일,
+                  "조건부": bool(조), "문장": 볼[:300]})
     return 낸
 
 
@@ -888,6 +1031,9 @@ _기본문턱 = {
     "첨부꼴": r"ex[\w\-]{0,5}99",
     "정기배당태그": ["CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid"],
     "미지급배당태그": ["DividendsPayableCurrent", "DividendsPayableCurrentAndNoncurrent"],
+    "미지급배당여유몫": 0.1,
+    "증액배당꼴": r"\b(?:increase|raise)[^$]{0,80}?\bdividends?\b[^$]{0,40}?(?:\$\s?[0-9.]+[^$]{0,30}?)?\bto\s+\$\s?([0-9]+(?:\.[0-9]+)?)",
+    "조건부배당꼴": r"contingent\s+(?:up)?on\s+(?:the\s+)?(?:formal\s+)?declaration|subject\s+to\s+(?:the\s+)?(?:formal\s+)?declaration",
     "분기기간일": [75, 105],
     "정기배당이력일": 400,
     "정기배당최소분기": 3,
@@ -897,13 +1043,24 @@ _기본문턱 = {
     "정기매입최소분기": 3,
     "정기매입기대최소일": 0,
     "표지감소몫": 0.002,
-    "정기발행태그": ["ProceedsFromStockOptionsExercised", "ProceedsFromStockPlans", "ProceedsFromIssuanceOrSaleOfEquity",
+    "정기발행태그": ["ProceedsFromStockOptionsExercised", "ProceedsFromIssuanceOfSharesUnderIncentiveAndShareBasedCompensationPlansIncludingStockOptions",
+                 "ProceedsFromIssuanceOfSharesUnderIncentiveAndShareBasedCompensationPlans", "ProceedsFromStockPlans", "ProceedsFromIssuanceOrSaleOfEquity",
                  "ProceedsFromSaleOfTreasuryStock", "ProceedsFromIssuanceOfCommonStock"],
+    "정기베스팅태그": ["ShareBasedCompensationArrangementByShareBasedPaymentAwardEquityInstrumentsOtherThanOptionsVestedInPeriod",
+                  "StockIssuedDuringPeriodSharesStockOptionsExercised", "StockIssuedDuringPeriodSharesRestrictedStockAwardNetOfForfeitures",
+                  "StockIssuedDuringPeriodSharesShareBasedCompensation", "StockIssuedDuringPeriodSharesEmployeeStockPurchasePlans"],
+    "베스팅원천징수태그": ["PaymentsRelatedToTaxWithholdingForShareBasedCompensation"],
+    "매입실행꼴": r"(?:subsequent\s+to|after|since)\s+(?P<시작>[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}),?\s+(?:and\s+)?(?:through|to)\s+"
+              r"(?P<끝>[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}),?\s+(?:we|the\s+company)\s+(?:have|has|had)\s+(?:re)?purchased\s+"
+              r"(?:approximately\s+)?(?P<주>[0-9][0-9,.]*)\s*(?P<주단위>million\s+)?shares[^$]{0,100}?\$\s?(?P<금>[0-9][0-9,.]*)\s*(?P<금단위>million|billion)?",
+    "매입누적꼴": r"under\s+which\s+(?:approximately\s+)?\$\s?(?P<금>[0-9][0-9,.]*)\s*(?P<금단위>million|billion)\s+(?:had|has)\s+been\s+(?:re)?purchased",
     "정기발행이력일": 400,
     "정기발행최소분기": 3,
     "정기발행기대최소일": 0,
     "표지증가몫": 0.002,
     "사람닫음꼴": r"사람 확인|없음 확인|(?i:human confirmed|confirmed none)",
+    "사람닫음자리표시": ["미확인", "확인 불가", "확인불가", "추후", "추후 확인", "미정", "0", "없음", "해당 없음", "모름", "출처", "「출처」", "출처 적기",
+                  "N/A", "n/a", "NA", "TBD", "TBC", "none", "unknown", "pending", "later", "not applicable", "source", "x", "xx", "xxx", "?"],
     "자본부채8K항목": [["1.01", "중요 계약 체결(인수 · 대출 · 사채 계약)", ""], ["1.02", "중요 계약 종료", ""],
                    ["2.01", "인수 · 처분 완료", ""], ["2.03", "직접 금융 채무 · 부외 약정 발생", ""], ["2.04", "채무 가속 · 증가 사건", ""],
                    ["3.03", "주주 권리 중요 변경", ""], ["5.03", "정관 · 내규 변경(수권주식 · 주식분할 · 결산월)", ""],
@@ -936,7 +1093,7 @@ def _문턱맞나(키, v):
                                    and re.fullmatch(r"\d\.\d\d", x[0]) and x[2] in ("", "글꼴") for x in v)
         if 키 == "같은배당날짜":
             return bool(v) and all(x in ("지급일", "기준일", "결정일") for x in v)
-        if 키 in ("정기배당태그", "미지급배당태그", "정기매입태그", "정기발행태그"):
+        if 키 in ("정기배당태그", "미지급배당태그", "정기매입태그", "정기발행태그", "정기베스팅태그", "베스팅원천징수태그", "사람닫음자리표시"):
             return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
         if 키 == "분기기간일":
             return (isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in v)
@@ -1217,6 +1374,110 @@ def 정기발행이력(cf, F):
     return _정기이력(cf, F, 문턱["정기발행태그"], 문턱["정기발행이력일"], 문턱["정기발행최소분기"])
 
 
+def _태그값들(cf, 태그, 단위):
+    """companyfacts us-gaap 태그의 [(시작, 끝, 제출, 값)](단위 이름이 `단위` 로 시작하는 것). 시작이 없는 순간 값은 뺀다."""
+    g = (((cf or {}).get("facts") or {}).get("us-gaap") or {})
+    xs = []
+    for u, v in ((g.get(태그) or {}).get("units") or {}).items():
+        if not u.lower().startswith(단위):
+            continue
+        for x in v:
+            try:
+                datetime.date.fromisoformat(x["start"]), datetime.date.fromisoformat(x["end"])
+                xs.append((x["start"], x["end"], x.get("filed") or "", float(x["val"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return xs
+
+
+def _같은철(xs, F, T):
+    """1년 전 같은 철((F, T] 을 365일 앞당긴 창, 앞뒤 결산주차여유일)에 끝난 분기 값의 합과 그 분기끝들. 계절 참고(값으로 넣지 않는다)."""
+    여 = datetime.timedelta(days=문턱["결산주차여유일"])
+    아래 = (datetime.date.fromisoformat(F) - datetime.timedelta(days=365) + 여).isoformat()
+    위 = (datetime.date.fromisoformat(T) - datetime.timedelta(days=365) + 여).isoformat()
+    분 = {e: v for e, v in _분기값들(xs).items() if 아래 < e <= 위}
+    return (sum(분.values()), sorted(분)) if 분 else (None, [])
+
+
+def 베스팅이력(cf, F, T):
+    """주식 보상 가득 · 행사 주식수(문턱 `정기베스팅태그`, 단위 shares)의 이력 | None. 네트워크 0 · 순수.
+    F − `정기발행이력일` ~ F + 결산주차여유일 에 끝난 기간(분기 · 누계 · 연 무관) 값 > 0 이 하나라도 있는 첫 태그.
+    가득은 철이 몰리므로(us5 Costco 1분기 RSU 가득 1.29M 주) 1년 전 같은 철 분기 값과 원천징수 납부 현금(`베스팅원천징수태그`)을 참고로 붙인다."""
+    Fd = datetime.date.fromisoformat(F)
+    위 = (Fd + datetime.timedelta(days=문턱["결산주차여유일"])).isoformat()
+    아래 = (Fd - datetime.timedelta(days=문턱["정기발행이력일"])).isoformat()
+    for 태그 in 문턱["정기베스팅태그"]:
+        xs = _태그값들(cf, 태그, "shares")
+        창 = [x for x in xs if 아래 <= x[1] <= 위 and x[3] > 0]
+        if not 창:
+            continue
+        마 = max(창, key=lambda x: (x[1], x[2], x[0]))
+        철, 철끝 = _같은철(xs, F, T)
+        낸 = {"태그": 태그, "끝": 마[1], "시작": 마[0], "값": 마[3], "같은철": 철, "같은철끝": 철끝, "징수태그": None, "징수같은철": None}
+        for 징 in 문턱["베스팅원천징수태그"]:
+            v, _e = _같은철(_태그값들(cf, 징, "usd"), F, T)
+            if v:
+                낸.update(징수태그=징, 징수같은철=v)
+                break
+        return 낸
+    return None
+
+
+def _영문수(s, 단위=None):
+    try:
+        v = float((s or "").replace(",", "").rstrip("."))
+    except ValueError:
+        return None
+    return v * {"million": 1e6, "billion": 1e9}.get((단위 or "").strip().lower(), 1.0)
+
+
+def 미국매입읽기(글):
+    """정기보고서 후속사건 · 8-K 글의 자기주식 매입 문장을 [{"꼴", "시작", "끝", "주식수", "금액", "문장"}] 으로 낸다. 네트워크 0 · 순수.
+    「Subsequent to D, and through D, we have repurchased N shares ... aggregate cost of $X million」(문턱 `매입실행꼴`, us5 AutoZone)은 꼴 「실행」,
+    「under which $X billion had been purchased」(문턱 `매입누적꼴`, us5 Costco 매입 프로그램 누적)은 꼴 「누적」 이다."""
+    글 = re.sub(r"\s+", " ", 글 or "")
+    낸, 본 = [], set()
+    for m in re.finditer(문턱["매입실행꼴"], 글, re.I):
+        d = {"꼴": "실행", "시작": 영문날짜(m.group("시작")), "끝": 영문날짜(m.group("끝")),
+             "주식수": _영문수(m.group("주"), m.group("주단위")), "금액": _영문수(m.group("금"), m.group("금단위")), "문장": m.group(0)[:300]}
+        열 = (d["시작"], d["끝"], d["주식수"], d["금액"])
+        if d["시작"] and d["끝"] and 열 not in 본:
+            본.add(열)
+            낸.append(d)
+    for m in re.finditer(문턱["매입누적꼴"], 글, re.I):
+        a = 글.rfind(". ", 0, m.start())
+        d = {"꼴": "누적", "시작": None, "끝": None, "주식수": None, "금액": _영문수(m.group("금"), m.group("금단위")),
+             "문장": 글[a + 2 if a >= 0 else max(0, m.start() - 200):m.end()][-300:]}
+        if ("누적", d["금액"]) not in 본:
+            본.add(("누적", d["금액"]))
+            낸.append(d)
+    return 낸
+
+
+def _미국매입사건(d, 행, F, T, 매입이력=None):
+    """미국매입읽기 한 줄을 사건으로. (F, T] 전체를 덮는 실행 문장만 반영하고, 일부만 덮거나 누적 문장이면 읽은 값을 적은 확인 불가다. 해당 없으면 None."""
+    여 = datetime.timedelta(days=문턱["결산주차여유일"])
+    Fd = datetime.date.fromisoformat(F)
+    참 = (" · 참고: XBRL %s 직전 분기 %s USD" % (매입이력["태그"], _글수(매입이력["최근값"]))) if 매입이력 else ""
+    if d["꼴"] == "실행":
+        if not ((Fd - 여).isoformat() <= d["시작"] <= (Fd + 여).isoformat()) or d["끝"] <= F:
+            return None                                                   # 이 (F, T] 의 문장이 아니다
+        근 = {"시작": d["시작"], "끝": d["끝"], "주식수": d["주식수"], "금액": d["금액"], "문장": d["문장"]}
+        if d["끝"] >= T and d["금액"] and d["주식수"]:
+            return _사건("자기주식취득", "결과", 행, 날짜=T, 현금=-d["금액"], 주식수=-d["주식수"], 반영=True, 근거=근,
+                       확인상태="확인완료(원문 문장: %s ~ %s 매입 %s주 · %s USD)" % (d["시작"], d["끝"], _글수(d["주식수"]), _글수(d["금액"])))
+        return _사건("자기주식취득", "결과", 행, 날짜=d["끝"], 근거=근,
+                   확인상태=("확인 불가: 원문 문장은 %s ~ %s 매입 %s주 · %s USD 를 적었다(읽음). %s 뒤 평가기준일 %s 까지 매입은 공시에서 찾지 못했다. "
+                            "사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 표로 둘을 더해 132 · 135 를 적는다%s: 「%s」"
+                            % (d["시작"], d["끝"], _글수(d["주식수"]), _글수(d["금액"]), d["끝"], T, 참, d["문장"][:200])))
+    if not (F < (행.get("rcept_dt") or "") <= T):
+        return None
+    return _사건("자기주식취득", "결과", 행, 날짜=행.get("rcept_dt"), 근거={"누적금액": d["금액"], "문장": d["문장"]},
+               확인상태=("확인 불가: 매입 프로그램 누적 매입액 %s USD(공시일 %s 기준)를 읽었다. (F, T] 매입은 이 누적에서 재무기준일 누적"
+                        "(직전 10-K · 10-Q Part II 매입 표의 남은 한도로 셈)을 뺀 값과 공시일 뒤 매입의 합이다. 사람이 그렇게 132 · 135 를 적는다%s: 「%s」"
+                        % (_글수(d["금액"]), 행.get("rcept_dt"), 참, d["문장"][:200])))
+
+
 def 표지변화(cf, F, T, 인라인=None, F인라인=None):
     """10-Q · 10-K 표지 주식수(F < 기준일 ≤ T 의 가장 늦은 것)와 재무기준일 발행주식수(us-gaap CommonStockSharesOutstanding,
     F 앞뒤 결산주차여유일 안)를 견준다. 표지는 dei(filed ≤ T)와 정기보고서 인라인 표지(인라인 = [(주식수, 날짜, 출처)], 종류별 합 · 7a84675 와 같은
@@ -1271,15 +1532,58 @@ def 표지증가(cf, F, T, 인라인=None, F인라인=None):
     return r if r and r["방향"] == "증가" else None
 
 
-def _미국배당사건(d, 행, F, T, 주식수):
-    반, 날, 표 = 배당판정(d.get("결정일"), d.get("기준일"), d.get("지급일"), F, T)
+def F미지급배당(cf, F):
+    """재무기준일 F 재무상태표 미지급배당(문턱 `미지급배당태그`, F 앞뒤 결산주차여유일 안 · 가장 늦은 것)을 {"값", "끝", "태그"} | None 으로 낸다.
+    companyfacts 가 없으면 None(판정 못 함). 태그가 F 에 없으면 값 None(0 으로 본다). 네트워크 0 · 순수."""
+    if not cf:
+        return None
+    g = ((cf.get("facts") or {}).get("us-gaap") or {})
+    Fd = datetime.date.fromisoformat(F)
+    아래 = (Fd - datetime.timedelta(days=문턱["결산주차여유일"])).isoformat()
+    위 = (Fd + datetime.timedelta(days=문턱["결산주차여유일"])).isoformat()
+    for 태그 in 문턱["미지급배당태그"]:
+        ys = [(y["end"], y.get("filed") or "", float(y["val"])) for vv in ((g.get(태그) or {}).get("units") or {}).values() for y in vv
+              if 아래 <= (y.get("end") or "") <= 위 and isinstance(y.get("val"), (int, float)) and not isinstance(y.get("val"), bool)]
+        if ys:
+            m = max(ys)
+            return {"값": m[2], "끝": m[0], "태그": 태그}
+    return {"값": None, "끝": None, "태그": None}
+
+
+def _달끝(d):
+    x = datetime.date.fromisoformat(d)
+    return (datetime.date(x.year + (x.month == 12), x.month % 12 + 1, 1) - datetime.timedelta(days=1)).isoformat()
+
+
+def _미국배당사건(d, 행, F, T, 주식수, F미지급=None):
+    결 = d.get("결정일")
+    걸침 = None
+    if 결 and d.get("결정일달만") and any(결 <= x < _달끝(결) for x in (F, T)):
+        걸침 = "선언일은 원문에 달만 있고(%s ~ %s) 그 달이 재무기준일 · 평가기준일을 걸친다: 결정일을 못 읽은 것으로 판정했다" % (결, _달끝(결))
+        결 = None
+    총액 = d["주당"] * 주식수[0] if 주식수 else None
+    반, 날, 표 = 배당판정(결, d.get("기준일"), d.get("지급일"), F, T, F미지급=F미지급, 총액=총액, 공시일=d.get("공시일"))
     s = _사건("배당", "결정", 행, 날짜=날, 근거={"주당": d["주당"], "지급일": d.get("지급일"), "기준일": d.get("기준일"),
                                            "결정일": d.get("결정일"), "문장": d["문장"]})
+    if F미지급 is not None:
+        s["근거"]["F미지급배당"] = F미지급
     s["표지"].append(표)
-    if d.get("결정일달만"):
-        s["표지"].append("선언일은 원문에 달만 있다(%s): 그 달 1일로 판정했다" % d.get("결정일"))
+    if 걸침:
+        s["표지"].append(걸침)
+    elif d.get("결정일달만"):
+        s["표지"].append("선언일은 원문에 달만 있다(%s): 그 달 안 어느 날이든 판정이 같다" % d.get("결정일"))
+    if d.get("조건부") and 반 is True:
+        # us5 Texas Instruments: 정식 선언 전 예고. 선언됐다면 빠질 몫이지만 선언을 공시에서 확인하지 못했다
+        반 = None
+        표 = ("확인 불가: 조건부 예고다(정식 선언 예정 %s, 이사회 정식 선언을 공시에서 확인하지 못했다). 선언됐다면 %s: 주당 %s 달러%s. "
+             "사람이 회사 발표로 정식 선언을 보고 133 을 적는다" % (
+                 (d.get("결정일") or "?")[:7], 표, d["주당"],
+                 " × 주식수 %s = %s(참고)" % (_글수(주식수[0]), _글수(총액)) if 총액 else ""))
+        s["표지"].append(표)
     if 반 is None:
-        s["확인상태"] = 표
+        if 총액 and "참고" not in 표:
+            표 += " (선언 총액 참고: 주당 %s × 주식수 %s = %s)" % (d["주당"], _글수(주식수[0]), _글수(총액))
+        s["확인상태"] = 표 if 표.startswith("확인 불가") else "확인 불가: " + 표
     elif 주식수:
         출 = 주식수[2] if len(주식수) > 2 and 주식수[2] else "dei 표지"
         s.update(현금=-d["주당"] * 주식수[0], 주식수=0.0, 반영=반,
@@ -1297,7 +1601,14 @@ def _같은배당(a, b):
     x, y = a.get("근거") or {}, b.get("근거") or {}
     if x.get("주당") is None or x.get("주당") != y.get("주당"):
         return False
+    if a.get("접수번호") and a.get("접수번호") == b.get("접수번호") and not (_날짜수(a) and _날짜수(b)):
+        return True                                                       # us5 McDonald's: 한 8-K 의 요약 줄(날짜 없음)과 본문 줄(날짜 있음)
     return any(x.get(k) and x.get(k) == y.get(k) for k in 문턱["같은배당날짜"])
+
+
+def _날짜수(s):
+    k = s.get("근거") or {}
+    return sum(1 for x in ("지급일", "기준일", "결정일") if k.get(x))
 
 
 def _요약글(글, 항=None):
@@ -1375,13 +1686,14 @@ def 자본부채사건(팔K들, 공모들, F, T):
 
 
 def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=None, 배당이력=None, 매입이력=None, 표지줄음=None, 발행이력=None, 표지늘음=None,
-            공모들=None):
+            공모들=None, F미지급=None, 베스팅=None):
     """팔K들 = [{"accession", "제출일", "글", "항목", "못읽음"}] · 정기들 = [{"accession", "제출일", "양식", "글", "못읽음"}]
     (재무기준일 분기 10-Q · 10-K 가운데 (F, T] 에 제출된 것: 배당 선언 문단 · 후속사건 주석) 을 읽어 (사건[], 확인불가[], 사람이적는다[]) 를 낸다. 네트워크 0.
     사건 꼴 글(배당 · 매입 · 분할 · 발행 · 전환)이 (F, T] 를 가리키는데 금액을 세운 사건이 없으면 확인 불가로 남긴다(조용히 0 이 되지 않게).
     배당이력(`정기배당이력`)이 있는데 (F, T] 배당 선언 · 배당 확인 불가가 하나도 없으면 배당 확인 불가를 남긴다(8-K 로 배당을 안 내는 회사)."""
     시작앞 = (datetime.date.fromisoformat(F) - datetime.timedelta(days=앞창)).isoformat()
     사건, 확인불가, 꼴들 = [], [], []
+    매입사건 = []                                                        # us5 AutoZone · Costco: (행, 미국매입읽기 한 줄)
     사람이적는다추가 = None
     for k in sorted(팔K들 or [], key=lambda x: (x.get("제출일") or "", x.get("accession") or "")):
         제 = k.get("제출일") or ""
@@ -1393,12 +1705,13 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
         for d in 미국배당읽기(k.get("글"), 제):
             if 제 <= F and not (d.get("지급일") and d["지급일"] > F):
                 continue
-            사건.append(_미국배당사건(d, 행, F, T, 주식수))
+            사건.append(_미국배당사건(d, 행, F, T, 주식수, F미지급))
         if 제 > F and re.search(r"\b3\.02\b", k.get("항목") or ""):
             s = _사건("증자", "결과", 행, 날짜=제, 확인상태="확인 불가 — 8-K Item 3.02(미등록 지분 매각) — 수량 · 금액을 사람이 원문으로 적는다")
             사건.append(s)
         if 제 > F:
             꼴들 += [dict(x, 행=행) for x in 사건꼴훑기(k.get("글"), F, T)]
+            매입사건 += [(행, d) for d in 미국매입읽기(k.get("글"))]
     for k in sorted(정기들 or [], key=lambda x: (x.get("제출일") or "", x.get("accession") or "")):
         제 = k.get("제출일") or ""
         if not 제 or 제 <= F or 제 > T:
@@ -1413,9 +1726,11 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
             if not d.get("결정일"):
                 if not any(x and x > F for x in (d.get("지급일"), d.get("기준일"))):
                     continue                                              # 날짜 없는 지난 분기 서술
-            elif d["결정일"] <= F:
-                continue                                                  # F 재무상태표에 있다(미지급배당금 또는 지급 끝)
-            사건.append(_미국배당사건(d, 행, F, T, 주식수))
+            elif d["결정일"] <= F and not any(x and x > F for x in (d.get("지급일"), d.get("기준일"))):
+                continue                                                  # F 전에 지급 끝 · 날짜 없는 지난 분기 서술
+            # us5 McDonald's: 결정일 ≤ F 라도 지급이 F 뒤면 F 미지급배당에 실제로 있는지 판정한다(배당판정)
+            사건.append(_미국배당사건(d, 행, F, T, 주식수, F미지급))
+        매입사건 += [(행, d) for d in 미국매입읽기(글)]
         후 = 후속사건절(글)
         F보고 = max(F, k.get("기간끝") or F)                             # 52/53주 결산: 보고서 기간끝이 F 뒤 며칠이면 그날까지는 그 분기 서술이다
         꼴들 += [dict(x, 행=행) for x in 사건꼴훑기(글, F보고, T)]
@@ -1426,7 +1741,7 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
     for s in 사건:
         if s.get("종류") == "배당":
             앞 = next((x for x in 본 if _같은배당(x, s)), None)
-            if 앞 is not None and 앞.get("반영") is None and s.get("반영") is not None and not 앞.get("대조"):
+            if 앞 is not None and 앞.get("반영") is None and not 앞.get("대조") and (s.get("반영") is not None or _날짜수(s) > _날짜수(앞)):
                 # us4 Costco: 본문은 날짜를 못 읽고(확인 불가) 첨부는 읽었다. 날짜를 읽은 쪽을 두고 못 읽은 쪽은 대조에 남긴다
                 s.setdefault("대조", []).append({"접수번호": 앞.get("접수번호"), "제목": 앞.get("제목"), "일치": None,
                                               "까닭": "같은 배당의 다른 문서가 날짜를 못 읽었다: %s" % (앞.get("확인상태") or "")[:120]})
@@ -1443,12 +1758,27 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
             본.append(s)
         남.append(s)
     사건 = 남
+    # us5 AutoZone · Costco: 자기주식 매입 문장(후속사건 실행 · 프로그램 누적)을 읽는다. 같은 (시작, 끝, 주식수, 금액)은 한 번만
+    매입읽음, 본매입 = set(), set()
+    for 행, d in 매입사건:
+        s = _미국매입사건(d, 행, F, T, 매입이력)
+        if s is None:
+            continue
+        매입읽음.add(행.get("rcept_no"))
+        열 = (d["꼴"], d.get("시작"), d.get("끝"), d.get("주식수"), d.get("금액"))
+        if 열 in 본매입:
+            continue
+        본매입.add(열)
+        사건.append(s)
     # 사건 꼴 글이 (F, T] 를 가리키는데 금액을 세운 사건이 없다: 이름을 남긴다
-    선언 = [s for s in 사건 if s.get("종류") == "배당" and ((s.get("근거") or {}).get("결정일") or "") > F]
+    선언 = [s for s in 사건 if s.get("종류") == "배당" and (((s.get("근거") or {}).get("결정일") or "") > F
+                                                       or (s.get("역할") == "결정" and s.get("반영") is not False))]   # us5: F 앞 선언 · (F, T] 몫
     낸꼴 = set()
     for x in 꼴들:
         if x["종류"] == "배당" and 선언:
             continue                                                      # (F, T] 선언을 읽어 세웠다(확인 불가면 그 사건이 이미 경보)
+        if x["종류"] == "자기주식취득" and x["행"].get("rcept_no") in 매입읽음:
+            continue                                                      # 같은 문서의 매입 문장을 읽어 세웠다
         열 = (x["종류"], x["행"].get("rcept_no"), x["문장"][:80])
         if 열 in 낸꼴:
             continue
@@ -1490,10 +1820,16 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
     # 정기 주식 발행 이력(행사 · ESPP · 자기주식 재발행 현금) 또는 표지 주식수 증가가 있는데 (F, T] 발행을 세우지 못했다: 131 · 134 빈칸
     발행추가 = None
     발행종류 = 유입종류 + 주식만종류
-    if (발행이력 or 표지늘음) and not any(s.get("종류") in 발행종류 + (None,) and (s.get("확인상태") or "").startswith("확인 불가") for s in 사건):
+    if (발행이력 or 표지늘음 or 베스팅) and not any(s.get("종류") in 발행종류 + (None,) and (s.get("확인상태") or "").startswith("확인 불가") for s in 사건):
         근 = []
         if 발행이력:
             근.append("XBRL %s 분기 유입 %d번(끝 %s, 직전 분기 %s USD)" % (발행이력["태그"], 발행이력["분기수"], 발행이력["최근끝"], _글수(발행이력["최근값"])))
+        if 베스팅:
+            # us5 Costco: 현금 없는 RSU 가득(134). 1년 전 같은 철 값은 계절 참고
+            근.append("XBRL %s %s ~ %s %s주%s%s" % (
+                베스팅["태그"], 베스팅["시작"], 베스팅["끝"], _글수(베스팅["값"]),
+                ", 1년 전 같은 철(%s) %s주" % ("/".join(베스팅["같은철끝"]), _글수(베스팅["같은철"])) if 베스팅.get("같은철") else "",
+                ", 같은 철 원천징수 납부 %s USD(%s, 132 쪽 유출일 수 있다)" % (_글수(베스팅["징수같은철"]), 베스팅["징수태그"]) if 베스팅.get("징수같은철") else ""))
         if 표지늘음:
             근.append("표지 주식수가 재무기준일 발행주식수보다 많다(%s, %s 대 %s, %s)" % (
                 _글수(표지늘음["표지"]), 표지늘음["표지끝"], _글수(표지늘음["F주식수"]), 표지늘음["F끝"]) + _표지출처글(표지늘음))
@@ -1502,7 +1838,7 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
               "직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)" % " · ".join(근))
         if (datetime.date.fromisoformat(T) - datetime.date.fromisoformat(F)).days >= 문턱["정기발행기대최소일"]:
             사건.append(_사건("행사", "결과", {"rcept_no": None, "rcept_dt": T, "report_nm": "XBRL 정기 발행 이력 · 표지 주식수(companyfacts)"},
-                            날짜=T, 확인상태=글, 근거={"발행이력": 발행이력, "표지늘음": 표지늘음}))
+                            날짜=T, 확인상태=글, 근거={"발행이력": 발행이력, "표지늘음": 표지늘음, "베스팅": 베스팅}))
         else:
             발행추가 = 글
     # us4 Texas Instruments. 자본 · 부채에 닿는 8-K 항목과 424B 공모 서류: 값에 닿을 수 있으면 확인 불가, 나머지는 사람이 볼 목록
@@ -1733,14 +2069,15 @@ def 미국(티커, F, T, raw, 오프라인=False):
         낸["표지주식수"] = {"값": None, "날짜": None, "출처": "표지 주식수 못 읽음(companyfacts dei · 정기보고서 인라인 표지 · us-gaap 발행주식수)"}
     사건, 확인불가, 사람 = 미국모으기(팔K, F, T, (주, 끝, 출) if 주 else None, 정기들=정기, 배당이력=정기배당이력(cf, F),
                                매입이력=정기매입이력(cf, F), 표지줄음=표지감소(cf, F, T, 인라인, F인라인),
-                               발행이력=정기발행이력(cf, F), 표지늘음=표지증가(cf, F, T, 인라인, F인라인), 공모들=공모)
+                               발행이력=정기발행이력(cf, F), 표지늘음=표지증가(cf, F, T, 인라인, F인라인), 공모들=공모,
+                               F미지급=F미지급배당(cf, F), 베스팅=베스팅이력(cf, F, T))
     셈.update({"8-K": len(팔K), "정기보고서": len(정기), "공모 · 등록": len(공모)})
     낸["사람볼사건"] = [{"날짜": s.get("날짜"), "접수번호": s.get("접수번호"), "제목": s.get("제목"), "글": s.get("확인상태")}
                     for s in 사건 if s.get("종류") == "자본부채"]
     # 미국 경로가 금액을 찾지 않는 칸(8-K 사건 꼴 · XBRL 이력 · 표지 주식수만 본다). 공시채움 ⑦ 이 0 의 근거를 「찾지 않음」 으로 적는다
     #   (「확인한 사건 없음」 과 가르려고. 133 배당은 8-K · 정기보고서 선언 문단을 읽는다)
-    안찾음 = {"131": "주식 보상 행사 · ESPP · 공모 발행 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 발행 이력 · 표지 주식수 증가 근거 없음)",
-             "132": "자기주식 매입 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 매입 이력 · 표지 주식수 감소 근거 없음)"}
+    안찾음 = {"131": "주식 보상 행사 · ESPP · 공모 발행 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 발행 이력 · 가득 주식수 이력 · 표지 주식수 증가 근거 없음)",
+             "132": "자기주식 매입 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · 매입 문장 · XBRL 정기 매입 이력 · 표지 주식수 감소 근거 없음)"}
     낸["찾지않은칸"] = {"131": 안찾음["131"], "134": 안찾음["131"], "132": 안찾음["132"], "135": 안찾음["132"]}
     낸.update(사건=사건, 확인불가=확인불가, 사람이적는다=사람, 셈=셈)
     return 낸

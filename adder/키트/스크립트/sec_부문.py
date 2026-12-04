@@ -41,7 +41,8 @@
     구조 대조에서 같은 부문으로 견준다. 값표에서는 이은 멤버마다 모든 기간이 보이게 서로 채운다(빌린 칸에 「이은멤버」). 조건은 `이음찾기`,
     판단값(멤버 이름 꼬리 · 허용)은 `sec_원천문턱.json`.
   · 손익 매출 하위 줄(2026-12-05 미국시험 4회 결함 6, COST 회원비): 제품 · 서비스 축 멤버 또는 비차원 매출 줄 가운데 합이 총매출과 맞는 가장 작은
-    묶음을 멤버 종류 「제품축」 · 「손익줄」 로 값표에 싣고 `매출줄` 에 요약한다. 부문 검산 · 구조 대조 · 이음 밖이다(`매출줄찾기`).
+    묶음을 멤버 종류 「제품축」 · 「손익줄」 로 값표에 싣고 `매출줄` 에 요약한다. 부문 검산 · 구조 대조 밖이다(`매출줄찾기`).
+    이름만 바뀐 매출줄 멤버(MCD 직영 매출)는 공시마다 나머지 줄이 같고 걸친 기간 덧셈이 맞으면 `이음` 에 함께 적는다(`매출줄이음찾기`).
 종료 코드: 0 통과(부문 사실을 읽었고 매출 검산 어긋남 없음) / 1 발견(부문 사실 없음 · 매출 검산 어긋남 · 받지 못한 공시 · 보고부문 구조 변경) / 2 입력오류.
 """
 from __future__ import annotations
@@ -827,7 +828,7 @@ def 모으기(공시들, 회사=None, 식별=None, 기준일=None, 조회일=Non
     구조 = 구조비교(서류들, 사실, 멤버, 이음)
     if 구조:
         경보.append(구조["경보"])
-    # 손익 매출 하위 줄(제품 · 서비스 축 · 비차원 하위 줄): 부문 멤버와 이름이 겹치면 섞지 않게 버린다. 검산 · 구조 대조 · 이음 밖이다
+    # 손익 매출 하위 줄(제품 · 서비스 축 · 비차원 하위 줄): 부문 멤버와 이름이 겹치면 섞지 않게 버린다. 검산 · 구조 대조 밖이고 이음은 매출줄이음찾기
     겹이름 = sorted(k for k in 줄멤버 if k in 멤버 and 멤버[k].get("종류") not in ("제품축", "손익줄"))
     if 겹이름:
         경보.append("손익 매출 줄 멤버가 부문 멤버와 이름이 같아 매출줄로 싣지 않았다: %s" % " · ".join(겹이름))
@@ -835,6 +836,7 @@ def 모으기(공시들, 회사=None, 식별=None, 기준일=None, 조회일=Non
         if k not in 겹이름:
             멤버.setdefault(k, v)
     사실 += [x for x in 줄사실 if x["멤버"] not in 겹이름]
+    이음 = 이음 + 매출줄이음찾기(사실)                                # 미국시험 5회(4회 결함 5 남은 몫, MCD): 손익 매출 줄 멤버 이름 변경
     값표 = 값표짓기(사실)
     이음적용(값표, 멤버, 이음)
     통화들 = sorted({x["단위"] for x in 사실})
@@ -955,6 +957,97 @@ def 이음찾기(사실, 멤버):
         대표 = max((a, b), key=lambda m: 늦[m])
         낸.append({"멤버들": sorted((a, b)), "대표": 대표, "정규이름": None,
                   "근거": "이름은 다르나 겹치는 기간 %d칸 값이 모두 같고 짝이 하나뿐 · 한 공시에 함께 나오지 않음" % n})
+        쓴.update((a, b))
+    return 낸
+
+
+def 매출줄이음찾기(사실):
+    """손익 매출 하위 줄(제품축 · 손익줄) 멤버의 이름 변경을 찾는다. 낸다: [{멤버들, 대표, 정규이름, 근거}](이음찾기와 같은 꼴).
+
+    (미국시험 5회, 4회 결함 5 남은 몫, MCD) 10-K · 1분기 10-Q 는 SalesbyCompanyoperatedrestaurants, 2 · 3분기 10-Q 는
+    SalesByCompanyOwnedAndOperatedRestaurants 로 같은 직영 매출 줄을 적었다. 겹치는 기간이 없어 이음찾기 ② 로는 못 잇는다. 이음 조건:
+      · 두 멤버가 같은 꼴 · 같은 총개념이고 한 공시에 함께 나오지 않는다
+      · 두 멤버가 나오는 공시마다 나머지 매출줄 멤버 집합이 같다(한 줄만 이름이 바뀌었다). 짝이 하나뿐이다
+      · 근거가 하나 이상: 겹치는 기간 값이 같거나, 두 이름에 걸친 기간 덧셈(앞 기간 + 뒤 기간 = 두 기간을 덮는 기간)이 맞는다
+      · 겹치는 기간 값이나 걸친 덧셈이 하나라도 어긋나면 잇지 않는다
+    허용은 이음찾기와 같다(공시 정밀도 한 눈금 × 부문이음허용). 대표 = 가장 늦게 접수된 공시의 멤버 이름. 값은 고치지 않는다."""
+    배 = _문턱("부문이음허용")[0]
+    줄 = [x for x in 사실 if x.get("매출줄") and not x.get("부모")]
+    공시멤버 = {}                                                      # (꼴, 총개념, 접수번호): {멤버}
+    칸 = {}                                                           # 멤버: [사실]
+    무리 = {}                                                         # 멤버: (꼴, 총개념)
+    늦 = {}
+    for x in 줄:
+        m, 열 = x["멤버"], (x["매출줄"].get("꼴"), x["매출줄"].get("총개념"))
+        공시멤버.setdefault(열 + (x.get("접수번호"),), set()).add(m)
+        칸.setdefault(m, []).append(x)
+        무리.setdefault(m, 열)
+        늦[m] = max(늦.get(m) or "", "%s %s" % (x.get("접수일") or "", x.get("접수번호") or ""))
+
+    def 허(*xs):
+        소 = [x.get("decimals") for x in xs if isinstance(x.get("decimals"), int)]
+        return float(10 ** (-min(소))) * 배 if 소 else 배
+
+    def 다음날(s):
+        try:
+            return (datetime.date.fromisoformat(s) + datetime.timedelta(days=1)).isoformat()
+        except (TypeError, ValueError):
+            return None
+
+    def 개(x):
+        """견줄 개념. 비차원 손익줄은 줄마다 개념이 멤버 자신이라(이름이 바뀌면 개념도 바뀐다) 총개념으로 견준다."""
+        return x["매출줄"].get("총개념") or x["개념"]
+
+    def 근거(a, b):
+        """낸다: (겹친 칸 수, 맞은 덧셈 수, 어긋남 수)."""
+        겹, 덧, 어 = 0, 0, 0
+        ka = {(x["종류"], 개(x), x["시작"], x["끝"]): x for x in 칸[a]}
+        kb = {(x["종류"], 개(x), x["시작"], x["끝"]): x for x in 칸[b]}
+        for k in set(ka) & set(kb):
+            겹 += 1
+            if abs(ka[k]["값"] - kb[k]["값"]) > 허(ka[k], kb[k]):
+                어 += 1
+        모두 = [(x, m) for m in (a, b) for x in 칸[m]]
+        for x1, m1 in 모두:
+            for x2, m2 in 모두:
+                if (x1["종류"], 개(x1)) != (x2["종류"], 개(x2)) or 다음날(x1["끝"]) != x2["시작"]:
+                    continue
+                for x3, m3 in 모두:
+                    if len({m1, m2, m3}) < 2 or (x3["종류"], 개(x3), x3["시작"], x3["끝"]) != (x1["종류"], 개(x1), x1["시작"], x2["끝"]):
+                        continue
+                    if abs(x1["값"] + x2["값"] - x3["값"]) <= 허(x1, x2, x3):
+                        덧 += 1
+                    else:
+                        어 += 1
+        return 겹, 덧, 어
+
+    def 나머지(m):
+        return {frozenset(s - {m}) for k, s in 공시멤버.items() if m in s and k[:2] == 무리[m]}
+    ms = sorted(칸)
+    짝 = {}
+    for i, a in enumerate(ms):
+        for b in ms[i + 1:]:
+            if 무리[a] != 무리[b] or any(a in s and b in s for s in 공시멤버.values()):
+                continue
+            na, nb = 나머지(a), 나머지(b)
+            if len(na) != 1 or na != nb:
+                continue
+            겹, 덧, 어 = 근거(a, b)
+            if 어 or not (겹 or 덧):
+                continue
+            짝.setdefault(a, []).append((b, 겹, 덧))
+            짝.setdefault(b, []).append((a, 겹, 덧))
+    낸, 쓴 = [], set()
+    for a in sorted(짝):
+        if a in 쓴 or len(짝[a]) != 1:
+            continue
+        b, 겹, 덧 = 짝[a][0]
+        if b in 쓴 or len(짝.get(b) or []) != 1:
+            continue
+        대표 = max((a, b), key=lambda m: 늦[m])
+        낸.append({"멤버들": sorted((a, b)), "대표": 대표, "정규이름": None,
+                  "근거": "손익 매출 줄 이름 변경: 한 공시에 함께 나오지 않음 · 공시마다 나머지 매출줄 멤버가 같음 · 짝이 하나뿐 · %s" % " · ".join(
+                      t for t in (("겹치는 기간 %d칸 값 같음" % 겹) if 겹 else "", ("두 이름에 걸친 기간 덧셈 %d건 맞음" % 덧) if 덧 else "") if t)})
         쓴.update((a, b))
     return 낸
 

@@ -335,7 +335,7 @@ class BetweenDatesEvidenceTests(unittest.TestCase):
         def 가정(mark):
             return {"원천": {"133": {"C": 0.0}}, "원천근거": {"133": ["x", "2026-11-18", mark, None]}}
         for mark in ("사람 확인: 회사 발표", "없음 확인: 10-Q", "Human confirmed: press release 2026-11-20",
-                     "Confirmed none: 10-Q filed 2026-12-01", "human confirmed: x"):
+                     "Confirmed none: 10-Q filed 2026-12-01", "human confirmed: 8-K 2026-11-20"):
             self.assertTrue(self.S.사람닫음(가정(mark), "133", "C"), mark)
         for mark in ("확인 불가: 빈칸. 닫는 길: 「사람 확인: 출처」", "Unverifiable: Human confirmed", ""):
             self.assertFalse(self.S.사람닫음(가정(mark), "133", "C"), mark)
@@ -722,6 +722,109 @@ class US4FollowUpTextTests(unittest.TestCase):
                                       "date 2026-12-05"), en)
         en = self.tr("도구 채움 · --종가 인자를 13번 99 C 열에 옮김. 평가기준일이 거래일이면 그 날 종가로 바꾼다")
         self.assertIn("replace it with that day's close", en)
+
+
+class US5TextTests(unittest.TestCase):
+    """Text the newer tools write: placeholder sources a closing mark does not accept, US dividend verdicts that
+    read the F balance sheet dividends payable, a conditional dividend pre-announcement, repurchase sentences, vesting
+    share history, the treasury share count computed from issued and outstanding shares, and sheet 14 and 17 text."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 사이자본거래 as S  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.S, cls.F = S, F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def test_placeholder_sources_do_not_close(self):
+        def 가정(mark):
+            return {"원천": {"133": {"C": 0.0}}, "원천근거": {"133": ["x", "2026-11-18", mark, None]}}
+        for mark in ("Human confirmed: N/A", "Confirmed none: TBD", "human confirmed: pending", "Human confirmed: source",
+                     "Human confirmedx: 10-Q"):
+            self.assertFalse(self.S.사람닫음(가정(mark), "133", "C"), mark)
+        for mark in ("Human confirmed: 10-Q 2026-09-30 p.12", "Confirmed none: Source: 8-K 2026-11-20"):
+            self.assertTrue(self.S.사람닫음(가정(mark), "133", "C"), mark)
+        cell = "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길("133", "C"),
+                                                                    "확인 불가: 8-K 원문을 읽지 못했다(글 없음)")
+        en = self.tr(cell)
+        self.assertIn('for example "Human confirmed: 10-Q 2026-09-30 p.12"', en)
+        self.assertIn("neither does a placeholder source (unconfirmed, later, N/A, TBD and the like)", en)
+
+    def test_dividend_verdicts_with_f_dividends_payable(self):
+        F, T = "2026-09-30", "2026-12-04"
+        none = {"값": None, "끝": None, "태그": None}
+        cases = [
+            self.S.배당판정("2026-09-01", None, "2026-12-15", F, T, F미지급=none, 총액=1.0e9),
+            self.S.배당판정("2026-09-01", None, None, F, T, F미지급=none, 총액=1.0e9),
+            self.S.배당판정("2026-09-01", None, "2026-12-15", F, T, F미지급={"값": 4.0e8, "끝": F, "태그": "DividendsPayableCurrent"},
+                         총액=1.0e9),
+            self.S.배당판정(None, None, "2026-12-15", F, T, F미지급=None, 총액=1.0e9, 공시일="2026-10-02"),
+            self.S.배당판정(None, None, "2026-12-15", F, T, F미지급=none, 총액=1.0e9, 공시일="2026-09-15"),
+        ]
+        for 반, _날, 표 in cases:
+            self.assertIsNone(반, 표)
+            en = _tr_reasons(self, "0000063908-26-000080 " + 표 + " (선언 총액 참고: 주당 1.93 × 주식수 705,784,744 = 1,362,164,556)")
+            self.assertTrue(en.startswith("0000063908-26-000080 Unverifiable: "), en)
+            self.assertIn("(declared total for reference: 1.93 per share × shares 705,784,744 = 1,362,164,556)", en)
+
+    def test_conditional_dividend(self):
+        en = _tr_reasons(self, "0000950103-26-014118 확인 불가: 조건부 예고다(정식 선언 예정 2026-10, 이사회 정식 선언을 공시에서 확인하지 "
+                               "못했다). 선언됐다면 (F, T] 결정 2026-10-01 · 지급 2026-11-10 ≤ T: 주당 1.52 달러 × 주식수 913,770,316 = "
+                               "1,388,930,880(참고). 사람이 회사 발표로 정식 선언을 보고 133 을 적는다")
+        self.assertIn("a conditional pre-announcement (formal declaration expected 2026-10", en)
+        self.assertIn("If declared: (F, T] declaration 2026-10-01; payment 2026-11-10 on or before T: 1.52 USD per share", en)
+
+    def test_repurchase_sentences_and_vesting(self):
+        en = _tr_reasons(self, "0001104659-26-118791 확인 불가: 원문 문장은 2026-08-29 ~ 2026-10-19 매입 106,862주 · 310,600,000 USD 를 "
+                               "적었다(읽음). 2026-10-19 뒤 평가기준일 2026-12-04 까지 매입은 공시에서 찾지 못했다. 사람이 회사 발표 · "
+                               "다음 10-Q Part II Item 2 월별 표로 둘을 더해 132 · 135 를 적는다 · 참고: XBRL PaymentsForRepurchaseOfCommonStock "
+                               "직전 분기 580,663,000 USD: 「Subsequent to August 29, 2026, and through October 19, 2026, we have "
+                               "repurchased 106,862 shares」")
+        self.assertIn("No repurchases after 2026-10-19 up to the valuation date 2026-12-04 were found in filings", en)
+        en = _tr_reasons(self, "0000909832-26-000134 확인 불가: 매입 프로그램 누적 매입액 3,100,000,000 USD(공시일 2026-11-10 기준)를 "
+                               "읽었다. (F, T] 매입은 이 누적에서 재무기준일 누적(직전 10-K · 10-Q Part II 매입 표의 남은 한도로 셈)을 뺀 값과 "
+                               "공시일 뒤 매입의 합이다. 사람이 그렇게 132 · 135 를 적는다: 「under which $3.1 billion had been purchased」")
+        self.assertIn("a cumulative repurchase program amount of 3,100,000,000 USD", en)
+        en = _tr_reasons(self, "확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행 같은 주식 발행이 (F, T] 에도 이어졌을 수 있는데 금액 · "
+                               "주식수를 공시에서 세우지 못했다. 근거: XBRL ShareBasedCompensationArrangementByShareBasedPaymentAwardEquity"
+                               "InstrumentsOtherThanOptionsVestedInPeriod 2025-09-01 ~ 2026-08-30 1,303,000주, 1년 전 같은 철(2025-11-23) "
+                               "1,285,000주, 같은 철 원천징수 납부 357,000,000 USD(PaymentsRelatedToTaxWithholdingForShareBasedCompensation, "
+                               "132 쪽 유출일 수 있다). 사람이 다음 10-Q 현금흐름표 · 자본변동표(또는 Form 4)로 131 · 134 를 적는다(현금 없는 "
+                               "RSU 가득은 134 만, 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)")
+        self.assertIn("2025-09-01 to 2026-08-30, 1,303,000 shares; same season a year earlier (2025-11-23) 1,285,000 shares", en)
+        with open(os.path.join(E.KIT_SCRIPTS, "사이자본거래.py"), encoding="utf-8") as f:
+            src = f.read()
+        for why in E.NOT_SEARCHED_EN_OLD:
+            self.assertTrue(self.tr("도구 채움 · 찾지 않음: " + why).startswith("Auto-populated; not searched: "))
+        self.assertIn("no vesting share history", self.tr("도구 채움 · 찾지 않음: " + next(
+            w for w in E.NOT_SEARCHED_EN if w in src and "가득" in w)))
+
+    def test_treasury_shares_computed(self):
+        en = self.tr("[공시] 자기주식수: A2 원천_조립(sec_원천) 계산: 95 발행 - 97 유통(같은 날 재무상태표 us-gaap:CommonStockSharesIssued · "
+                     "CommonStockSharesOutstanding. 자기주식 주식수 태그 없음) / C 1,234(10-Q 2026-08-29) / 공시채움.py")
+        self.assertIn("computed: 95 issued - 97 outstanding", en)
+
+    def test_sheet_14_and_17_tool_text(self):
+        self.assertEqual(self.tr("엔진 자 실적(9번 회전일수) FY2023A~FY2025A(3해)"),
+                         "Reported series (sheet 9 turnover days) FY2023A~FY2025A (3 yrs)")
+        en = self.tr("엔진 자 실적(유형 상각 ÷ (기초 순장부 + 취득 · 대체의 절반)) FY2023A~FY2025A(3해)")
+        self.assertIn("PP&E depreciation ÷ (opening net book value + half of additions and transfers)", en)
+        en = self.tr("예측기간 매출 증가율(뒤의 시나리오 손잡이(U.S. Market · International Operated Markets · International "
+                     "Developmental Licensed Mark, 홀로 36.3%) / A-156 감가상각률(순위 밖, 기저 오류: 범위의 기저 「다른범위」가 엔진이 "
+                     "이 칸을 읽는 자(엔진자)가 아니다, 홀로 6.7%)")
+        self.assertIn("left out of the joint run (text cut short), 36.3% alone) / A-156", en)
+        self.assertEqual(self.tr("매입채무회전기준 매출원가"), "Payables turnover basis: Cost of revenue")
+        en = self.tr("증설이 작은 해가 둘 미만, 현금 유형 CAPEX ÷ 매출 최저 ~ 중앙값(성장 투자 포함), 자산 경량 회사 · 매출을 따르는 투자, "
+                     "유지 CAPEX(유형) = 매출 × 851, 무형 취득은 160 으로 따로")
+        self.assertIn("intangibles separately through 160", en)
 
 
 def _tr_reasons(case, reasons):

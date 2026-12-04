@@ -1008,6 +1008,24 @@ def 근거옛id(회차자리, 가정):
 
 # ── 명령 ─────────────────────────────────────────────────────────────────────────────────────────
 
+def _지은지문(가정, 이름):
+    """닫힘검사 ⑦ 이 견줄 지은 때 가정 지문(고침 40회 D26-6). 못 내면 None(산출은 그대로 낸다)."""
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        return 닫힘검사.지은지문(가정, 이름)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _지은지문적기(산출경로, 지문):
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        if 닫힘검사.지은지문적기(산출경로, 지문) is None:
+            print("주의: 지은 때 가정 지문을 적지 못했다(닫힘검사는 이 산출을 기억 · 시각으로 본다)")
+    except Exception:                                    # noqa: BLE001
+        print("주의: 지은 때 가정 지문을 적지 못했다(닫힘검사는 이 산출을 기억 · 시각으로 본다)")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(allow_abbrev=False, description="기법 검토: 재료 짓기 · 검토 대조")
     ap.add_argument("가정")
@@ -1026,10 +1044,12 @@ def main(argv=None):
                 가 = json.load(f)
         except (OSError, ValueError):
             return None
+        지문 = _지은지문(가, 의견초안이름)                 # 고침 40회 D26-6. 읽은 가정의 지문(고치기 전)
         초 = 의견초안(os.path.dirname(raw), 가)
         if 초 is None:
             return None
         _쓰기(os.path.join(raw, 의견초안이름), 초)
+        _지은지문적기(os.path.join(raw, 의견초안이름), 지문)
         print("검토의견 초안(R-185 · 제안지문 %d) 저장 %s" % (len(초["R-185"]["제안지문"]), os.path.join(raw, 의견초안이름)))
         print(json.dumps({"R-185": 초["R-185"]}, ensure_ascii=False, indent=1))
         return 초
