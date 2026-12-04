@@ -39,18 +39,25 @@ def _en_excel_notes(check_excel: bool):
     ex = pf.엑셀있나(check_excel)
     py = pf._있나("win32com") and pf._있나("pythoncom")
     fo = pf._있나("formulas")
+    try:
+        import 리브레재계산 as lo  # noqa: PLC0415
+        lo_ok = lo.있나()
+    except Exception:  # noqa: BLE001
+        lo_ok = False
+    suffix = " (Excel app not checked)" if ex == "보지 않음" else ""
     if ex == "있음" and py:
         c3 = ("통과", "Excel + pywin32")
     elif fo:
-        suffix = " (Excel app not checked)" if ex == "보지 않음" else ""
         c3 = ("통과", "formulas package" + suffix)
+    elif lo_ok:
+        c3 = ("통과", "LibreOffice" + suffix)
     else:
-        c3 = ("선택없음", "neither Excel+pywin32 nor formulas installed — values written without recalculation")
+        c3 = ("선택없음", "no Excel + pywin32, formulas package or LibreOffice: workbook close and the engine cross-check cannot run")
 
     if ex == "있음":
         c4 = ("통과", "installed")
     elif ex == "Windows 아님":
-        c4 = ("건너뜀", "non-Windows OS (uses formulas package if installed)")
+        c4 = ("건너뜀", "non-Windows OS (recalculates with the formulas package or LibreOffice)")
     elif ex == "보지 않음":
         c4 = ("건너뜀", "not checked (--no-excel)")
     else:

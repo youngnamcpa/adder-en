@@ -55,6 +55,14 @@ Open Claude Code and enter these two commands in order:
 
 ---
 
+## Language
+
+- The workbook's sheet names, labels, formulas, dropdowns, check descriptions and the notes the kit's tools write are in American English. At workbook close the kit checks the exported workbook. The delivery gate (`납품관문`) does not pass while a cell the kit wrote is still in Korean, a cell differs from the kit's translation table, a link is broken, or the recalculated numbers differ from the internal copy.
+- Some Korean can remain, and the check lists it by cell address: text you write in Korean in the assumptions file, template guidance you leave unchanged, and titles quoted from Korean source documents.
+- The kit itself is not fully translated. Script names, command flags, assumption-file keys and most tool console messages are in Korean, and so is most of the kit's `CLAUDE.md`.
+
+---
+
 ## Reference Workbook Included
 
 - [`examples/NVIDIA_DCF_T1118_EN.xlsx`](examples/NVIDIA_DCF_T1118_EN.xlsx) — Complete 17-sheet English DCF valuation workbook from *Value Your Own Stocks (Second Edition)* (valuation date November 18, 2026; financial data date July 26, 2026).
