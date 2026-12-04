@@ -549,6 +549,31 @@ def 날짜들(g, 평가기준일=None, 재무기준일=None):
     return g
 
 
+def 결산월경보(g):
+    """미국시험 2회차 새 결함 11. 기간.결산월 이 템플릿 값(12) 그대로인 비12월 결산 회사에 쓰면 재무기준일이 결산월 기준 분기말이 아니어도
+    축이 경보 없이 선다(NKE 5월 결산 · 재무기준일 2026-08-31 에 8M26A · 4M26E). `기준일.py` 의 경보(재무기준일이 회사 분기말과 어긋남 ·
+    평가기준일과 재무기준일의 간격)를 같은 함수로 싣고, 분기말이 어긋나면 재무기준일이 분기말이 되는 결산월 후보를 적는다.
+    결산월은 고치지 않는다(회사 회계연도 끝 달은 사람이 공시로 확인한다). 돌려주는 것: 경보 글"""
+    import 기준일 as _기준일                                  # noqa: PLC0415
+    try:
+        d = _기준일.기준일들(g)
+    except Exception:                                       # noqa: BLE001
+        return []
+    낸 = ["[경보] %s" % x for x in (d.get("경보") or [])]
+    try:
+        F = _기준일.재무기준일(g)
+        결 = int(((g.get("기간") or {}).get("결산월")) or 12)
+    except Exception:                                       # noqa: BLE001
+        return 낸
+    if not _기준일.분기말인가(F, 결)[0]:
+        후보 = [m for m in range(1, 13) if _기준일.분기말인가(F, m)[0]]
+        낸.append("[경보] 기간.결산월 %d 기준으로 재무기준일 %s 은 분기말이 아니어서 열 ID 가 회사 분기와 어긋날 수 있습니다(새 열 %s). "
+                 "회사 회계연도 끝 달을 공시(10-K · 사업보고서)로 확인해 기간.결산월 을 고친 뒤 이 도구를 다시 돌립니다%s"
+                 % (결, F.isoformat(), " · ".join(c for c in (g.get(틀키) or {}).get("열") or [] if re.search(r"\d+M\d+[AE]$", c)) or "-",
+                    ("(재무기준일이 분기말이 되는 결산월 후보 %s)" % " · ".join("%d" % m for m in 후보)) if 후보 else ""))
+    return 낸
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(allow_abbrev=False, description="가정 파일의 열 ID 를 평가기준일 · 기간에 다시 단다")
@@ -627,6 +652,8 @@ def main():
         return 통과
     print("가정열맞춤 — 새 열: %s" % " · ".join(g[틀키]["열"]))
     print("  옮긴 열: %s" % (" · ".join("%s → %s" % kv for kv in 바뀐.items()) or "없음(같은 축)"))
+    for x in 결산월경보(g):
+        print("  " + x)
     if 남은:
         print("  옛 축에만 있던 열의 값 %d개%s:" % (len(남은), " — 버렸다" if a.버림 else " — 그대로 두고 멈춘다(--버림 으로 버린다)"))
         for x in 남은[:20]:

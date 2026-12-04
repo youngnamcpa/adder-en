@@ -854,10 +854,14 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
     if 짝:
         L.append("  곁 좌표 지도 %s" % 짝)
     # ADDER English Edition: preserve internal coordinate-verified copy under 짓기/_internal_ko.xlsx
-    # and automatically convert the deliverable workbook (`낼곳`) into 100% American English.
+    # and automatically convert the deliverable workbook (`낼곳`) into American English, then check the result (영문점검).
     # 생성기가 이미 영어로 지은 워크북(`회차실행 --언어 en`, 좌표 지도 언어 en)은 옮기지 않는다. 옮기면 한국어 내부본 자리를 영어본이 덮는다
     _지언어 = ("%s" % (지.자료.get("언어") or "ko")).strip() or "ko"
+    # 영문 점검: 옮긴 뒤 export_en_workbook 의 자체 점검 결과를 마감 기록 「영문점검」 에 싣는다. 납품관문이 읽고 막는다
+    영문점검 = collections.OrderedDict([("판정", "해당 없음"), ("까닭", "영어로 지은 워크북(옮기지 않음)" if _지언어 != "ko" else
+                                                          "ADDER_SKIP_EN_EXPORT=1 (옮기지 않음)")])
     if os.environ.get("ADDER_SKIP_EN_EXPORT") != "1" and _지언어 == "ko":
+        영문점검 = collections.OrderedDict([("판정", "확인 못 함"), ("까닭", "영문 변환이 끝나지 않았다")])
         try:
             내부곳 = os.path.join(os.path.dirname(os.path.abspath(낼곳)), "짓기")
             if not os.path.isdir(내부곳):
@@ -871,11 +875,17 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
             if en_scripts not in sys.path:
                 sys.path.insert(0, en_scripts)
             import export_en_workbook as _en_wb  # noqa: PLC0415
-            _en_info = _en_wb.convert_workbook(낼곳, 낼곳, recalc=(방식 == "엑셀"))
+            _en_info = _en_wb.convert_workbook(낼곳, 낼곳, recalc=(방식 == "엑셀"), check=True, assumptions=가정경로)
             L.append("  영문 변환    완료 (%d칸 · 수식 %d칸 · 남은 한글 %d칸)" % (
                 _en_info["translated_cells"], _en_info["translated_formulas"], _en_info["remaining_korean_cells"]))
+            영문점검 = 영문점검기록(_en_info.get("self_check"))
+            L.append("  영문 점검    %s (%s)" % (영문점검["판정"], 영문점검["까닭"]))
+            for x in 영문점검.get("보기") or []:
+                L.append("    %s" % x)
         except Exception as _en_exc:  # noqa: BLE001
             L.append("  영문 변환    경고 (%s)" % _en_exc)
+            영문점검 = collections.OrderedDict([("판정", "확인 못 함"), ("까닭", "영문 변환 오류: %s" % _en_exc)])
+            L.append("  영문 점검    확인 못 함 (영문 변환 오류)")
     with open(낼곳, "rb") as f:
         책해시 = _해시(f.read())
     결 = collections.OrderedDict([
@@ -887,8 +897,34 @@ def 마감(워크북, 가정경로, 낼곳=None, 지도곳=None, 재계산="자�
         ("엔진", 엔진값), ("도구점검", {k: {"판정": v[0], "글": v[1]} for k, v in 도구.items()}),
         ("모델점검", 점검결과), ("접은줄", {"미사용": 접을, "해당없음": 해당없음}),
         ("미완목록", [{"갈래": a, "번호": b, "이름": c, "글": d} for a, b, c, d in 미완]),
+        ("영문점검", 영문점검),
         ("초", round(time.time() - 시작, 1))])
     return 결, L, (통과 if 판정 == "마감" else 발견)
+
+
+def 영문점검기록(res):
+    """export_en_workbook 자체 점검 결과(dict)를 마감 기록 「영문점검」 꼴로.
+    판정  통과 · 미통과(남은 한글 · 표와 다른 번역 · 이름 · 속성 한글 · 끊긴 링크 · 재계산 값 다름) ·
+          확인 못 함(점검 결과 없음, 또는 다른 것은 깨끗한데 재계산 대조를 못 함)
+    보기  걸린 칸 앞 12줄(영어. 칸 주소와 남은 글)"""
+    if not isinstance(res, dict):
+        return collections.OrderedDict([("판정", "확인 못 함"), ("까닭", "자체 점검 결과가 없다")])
+    셈 = collections.OrderedDict([("남은한글", len(res.get("korean_cells") or [])), ("표와다른번역", len(res.get("mistranslated") or [])),
+                                ("이름속성한글", len(res.get("korean_other") or [])), ("끊긴링크", len(res.get("broken_links") or []))])
+    재 = res.get("recalc") or {}
+    재글 = {"same": "같음", "different": "다름 %d칸" % (재.get("cells_differing") or 0)}.get(재.get("status"), "못 함(%s)" % 재.get("reason"))
+    걸림 = any(셈.values()) or 재.get("status") == "different"
+    판정 = "통과" if res.get("ok") else ("미통과" if 걸림 else "확인 못 함")
+    까닭 = "남은 한글 %d칸 · 표와 다른 번역 %d칸 · 이름 · 속성 한글 %d · 끊긴 링크 %d · 재계산 대조 %s" % (
+        셈["남은한글"], 셈["표와다른번역"], 셈["이름속성한글"], 셈["끊긴링크"], 재글)
+    보기 = []
+    if 판정 != "통과":
+        for k in ("korean_cells", "mistranslated", "korean_other", "broken_links"):
+            보기 += ["%s" % x for x in res.get(k) or []]
+        보기 += ["%s" % x for x in 재.get("shown") or []]
+        보기 = 보기[:12]
+    return collections.OrderedDict([("판정", 판정), ("까닭", 까닭), ("셈", 셈), ("재계산", 재.get("status")), ("보기", 보기),
+                                    ("결과", {k: res.get(k) for k in ("korean_cells", "mistranslated", "korean_other", "broken_links", "notes")})])
 
 
 def _사유옮긴것(가정):

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import glob
 import io
 import json
 import os
@@ -1115,6 +1116,57 @@ def 부분기간자리검사(m, raw표):
     return 낸
 
 
+def _iso날(v):
+    """「YYYY-MM-DD」 · 「YYYYMMDD」 로 시작하는 글은 YYYY-MM-DD 로 돌려주고, 아니면 None."""
+    t = ("%s" % (v or "")).strip()
+    mo = re.match(r"^(\d{4})-?(\d{2})-?(\d{2})", t)
+    if not mo:
+        return None
+    try:
+        return datetime.date(int(mo.group(1)), int(mo.group(2)), int(mo.group(3))).isoformat()
+    except ValueError:
+        return None
+
+
+def 종가날짜(m, 종):
+    """결론.가격 문장의 종가일(미국시험 2회차 새 결함 7). 평가기준일 T 를 그대로 찍으면 T 가 거래일이 아니거나 장 마감 전이면
+    종가일과 다르다(NKE: T 12-04, 종가는 12-03). 차례: (1) 가정 옆 시세 파일(레터_주가.csv · _raw/종가_*.json)의 T 이하 마지막 행 값이
+    종가와 같으면 그 날 (2) 가정 원천근거 99 둘째 칸(기준일)이 T 이하 날짜면 그 날 (3) T. 시세 파일 마지막 행이 종가와 다르면 알림을 남긴다."""
+    T = _iso날(m.메타.get("평가기준일"))
+    if not T:
+        return m.메타.get("평가기준일")
+    v = 장부._n(종)
+    후 = []
+    d = 장부.주가읽기(os.path.join(m.폴더, "레터_주가.csv"))
+    if d:
+        후.append(("레터_주가.csv", [(r[0], r[1]) for r in d.get("줄") or []]))
+    for p in sorted(glob.glob(os.path.join(m.폴더, "_raw", "종가_*.json"))):
+        try:
+            with io.open(p, encoding="utf-8") as f:
+                j = json.load(f)
+        except Exception:                                    # noqa: BLE001
+            continue
+        후.append((os.path.basename(p), [(_iso날(r[0]), 장부._n(r[1])) for r in (j or {}).get("rows") or []
+                                        if isinstance(r, (list, tuple)) and len(r) >= 2]))
+    다름 = []
+    for 이름_, 줄 in 후:
+        행 = [(날, 값) for 날, 값 in 줄 if 날 and 값 is not None and 날 <= T]
+        if not 행 or v is None:
+            continue
+        날, 값 = max(행)
+        if abs(값 - v) <= 1e-9 * max(1.0, abs(v)):
+            return 날
+        다름.append("%s %s 종가 %s" % (이름_, 날, 값))
+    if 다름:
+        m.알림.append("결론.가격: 평가기준일 종가 %s 이(가) 시세 파일의 평가기준일 이하 마지막 행(%s)과 다릅니다. 종가일은 가정 근거 날짜나 평가기준일로 적었습니다"
+                     % (종, " · ".join(다름)))
+    근 = ((m.가정.get("원천근거") or {}).get("99")) if isinstance(m.가정.get("원천근거"), dict) else None
+    근날 = _iso날(근[1]) if isinstance(근, list) and len(근) > 1 else None
+    if 근날 and 근날 <= T:
+        return 근날
+    return T
+
+
 def _결론(m):
     줄 = []
     틀림 = (m.가정.get("Narrative") or {}).get("틀림") if isinstance((m.가정.get("Narrative") or {}).get("틀림"), dict) else {}
@@ -1128,7 +1180,7 @@ def _결론(m):
     비, 기, 낙 = (m.값("R:%s:요약:주당가치" % s) for s in 시나리오들)
     if 장부._n(종) and None not in (비, 기, 낙):
         자 = "가격.위" if 종 > max(비, 낙) else "가격.아래" if 종 < min(비, 낙) else "가격.안높" if 종 >= 기 else "가격.안낮"
-        문.append(m.문장(m.채움(자, 날짜=이름(날짜말(m.메타.get("평가기준일"), m.언어))), "결론.가격"))
+        문.append(m.문장(m.채움(자, 날짜=이름(날짜말(종가날짜(m, 종), m.언어))), "결론.가격"))
         표4 = 장부.표4줄들(m.원.get("민"))
         닿 = []
         for i, r in enumerate(표4):

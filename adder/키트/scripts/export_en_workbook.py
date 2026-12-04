@@ -342,6 +342,204 @@ INTERIM_ITEMS = {
     "주식수 증가(발행 · 전환 · 행사 · 자기주식 처분)": "Increase in shares (issues, conversions, exercises, treasury share sales)",
 }
 
+# ── text the kit's tools write in Korean (공시채움 ⑥ ⑦, 결합 민감도 · 거친 바퀴 on sheet 14, 동인진단 on sheet 17) ──
+BASIS_EN = {"다른자": "different measure", "다른범위": "different range", "다른정의": "different definition",
+            "엔진자": "engine measure", "모름": "unknown"}
+SEG_VERDICT_EN = [
+    ("맞음(조정 포함)", "ties (with reconciling items)"),
+    ("참고(부문 손익 합 ≠ 연결, 미배분 · 조정)", "reference only (segment profit sum ≠ consolidated: unallocated, reconciling items)"),
+    ("참고(부문 손익 합 ≠ 연결 — 미배분 · 조정)", "reference only (segment profit sum ≠ consolidated: unallocated, reconciling items)"),
+    ("검산 없음", "no check"),
+    ("어긋남", "does not tie"),
+    ("맞음", "ties"),
+]
+
+
+def _split_top(s: str, sep: str) -> list:
+    """`s` split on `sep` outside brackets."""
+    out, depth, i, last = [], 0, 0, 0
+    while i < len(s):
+        ch = s[i]
+        if ch in "([{「":
+            depth += 1
+        elif ch in ")]}」":
+            depth = max(0, depth - 1)
+        elif depth == 0 and s.startswith(sep, i):
+            out.append(s[last:i])
+            i += len(sep)
+            last = i
+            continue
+        i += 1
+    out.append(s[last:])
+    return out
+
+
+def _tr_seg_check(body: str) -> str:
+    """`FY2024A 맞음(조정 포함) · 1Q27A 어긋남` (공시채움 ⑥ segment sum check, one verdict per column)."""
+    parts = []
+    for item in _split_top(body.strip(), " · "):
+        item = item.strip()
+        m = re.match(r"^(\S+)\s+(.+)$", item)
+        col, verdict = (m.group(1), m.group(2)) if m else ("", item)
+        en = None
+        for ko, e in SEG_VERDICT_EN:
+            if verdict == ko:
+                en = e
+                break
+        if en is None:
+            m2 = re.match(r"^맞음\(총 개념 차\s*(?:—|,|:)\s*(\S+)\s+(-?[\d,.]+)\)$", verdict)
+            en = f"ties (difference from the total concept: {m2.group(1)} {m2.group(2)})" if m2 else _TR(verdict)
+        parts.append(f"{col} {en}".strip())
+    return "segment sum check " + "; ".join(parts)
+
+
+def _tr_knob_name(name: str) -> str:
+    """A driver name on sheet 14: a kit label, `A-156 감가상각률`, or `<name> (판단 칸 <node>)`."""
+    name = name.strip()
+    m = re.match(r"^(.*?)\s*\(판단 칸 ([^()]+)\)$", name)
+    if m:
+        node = m.group(2).strip()
+        return f"{_tr_knob_name(m.group(1))} (judgment cell: {NODE_KEY_MAP.get(node, _TR(node))})"
+    m = re.match(r"^(A-\d+)\s+(.+)$", name)
+    if m:
+        return f"{m.group(1)} {_TR(m.group(2))}"
+    return _TR(name)
+
+
+LEFT_OUT_REASONS = [
+    (re.compile(r"^손잡이 없음\. 거친 바퀴가 이 줄을 미는 손잡이를 세우지 못했다$"),
+     "no driver: the rough sweep could not set up a driver that moves this line"),
+    (re.compile(r"^분해 칸\(매출성장 손잡이 하나로 흔든다\)$"), "decomposition cell (moved by the one revenue growth driver)"),
+    (re.compile(r"^범위 양 끝이 같다\(한 점\)$"), "both ends of the range are the same (a single point)"),
+    (re.compile(r"^범위 양 끝 오프셋을 못 셌다$"), "the offsets of the range ends could not be computed"),
+    (re.compile(r"^범위가 한 점\(한 해 값이거나 표본이 최소 창 미만\)$"),
+     "the range is a single point (one year's value, or a sample below the minimum window)"),
+    (re.compile(r"^범위의 기저 모름$"), "basis of the range unknown"),
+    (re.compile(r"^까닭 미기재$"), "reason not recorded"),
+    (re.compile(r"^순위 밖\(까닭 미기재: 척도 · 기저 오류 · 정의 다름 가운데 하나\)$"),
+     "out of ranking (reason not recorded: scale, basis error or different definition)"),
+    (re.compile(r"^축 아님: (.+)$", re.S), lambda m: "not an axis: " + _TR(m.group(1))),
+]
+
+
+def _tr_left_out_reason(r: str) -> str:
+    """Why a driver was left out of the joint sensitivity (`결합민감도.py`, cut at 100 characters on sheet 14)."""
+    r = r.strip()
+    for rx, rep in LEFT_OUT_REASONS:
+        m = rx.match(r)
+        if m:
+            return rep(m) if callable(rep) else rep
+    m = re.match(r"^뒤의 시나리오 손잡이\((.+)\)가 이 손잡이가 민 줄\s*(.+?)\s*을 보간 값으로 덮어쓴다(.*)$", r, re.S)
+    if m:
+        tail = m.group(3)
+        rest = ("; the distribution does not move" if tail.startswith("(분포를 움직이지 않는다)")
+                else "; lines it does not overwrite still move value (detail not translated)" if tail.strip(" .") else "")
+        cut = "" if "결합에서 뺐다" in tail else " (text cut short)"
+        names = ", ".join(_TR(x.strip()) for x in re.split(r"\s*·\s*", m.group(1)))
+        return (f"a later scenario driver ({names}) overwrites line {m.group(2).replace(' · ', ', ')} that this driver moves "
+                f"with interpolated values{rest}; left out of the joint run{cut}")
+    m = re.match(r"^순위 밖, (척도 오류|기저 오류|정의 다름|자 불일치): (.*)$", r, re.S)
+    if m:
+        kind = {"척도 오류": "scale error", "기저 오류": "basis error", "정의 다름": "different definition",
+                "자 불일치": "measure mismatch"}[m.group(1)]
+        body = m.group(2)
+        mb = re.match(r"^범위의 기저 「([^」]+)」가 엔진이 이 칸을 읽는 자\(엔진자\)가 아니다(.*)$", body, re.S)
+        if mb:
+            b = mb.group(1)
+            more = " (detail not translated)" if mb.group(2).strip() else ""
+            return (f'out of ranking, {kind}: the range basis "{BASIS_EN.get(b, b)}" is not the measure the engine reads '
+                    f"for this cell{more}")
+        ms = re.match(r"^범위의 척도 「([^」]+)」가 가정 칸의 척도 「([^」]+)」와 다르다(.*)$", body, re.S)
+        if ms:
+            return (f'out of ranking, {kind}: the range scale "{_TR(ms.group(1))}" differs from the assumption cell scale '
+                    f'"{_TR(ms.group(2))}"' + (" (detail not translated)" if ms.group(3).strip() else ""))
+        en = _TR(body)
+        return f"out of ranking, {kind}" + (": " + en if not KO_RE.search(en) else " (detail not translated)")
+    return _TR(r)
+
+
+def _tr_left_out(s: str):
+    """14. Sensitivity, drivers left out of the joint run: `이름(까닭, 홀로 p%) / …` (설계시트 `_결합뺀글`). None if `s`
+    does not have that form."""
+    items = []
+    for item in _split_top(s, " / "):
+        item = item.strip()
+        if not item.endswith(")"):
+            return None
+        # the reason is cut at 100 characters, so its brackets may not close: try each `(` outside brackets in the
+        # name, last first, and keep the first split whose reason the tables know
+        opens, depth = [], 0
+        for i, ch in enumerate(item[:-1]):
+            if ch == "(":
+                if depth == 0 and i > 0:
+                    opens.append(i)
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+        if not opens:
+            return None
+        best = None
+        for i in reversed(opens):
+            m = re.match(r"^(.*?)(?:, 홀로 (-?[\d.]+)%)?$", item[i + 1:-1], re.S)
+            reason_en = _tr_left_out_reason(m.group(1))
+            cand = (item[:i], reason_en, m.group(2))
+            if best is None:
+                best = cand
+            if not KO_RE.search(reason_en):
+                best = cand
+                break
+        name, reason_en, alone = best
+        items.append(f"{_tr_knob_name(name)} ({reason_en}" + (f", {alone}% alone)" if alone else ")"))
+    return " / ".join(items)
+
+
+def _repl_dep_source(m):
+    """동인진단 156 range source: `가정 원천 (579 - 78) ÷ (기초(17 + 19) + 80 ÷ 2). FY… x% · FY… y%, <reason>`."""
+    obs = "; ".join(x.strip() for x in re.split(r"\s*·\s*", m.group(6)))
+    tail = m.group(7).strip()
+    tail_en = (" " + _TR(tail)) if tail else ""
+    reason = m.group(8).strip()
+    reason_en = _TR(reason)
+    return (f"Assumptions source ({m.group(1)} - {m.group(2)}) ÷ (opening ({m.group(3)} + {m.group(4)}) + {m.group(5)} ÷ 2). "
+            f"{obs}{tail_en}. {reason_en}")
+
+
+EARLY_REGEXES = [
+    # 13. Source_financials, 공시채움 ⑦ (사이자본거래): `[공시] 배당 지급 현금: SEC <acc> · 사이자본거래.py · 공시채움.py`
+    (re.compile(r"^\[공시\]\s*(.+?)\s*(?:—|:|,)\s*((?:SEC|DART) \S+(?:\s*·\s*(?:SEC|DART) \S+)*)\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
+     lambda m: f"[Filing] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: {m.group(2).replace(' · ', '; ')}; {m.group(3)}; {m.group(4)}"),
+    (re.compile(r"확인완료\(원문 표\)"), "confirmed (filing table)"),
+    (re.compile(r"확인 필요 (?:—|,|:) 보상 지급 처분"), "needs review: treasury shares disposed of as compensation"),
+    (re.compile(r"확인 필요 (?:—|,|:) 사채가 주식으로"), "needs review: bonds converted into shares"),
+    (re.compile(r"지급 예정일 미기재\(배당기준일로 판정\)"), "payment date not stated (judged by the record date)"),
+    (re.compile(r"원문 표 (\d+)건"), lambda m: f"{m.group(1)} event{'s' if m.group(1) != '1' else ''} read from filing tables"),
+    (re.compile(r"(?<=\S) · 일부 확인 불가 (?:—|,|:) "), "; partly unverifiable: "),
+    (re.compile(r"(?<=\S) · 확인 필요 (?:—|,|:) "), "; needs review: "),
+    # 13. Source_financials, 공시채움 ⑥ (segment revenue): first and third evidence cells
+    (re.compile(r"\[공시\]\s*(.+?)\s+XBRL 부문 차원 사실\s+(.+?)\s*·\s*부문 = (.+?):\s*(\S+\.py)"),
+     lambda m: (f"[Filing] {m.group(1).replace(' · ', ', ')} XBRL segment-dimension facts {m.group(2).replace(' · ', ', ')}; "
+                f"segment = {m.group(3)}: {m.group(4)}")),
+    (re.compile(r"\[공시\]\s*(.+?)\s+원문 표\s+(.+?)\s*·\s*부문 = (.+?):\s*(\S+\.py)"),
+     lambda m: (f"[Filing] {_TR(m.group(1).replace(' · ', ', '))} filing table {m.group(2).replace(' · ', ', ')}; "
+                f"segment = {_TR(m.group(3))}: {m.group(4)}")),
+    (re.compile(r"미감사 중간\(분기 보고서\)"), "unaudited interim (quarterly report)"),
+    (re.compile(r"감사\(연차 보고서\)"), "audited (annual report)"),
+    (re.compile(r"국내 원문 표\(([^)]*)\)"), r"domestic filing table (\1)"),
+    (re.compile(r"부문 합 검산 (.+)$"), lambda m: _tr_seg_check(m.group(1))),
+    # 14. Sensitivity, declared range and the range that does not contain the current value (설계시트, 거친바퀴)
+    (re.compile(r"^비관\s+(\S+)\s*~\s*낙관\s+(\S+?)\((A-\d+)(?: 외 (\d+)줄)?\)$"),
+     lambda m: f"Bear {m.group(1)} to Bull {m.group(2)} ({m.group(3)}" + (f" +{m.group(4)} rows)" if m.group(4) else ")")),
+    (re.compile(r"^비관 ~ 낙관 시나리오 값$"), "Bear to bull scenario values"),
+    (re.compile(r"^(.+?)\s*·\s*지금(\(예측 열 평균\))?\s*(-?[\d.]+%)\s*대비\s*([+-]?[\d.]+)%p\s*~\s*([+-]?[\d.]+)%p\(범위가 지금 값을 감싸지 않음\)$"),
+     lambda m: (f"{_TR(m.group(1))}; current value{' (forecast-column average)' if m.group(2) else ''} {m.group(3)}, range "
+                f"{m.group(4)} pp to {m.group(5)} pp from it (the range does not contain the current value)")),
+    # 17. Driver_map_and_evidence, 156 range source (동인진단)
+    (re.compile(r"^가정 원천 \((\d+) - (\d+)\) ÷ \(기초\((\d+) \+ (\d+)\) \+ (\d+) ÷ 2\)\.\s*"
+                r"((?:\S+ -?[\d.]+%)(?:\s*·\s*\S+ -?[\d.]+%)*)(.*?)[,.]\s*(156 은 관측 상각률을 넣는다.*)$", re.S),
+     _repl_dep_source),
+]
+STRUCTURED_REGEXES = EARLY_REGEXES + STRUCTURED_REGEXES
+
 # The kit's generated text dropped the em-dash separator (`A — B` became `A, B`); accept both in the patterns above.
 STRUCTURED_REGEXES = [
     (re.compile(rx.pattern.replace(r"\s*[—:-]\s*", r"\s*(?:[—:-]|,)\s*"), rx.flags), rep)
@@ -709,6 +907,26 @@ def clean_units_and_punct(s: str) -> str:
     return s
 
 
+_DRV_PAIRS: list = []
+
+
+def _driver_sentences() -> list:
+    """[(Korean, English)] whole sentences of the kit's driver text frames (`templates/<lang>/동인글.json`: 지도, 설계,
+    진단) that have no placeholders, longest first. The kit's tools write these sentences in Korean (동인진단 `까닭`)."""
+    if not _DRV_PAIRS:
+        tdir = os.path.join(os.path.dirname(HERE), "templates")
+        ko, en = (_read_json(os.path.join(tdir, lang, "동인글.json")) or {} for lang in ("ko", "en"))
+        pairs = {}
+        for sec in ("지도", "설계", "진단"):
+            for k, v in ((ko.get(sec) or {}) if isinstance(ko.get(sec), dict) else {}).items():
+                e = (en.get(sec) or {}).get(k) if isinstance(en.get(sec), dict) else None
+                if (isinstance(v, str) and isinstance(e, str) and len(v) >= 10 and "{" not in v and "{" not in e
+                        and KO_RE.search(v) and not KO_RE.search(e)):
+                    pairs[v] = e
+        _DRV_PAIRS.extend(sorted(pairs.items(), key=lambda kv: -len(kv[0])) or [("", "")])
+    return [p for p in _DRV_PAIRS if p[0]]
+
+
 def translate_text(s: str, B: dict) -> str:
     if s in B["values"]:
         return B["values"][s]
@@ -755,6 +973,14 @@ def translate_text(s: str, B: dict) -> str:
         if not KO_RE.search(joined):
             return joined
 
+    for ko_s, en_s in _driver_sentences():
+        if s == ko_s:
+            return en_s
+    if re.search(r", 홀로 -?[\d.]+%\)", s):
+        left_out = _tr_left_out(s)
+        if left_out is not None:
+            return left_out
+
     # Run structured multi-clause regexes BEFORE generic suffix stripping (so `[도구] ... 변동률` isn't split by ` 변동률`)
     if KO_RE.search(s):
         out = s
@@ -782,6 +1008,9 @@ def translate_text(s: str, B: dict) -> str:
         for rx, rep in STRUCTURED_REGEXES:
             out = rx.sub(rep, out)
         if KO_RE.search(out):
+            for ko_s, en_s in _driver_sentences():
+                if ko_s in out:
+                    out = out.replace(ko_s, en_s)
             for ko_tok, en_tok in DYNAMIC_SUBS:
                 if ko_tok in out:
                     out = out.replace(ko_tok, en_tok)
@@ -1018,6 +1247,10 @@ class Translator:
             patch = B["fx_cells"][where]
             if patch["찾기"] in f:
                 f = f.replace(patch["찾기"], patch["바꾸기"])
+        # A string constant whose English depends on its neighbours in the formula (`"…비관의 "&TEXT(x)&"배"`). Translated
+        # here as a phrase, so the bare constant (`배`, the unit cell `x`) keeps its own table entry.
+        for rx, rep in B.get("fx_phrases") or ():
+            f = re.sub(rx, rep, f)
         f = replace_sheet_refs(f, B["sheets"])
         f = self._fix_left(f)
 
@@ -1437,9 +1670,25 @@ def _compare_recalc(ko_path: str, en_path: str, limit: int = 40) -> dict:
     return {"cells_differing": n, "shown": diffs, "checks_sheet_cells_differing_shown": in_checks}
 
 
-def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check: bool = True, notes=()) -> dict:
+def table_translation(text, B: dict | None):
+    """The kit table's English for a whole Korean cell text (values, units, cells, kit labels), or None."""
+    if B is None or not isinstance(text, str) or text.startswith("=") or not KO_RE.search(text):
+        return None
+    for key in ("values", "units", "cells", "kit_labels"):
+        hit = (B.get(key) or {}).get(text)
+        if isinstance(hit, str):
+            return hit
+    return None
+
+
+def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check: bool = True, notes=(),
+               B: dict | None = None, coupled=frozenset()) -> dict:
     """What the user receives, checked after the export:
     korean_cells    text or formula cells with Korean characters that are not the author's own words (must be 0)
+    mistranslated   text cells whose Korean source has an entry in the kit tables (values, units, cells, kit labels)
+                    but whose English is something else (must be 0). A formula fragment that wins over the table
+                    (`배` as a unit becoming `x the bear value`) shows here. Cells a formula reads with LEFT or
+                    SEARCH (`coupled`, {(Korean sheet name, coordinate)}) are left out: their text follows the formula.
     kept_author     cells kept in Korean because they carry text the author wrote in the assumptions file (listed)
     kept_template_guidance  cells that still carry the Korean guidance of the kit's assumption template (listed)
     kept_quoted_source      cells whose only Korean is quoted from a Korean source document (「…」, a filing title)
@@ -1450,9 +1699,18 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
     wb = openpyxl.load_workbook(dst_path)
     src = openpyxl.load_workbook(src_copy)
     names = set(wb.sheetnames)
-    ko_cells, kept, kept_tpl, kept_quote, other, broken = [], [], [], [], [], []
+    ko_cells, kept, kept_tpl, kept_quote, other, broken, wrong = [], [], [], [], [], [], []
     for idx, ws in enumerate(wb.worksheets):
         sws = src.worksheets[idx] if idx < len(src.worksheets) else None
+        if sws is not None and B is not None:
+            for row in sws.iter_rows():
+                for c in row:
+                    want = table_translation(c.value, B)
+                    if want is None or (sws.title, c.coordinate) in coupled:
+                        continue
+                    got = ws[c.coordinate].value
+                    if isinstance(got, str) and got != want:
+                        wrong.append(f"'{ws.title}'!{c.coordinate}: {c.value!r} became {got[:60]!r}, the kit table says {want!r}")
         if KO_RE.search(ws.title):
             other.append(f"sheet name {ws.title!r}")
         for row in ws.iter_rows():
@@ -1505,7 +1763,7 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
                 other.append(f"custom property {p.name!r}")
     except AttributeError:
         pass
-    res = {"korean_cells": ko_cells, "kept_author": kept, "kept_template_guidance": kept_tpl, "kept_quoted_source": kept_quote,
+    res = {"korean_cells": ko_cells, "mistranslated": wrong, "kept_author": kept, "kept_template_guidance": kept_tpl, "kept_quoted_source": kept_quote,
            "korean_other": other, "broken_links": broken,
            "notes": list(notes)}
     if recalc_check:
@@ -1522,7 +1780,7 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
             shutil.rmtree(tmp, ignore_errors=True)
     else:
         res["recalc"] = {"status": "skipped", "reason": "not requested"}
-    res["ok"] = not (ko_cells or other or broken) and res["recalc"].get("status") == "same"
+    res["ok"] = not (ko_cells or wrong or other or broken) and res["recalc"].get("status") == "same"
     return res
 
 
@@ -1534,6 +1792,11 @@ def format_check(res: dict, limit: int = 25) -> list:
     L += ["    " + x for x in res["korean_cells"][:limit]]
     if len(res["korean_cells"]) > limit:
         L.append("    ... %d more" % (len(res["korean_cells"]) - limit))
+    wrong = res.get("mistranslated") or []
+    L.append("  Cells that differ from the kit table: %d" % len(wrong))
+    L += ["    " + x for x in wrong[:limit]]
+    if len(wrong) > limit:
+        L.append("    ... %d more" % (len(wrong) - limit))
     if res["kept_author"]:
         L.append("  Kept in Korean (text the author wrote in the assumptions file): %d cells" % len(res["kept_author"]))
         L.append("    " + ", ".join(res["kept_author"][:limit]) + (" ..." if len(res["kept_author"]) > limit else ""))
@@ -1710,7 +1973,8 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
         if summary_note:
             notes.append("0. Summary: " + summary_note)
         if check:
-            res = self_check(src_copy, dst_path, author, recalc_check=True, notes=notes)
+            coupled = frozenset(T.left_at) | frozenset(T.search_at)
+            res = self_check(src_copy, dst_path, author, recalc_check=True, notes=notes, B=B, coupled=coupled)
         else:
             res = None
         rem_ko = 0
@@ -1766,7 +2030,8 @@ def main(argv=None) -> int:
             json.dump(res, f, ensure_ascii=False, indent=1)
     if res["ok"]:
         return 0
-    if not (res["korean_cells"] or res["korean_other"] or res["broken_links"]) and res["recalc"].get("status") == "skipped":
+    if not (res["korean_cells"] or res.get("mistranslated") or res["korean_other"] or res["broken_links"]) \
+            and res["recalc"].get("status") == "skipped":
         return 2        # nothing wrong found, but the recalculation parity could not be checked
     return 1
 
