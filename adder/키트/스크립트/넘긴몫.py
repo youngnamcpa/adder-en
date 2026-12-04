@@ -46,6 +46,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -1182,9 +1183,12 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
                 # 판정 16회차 O16-1. 엔진이 소비처를 읽지 않는 행(9번 회전일수)은 소비처로 닫지 않는다. 엔진이 읽는 갈래와 다른 분류를 적으면
                 # 스위치 줄처럼 「적은 분류가 엔진에 닿지 않는다」 를 싣고 어떤 사유로도 닫지 않는다(`엔진안닿음`)
                 # 판정 17회차. 「적은 분류가 엔진에 닿지 않는다」 글은 `엔진안닿음:<행>` 줄 하나에만 싣는다(같은 묶음 13번 행). 이 줄은 가리키기만 한다
-                if v.startswith(분류어) and not v.startswith(안읽분):
+                # 고침 32회. 분류 이름과 정확히 같은 글만 엔진안닿음 줄로, 정확히 같지 않은 글은 `분류칸글:<행>` 줄로 가리킨다
+                if v and _분류칸행(번) and not _분류칸정확(v):
+                    안닿음 = "(소비처에 적은 글 「%s」 는 줄 분류칸글:%s 에서 다룬다) " % (v[:30], 번)
+                elif _분류칸정확(v) and v != 안읽분:
                     안닿음 = "(소비처에 적은 분류 「%s」 는 줄 엔진안닿음:%s 에서 다룬다) " % (v[:30], 번)
-            elif v.startswith(분류어) and v != (q.get("기본") or ""):
+            elif _분류칸정확(v) and v != (q.get("기본") or ""):
                 닫 = "소비처 「%s」" % v[:30]
             칸 = ("소비처", 번)
         else:
@@ -1207,11 +1211,16 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
             길=240 + len(안닿음) + len(엔머) + len(보글), 칸나눔=칸셈.get(칸, 0) > 1)
         if 안y:
             줄[-1]["엔진안읽음"] = _안읽거절글(번, q.get("이름"), 안y, 안읽분, 기간=안기)
-            if 안닿음:
+            if 안닿음 and "분류칸글:" in 안닿음:
+                줄[-1]["엔진안닿음"] = ("13번 %s 가정 `소비처.%s` 의 글 「%s」%s 분류 이름과 정확히 같지 않다(줄 분류칸글:%s). 사유로는 닫지 않습니다. "
+                                    "칸에 분류 이름 하나만 적고 다시 돌린다" % (번, 번, v[:30], _조사(v[:30], "이", "가"), 번))
+            elif 안닿음:
                 줄[-1]["엔진안닿음"] = _안읽거절글(번, q.get("이름"), 안y, 안읽분, 적=v[:30], 기간=안기)
     _옛공유형제(줄[처음:])
     # ── 판정 17회차 O17-1 · D17-1 · 한섬 C · J17-5. 엔진이 소비처를 읽지 않는 행은 원천 물음 줄이 없어도 가정 소비처를 돈다
     줄.extend(_엔진안닿음줄(가정, 조립, 안읽분))
+    # 고침 32회(판정 18회차 H18-1). 가정 소비처 칸 글이 분류 이름과 정확히 같지 않으면 `분류칸글:<행>` 줄
+    줄.extend(_분류칸글줄(가정, 안읽분))
     _안읽후보표지(줄, 조립, 안읽표)
 
     # ── 투자능력 공급자금융 물음(판정7 H7-2). 원천 조립이 약정 표를 못 찾아 물음을 내지 않은 회차에서 투자능력만 약정을 읽고 물었다.
@@ -1477,7 +1486,7 @@ def _내용없음(s, 설, x, 수가림=False):
     풍부 = _설정수(설, "풍부사실최소", 3)
     까닭됨 = 까닭 and len(사실) >= 최소
     if _꼴있음(s, 설.get("미루기꼴")) and not 까닭됨:
-        return ("사유가 예정 · 미루기 · 미확정 꼴(판단값 `넘긴몫사유.미루기꼴`, 예: 예정 · 나중에 · 가닥 · 확정은 회의 뒤)입니다. 지금 그 값을 무엇으로 "
+        return ("사유가 예정 · 미루기 · 미확정 · 검토만 말한 꼴(판단값 `넘긴몫사유.미루기꼴`, 예: 예정 · 나중에 · 가닥 · 확정은 회의 뒤 · 확인 중 · 검토 후 유지)입니다. 지금 그 값을 무엇으로 "
                 "두었는지 적고, 아직 정하지 않았으면 줄을 열어 둡니다")
     if x is not None and x.get("종류") == "원천 물음" and _분류줄(x, 설) and _꼴있음(s, 설.get("값수준빈말꼴")) and not 까닭됨:
         # 판정 15회차 K15-2. 분류를 묻는 행에서 「값 수준으로 · 0.4% 수준으로」 는 분류를 말하지 않는다
@@ -1903,7 +1912,7 @@ def 닫음까닭(사유, 설, x, 확인=None, 장부=False):
     고침 31회(판정 17회차 B1 · B2 · B3). 구조 줄(`_구조대상`: 분류 · 스위치 · 가정 키 숫자 · 원가 줄 대응)은 확인 값(`확인`)이 지금 가정 값과 같고
     까닭 글이 빈말 · 미루기가 아닐 때만 닫는다(`확인닫음까닭`). 그 밖의 줄은 종전 길이되 숫자 결정은 결정으로 세지 않는다(수가림)."""
     구, _경, 갈 = 확인닫음까닭(사유, 설, x, 확인, 장부)
-    if 갈 is True or 구:
+    if 갈 is True or 갈 == "못세움" or 구:              # 고침 32회. 못세움 줄도 구조 줄처럼 확인(그대로)으로만 닫는다
         return 구
     # 구조 줄이 아닌 줄: 분류 결정 대조 대상이 아니고(`_확인대상` 밖) 숫자 결정도 결정으로 세지 않는다. 까닭 · 사실 길만 본다
     return 사유빈약(사유, 설, x, 수가림=True) if 사유검사할줄(x, 설) else None
@@ -1967,23 +1976,28 @@ def _확인대상(설, x, s=None):
     # 결정 대조 대상 줄: 뿌리가 13번 행 하나뿐이고(가정 번호 · 손잡이 뿌리가 없음) 가정 소비처에 분류를 적은 줄
     if len(행) == 1 and len(x.get("뿌리") or []) == 1 and 적은(행[0]):
         return {"행": [(행[0], 적은(행[0]), "가정 `소비처.%s`" % 행[0])], "스위치": None}
-    if s is None:
-        return None
-    # 그 밖의 미결 줄도 사유가 분류 이름(별칭 포함)을 적으면 분류 결정을 말한 것이다. 그 분류를 거는 행(뿌리가 13번 행 하나뿐인 줄은 그 행,
-    # 아니면 사유가 적은 「13번 n」)의 지금 값과 견준다. 지금 값이 비면 사유로 닫지 않는다(가정에 적어야 엔진이 읽는다)
-    대상 = 행 if (len(행) == 1 and len(x.get("뿌리") or []) == 1) else list(dict.fromkeys(re.findall(r"13번\s*0*(\d+)", s)))
-    if not 대상:
-        return None
-    t = _붙임(s)
-    for nm in _행이름들(x, list(dict.fromkeys(행 + 대상)), 설):
-        t = t.replace(nm, "·")
-    if not any(w in t for w in _확인이름표(설, 결정대조설정())):
-        return None
-    낸 = [(n,) + 지금값(n) for n in 대상]
-    # 엔진이 모형으로 굴려 기본을 이 자리에서 모르는 행(고정 줄도 분류자유 줄도 아님)이 있으면 이 길로 견주지 않는다
-    if any(not v and not _엔진분류자유(n) for n, v, _w in 낸):
-        return None
-    return {"행": 낸, "스위치": None}
+    # 고침 32회(판정 18회차 E-묶임 · 제일기획 N18-2 · 코웨이 N2). 줄 종류는 줄 자신(출처 · 뿌리 · 줄 글)으로 정한다. 사유 글이 분류 이름이나
+    # 「13번 n」 을 적어도 줄 종류를 바꾸지 않는다(숫자 줄 근거.190 의 까닭에 「13번 43 … 운전자본」 을 쓰면 분류 줄로 바뀌어 숫자를 견주지 않던 틈).
+    # 뿌리가 13번 행뿐인 줄은 출처를 가리지 않고 그 행들의 분류에 묶는다(가정 번호 뿌리가 있으면 숫자 줄). 분류를 묻는 출처
+    # (판단값 `넘긴몫묶임.분류출처`)인데 뿌리에 13번 행이 없으면 결정 칸을 못 세운 줄로 둔다(㉑ 줄 R-22 를 「13번 43 … 이자부부채」 글로 닫던 틈)
+    묶 = 묶임설정()
+    분출 = any(isinstance(w, str) and w and ("%s" % (x.get("출처") or "")).startswith(w) for w in 묶.get("분류출처") or [])
+    if not 행 and 분출 and not x.get("뿌리"):
+        return {"행": [], "스위치": None, "못세움": "분류를 묻는 줄인데 뿌리에 13번 행이 없어 어느 행 분류인지 못 세움", "칸": ["소비처.<행 번호>"]}
+    if 행 and len(행) == len(x.get("뿌리") or []):
+        상한 = 묶.get("분류행상한") if isinstance(묶.get("분류행상한"), int) and not isinstance(묶.get("분류행상한"), bool) else 12
+        낸 = [(n,) + 지금값(n) for n in 행]
+        모름 = [n for n, v, _w in 낸 if not v and not _엔진분류자유(n)]
+        if not 분출 and (모름 or len(행) > 상한):
+            return None                                  # 분류를 묻는 출처가 아닌 줄은 분류를 아는 13번 행에만 묶는다(동인원천 538 같은 모형 행은 그대로)
+        if len(행) > 상한:
+            return {"행": [], "스위치": None, "못세움": "분류를 묻는 13번 행이 %d개로 판단값 `넘긴몫묶임.분류행상한` %d 을 넘음" % (len(행), 상한),
+                    "칸": ["소비처.%s" % n for n in 행]}
+        if 모름:
+            return {"행": [], "스위치": None, "못세움": "13번 %s 의 지금 분류를 이 자리에서 모름(엔진이 모형으로 굴리는 행)" % " · ".join(모름),
+                    "칸": ["소비처.%s" % n for n in 행]}
+        return {"행": 낸, "스위치": None}
+    return None
 
 
 def _엔진기본분류(n):
@@ -2089,13 +2103,13 @@ def _확인꼴까닭(s, 설, x):
     if not 대 or 대.get("확인꼴") is False:
         return None
     t0 = _확인대상(설, x, s)
-    if not t0:
+    if not t0 or t0.get("못세움"):
         return None
     행 = t0["행"]
     스 = t0["스위치"]
     안읽 = sorted(n for n, _v, _w in 행 if n in (_사유재료.get("엔진안읽음") or set()))
     if 안읽:
-        return ("13번 %s 는 엔진이 가정 소비처를 읽지 않는 행입니다. 사유로 닫지 않습니다. 원천 물음 줄 글의 길을 따릅니다" % " · ".join(안읽))
+        return ("13번 %s %s 엔진이 가정 소비처를 읽지 않는 행입니다. 사유로 닫지 않습니다. 원천 물음 줄 글의 길을 따릅니다" % (" · ".join(안읽), _은는수(안읽[-1])))
     빈 = [n for n, v, _w in 행 if not v and not 스]
     if 빈:
         return ("이 줄은 분류를 묻는데 13번 %s 는 가정 `소비처` 와 기본 분류가 모두 비어 있습니다. 사유로 닫지 않습니다. 가정 `소비처.%s` 에 분류를 적고 다시 돌린다"
@@ -2315,57 +2329,170 @@ def _숫자대상(x):
     A = list(dict.fromkeys(t[2:].lstrip("0") or "0" for t in 뿌 if re.match(r"^A-\d+$", t)))
     편 = [t for t in 뿌 if re.match(r"^편입 \d+$", t)]
     옛꼴 = bool(re.match(r"^가정 (?:근거|원천근거|WACC근거)$", 출) or any(re.match(r"^(?:A-\d+|편입 \d+|WACC |손잡이 )", t) for t in 뿌))
-    블록 = 칸번 = None
-    m = re.match(r"^가정 (근거|원천근거|WACC근거)$", 출)
-    if m and 번:
-        블록, 칸번 = m.group(1), 번
-    elif 출 == "동인 진단" and 번.isdigit():
-        블록, 칸번 = "근거", "%d" % int(번)
-    elif len(A) == 1:
-        블록, 칸번 = "근거", A[0]
-    elif len(A) > 1:
-        return {"갈래": "못세움", "까닭": "뿌리에 가정 번호가 둘 이상(%s)이라 한 칸으로 못 세움" % " · ".join("A-%s" % a for a in A)}
-    elif 편:
+    칸들 = _뿌리칸들(x)
+    키조 = _숫자키(x)
+    if not 키조:
+        return {"갈래": "못세움", "까닭": "줄이 가리키는 가정 칸을 못 세움(가정 번호 뿌리 없음)", "칸": 칸들} if 옛꼴 else None
+    if 키조[0] == "못세움":
+        return {"갈래": "못세움", "까닭": 키조[1], "칸": 칸들}
+    블록, 칸번, 시명 = 키조
+    if 블록 == "관측":
         if isinstance(가.get("관측"), dict) and "구조블록시작연도" in 가["관측"]:
             v = 가["관측"]["구조블록시작연도"]
             값 = [float(v)] if isinstance(v, (int, float)) and not isinstance(v, bool) else []
             return {"갈래": "숫자", "키": "관측.구조블록시작연도", "자리": "가정 `관측.구조블록시작연도`", "값": 값, "비움": not 값}
-        return {"갈래": "못세움", "까닭": "편입 뿌리인데 가정 `관측.구조블록시작연도` 칸이 없음"}
-    elif not 뿌:
-        머 = re.match(r"^\s*([^.(:]{2,30})\.", "%s" % (x.get("글") or ""))
-        n = _줄명세이름().get(_붙임(머.group(1))) if 머 else None
-        if n:
-            블록, 칸번 = "근거", n
-    if not 블록:
-        return {"갈래": "못세움", "까닭": "줄이 가리키는 가정 칸을 못 세움(가정 번호 뿌리 없음)"} if 옛꼴 else None
-    v = _칸값(가, 블록, 칸번)
+        return {"갈래": "못세움", "까닭": "편입 뿌리인데 가정 `관측.구조블록시작연도` 칸이 없음", "칸": ["관측.구조블록시작연도"]}
+    WACC칸 = None
+    if 블록 == "WACC근거":
+        # 고침 32회(코웨이 N1). WACC 는 명명 키다(`WACC.<구간>.베타u`). 3번 줄 번호를 이름으로 읽는다(판단값 `넘긴몫묶임.WACC번호`, 붓기 3번 줄 자리와 같음)
+        v, WACC칸 = _WACC칸값(가, 칸번)
+        if v is None:
+            return {"갈래": "못세움", "까닭": "WACC근거 %s 가 가리키는 가정 `WACC` 칸(판단값 `넘긴몫묶임.WACC번호`)이 없음" % 칸번,
+                    "칸": ["WACC.<구간>.%s" % w for w in (WACC칸 or [])] or 칸들}
+    else:
+        v = _칸값(가, 블록, 칸번)
     곳 = {"근거": "가정 · 시점가정 · 표", "원천근거": "원천", "WACC근거": "WACC"}[블록]
     if v is None and not any(isinstance(가.get(k), dict) and 칸번 in 가[k] for k in 곳.split(" · ")):
-        return {"갈래": "못세움", "까닭": "가정 %s 에 %s 칸이 없음" % (곳, 칸번)}
+        return {"갈래": "못세움", "까닭": "가정 %s 에 %s 칸이 없음" % (곳, 칸번), "칸": 칸들}
     시 = re.match(r"^\s*\[?(비관|기준|낙관)\]?\s*[.:]", "%s" % (x.get("글") or ""))
     if 시 and isinstance(v, dict) and isinstance(v.get(시.group(1)), (dict, list, int, float)):
         v = v[시.group(1)]
     수 = []
+    길 = []           # 고침 32회(대한유화 N18-2 E-집합). 서로 다른 값마다 그 값이 놓인 자리(시나리오 · 열 · 구간 경로)들. 확인 값은 이 차례대로 견준다
 
-    def 훑(o):
+    def 훑(o, 경):
         if isinstance(o, bool):
             return
         if isinstance(o, (int, float)):
-            if not any(abs(o - w) <= 1e-12 * max(1.0, abs(w)) for w in 수):
+            i = next((j for j, w in enumerate(수) if abs(o - w) <= 1e-12 * max(1.0, abs(w))), None)
+            if i is None:
                 수.append(float(o))
+                길.append([경])
+            else:
+                길[i].append(경)
         elif isinstance(o, dict):
-            for w in o.values():
-                훑(w)
+            for k, w in o.items():
+                훑(w, 경 + ("%s" % k,))
         elif isinstance(o, list):
-            for w in o:
-                훑(w)
-    훑(v)
+            for j, w in enumerate(o):
+                훑(w, 경 + ("%d" % j,))
+    훑(v, ())
     상한 = 설.get("값수상한") if isinstance(설.get("값수상한"), int) and not isinstance(설.get("값수상한"), bool) else 3
     키 = "%s.%s" % ({"근거": "근거", "원천근거": "원천근거", "WACC근거": "WACC근거"}[블록], 칸번)
     if len(수) > 상한:
-        return {"갈래": "못세움", "까닭": "%s 의 서로 다른 값이 %d개로 판단값 `넘긴몫확인값.값수상한` %d 을 넘음" % (키, len(수), 상한)}
-    자리 = "가정 `%s.%s`%s" % ({"근거": "가정", "원천근거": "원천", "WACC근거": "WACC"}[블록], 칸번, (" %s" % 시.group(1)) if 시 else "")
-    return {"갈래": "숫자", "키": 키, "자리": 자리, "값": 수, "비움": not 수}
+        return {"갈래": "못세움", "까닭": "%s 의 서로 다른 값이 %d개로 판단값 `넘긴몫확인값.값수상한` %d 을 넘음" % (키, len(수), 상한), "칸": 칸들}
+    if WACC칸:
+        자리 = "가정 `WACC.<구간>.%s`(WACC근거 %s)" % (WACC칸[0], 칸번)
+    else:
+        자리 = "가정 `%s.%s`%s" % ({"근거": "가정", "원천근거": "원천", "WACC근거": "WACC"}[블록], 칸번, (" %s" % 시.group(1)) if 시 else "")
+    return {"갈래": "숫자", "키": 키, "자리": 자리, "값": 수, "비움": not 수, "자리말": _값자리말(길)}
+
+
+def _값자리말(길):
+    """고침 32회(E-집합). 서로 다른 값마다 놓인 자리를 짧은 말로(「예측 열」 · 「TV」 · 「비관 예측 열」 · 「예측기간 · 영구기간」). 값이 하나면 빈 목록."""
+    if len(길) < 2:
+        return []
+    시나 = ("비관", "기준", "낙관")
+    모든시 = {p[0] for ps in 길 for p in ps if p and p[0] in 시나}
+    낸 = []
+    for ps in 길:
+        시 = [w for w in 시나 if any(p and p[0] == w for p in ps)]
+        끝 = [p[-1] for p in ps if p]
+        열 = [p for p in 끝 if p not in 시나]
+        if 열 and all(c == "TV" for c in 열):
+            열말 = "TV"
+        elif 열 and all(re.match(r"^(?:\dH|FY)?\d{2,4}[A-Z]?$", c) for c in 열):
+            열말 = "예측 열"
+        elif 열 and all(c in ("예측기간", "영구기간") or re.match(r"^(?:\dH|FY)?\d{2,4}[A-Z]?$|^TV$", c) for c in 열):
+            열말 = " · ".join(dict.fromkeys(("TV" if c == "TV" else c if c in ("예측기간", "영구기간") else "예측 열") for c in 열))
+        else:
+            열말 = " · ".join(list(dict.fromkeys(열))[:3])
+        시말 = " · ".join(시) if (시 and set(시) != 모든시) else ""
+        if 시말 and 열말 == "예측 열 · TV":
+            열말 = ""                                   # 그 시나리오 열 전부
+        낸.append(" ".join(w for w in (시말, 열말) if w) or "?")
+    return 낸
+
+
+def 묶임설정():
+    """판단값 `넘긴몫묶임`(자체검사문턱.json, 고침 32회)의 값. 없으면 빈 사전."""
+    d = _읽기(설정파일)
+    v = d.get("넘긴몫묶임") if isinstance(d, dict) else None
+    v = v.get("값") if isinstance(v, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def _숫자키(x):
+    """고침 32회. 숫자 손잡이 줄이 가리키는 가정 칸을 줄 칸(출처 · 번호 · 뿌리 · 줄 글 머리)만으로 세운다(가정 값은 읽지 않는다).
+    (블록, 칸 번호, 시나리오 또는 None) · ("관측", "구조블록시작연도", None) · ("못세움", 까닭) · None(숫자 줄 아님).
+    출처가 판단값 `넘긴몫묶임.글출처`(검증 글)인 줄의 가정 번호 뿌리는 다루는 대상일 뿐 결정 칸이 아니다(오뚜기 28e334f307: 「결합 판에 A-092 를 넣을지」)."""
+    출 = "%s" % (x.get("출처") or "")
+    번 = "%s" % (x.get("번호") or "")
+    뿌 = ["%s" % t for t in x.get("뿌리") or []]
+    A = list(dict.fromkeys(t[2:].lstrip("0") or "0" for t in 뿌 if re.match(r"^A-\d+$", t)))
+    편 = [t for t in 뿌 if re.match(r"^편입 \d+$", t)]
+    글 = "%s" % (x.get("글") or "")
+    시 = re.match(r"^\s*\[?(비관|기준|낙관)\]?\s*[.:]", 글)
+    시명 = 시.group(1) if 시 else None
+    m = re.match(r"^가정 (근거|원천근거|WACC근거)$", 출)
+    if m and 번:
+        return m.group(1), 번, 시명
+    if 출 == "동인 진단" and 번.isdigit():
+        return "근거", "%d" % int(번), 시명
+    if (A or 편) and any(isinstance(w, str) and w and 출.startswith(w) for w in 묶임설정().get("글출처") or []):
+        return ("못세움", "검증 글 줄의 가정 번호 뿌리(%s)는 다루는 대상이고 결정 칸이 아님(판단값 `넘긴몫묶임.글출처`)"
+                % " · ".join(["A-%s" % a for a in A] + 편))
+    if len(A) == 1:
+        return "근거", A[0], 시명
+    if len(A) > 1:
+        return ("못세움", "뿌리에 가정 번호가 둘 이상(%s)이라 한 칸으로 못 세움" % " · ".join("A-%s" % a for a in A))
+    if 편:
+        return "관측", "구조블록시작연도", None
+    if not 뿌:
+        # 시나리오 머리(「낙관.」)는 걷고 본다. 걷지 않으면 12번 칸 이름 「낙관」 으로 읽힌다(대한유화 809131fd35 가 근거.199 로 떨어지던 틈)
+        머 = re.match(r"^\s*([^.(:]{2,30})\.", 글[시.end():] if 시 else 글)
+        n = _줄명세이름().get(_붙임(머.group(1))) if 머 else None
+        if n:
+            return "근거", n, 시명
+    return None
+
+
+def _WACC칸값(가, 번):
+    """WACC근거 번호 번이 가리키는 `WACC.<구간>.<이름>` 값들 ({구간: 값}, 이름 목록). 판단값 `넘긴몫묶임.WACC번호` 의 이름 가운데 구간에 든 첫 이름."""
+    이름 = (묶임설정().get("WACC번호") or {}).get("%s" % 번)
+    이름 = [이름] if isinstance(이름, str) else [w for w in (이름 or []) if isinstance(w, str) and w]
+    w = 가.get("WACC") if isinstance(가.get("WACC"), dict) else {}
+    v = {}
+    for 구간 in ("예측기간", "영구기간"):
+        d = w.get(구간) if isinstance(w.get(구간), dict) else {}
+        k = next((n for n in 이름 if n in d), None)
+        if k is not None:
+            v[구간] = d[k]
+    쓴 = [n for n in 이름 if any(isinstance(w.get(g), dict) and n in w[g] for g in ("예측기간", "영구기간"))]
+    return (v or None), (쓴 or 이름)
+
+
+def _뿌리칸들(x):
+    """못세움 줄 안내 글이 보일 가정 칸 후보(뿌리의 가정 번호 · WACC 번호 · 편입 · 13번 행 · 손잡이)."""
+    낸 = []
+    뿌 = ["%s" % t for t in (x or {}).get("뿌리") or []]
+    W = any(re.match(r"^WACC \d+$", t) for t in 뿌)                # WACC 줄의 A-n 뿌리는 3번 줄 번호다(가정 칸 아님)
+    for t in 뿌:
+        m = None if W else re.match(r"^A-0*(\d+)$", t)
+        if m:
+            낸.append("가정.%s" % m.group(1))
+        elif re.match(r"^WACC \d+$", t):
+            n = t.split()[1]
+            이름 = (묶임설정().get("WACC번호") or {}).get(n)
+            이름 = [이름] if isinstance(이름, str) else list(이름 or [])
+            낸.append(("WACC.<구간>.%s" % 이름[0]) if 이름 else "WACC")
+        elif re.match(r"^편입 \d+$", t):
+            낸.append("관측.구조블록시작연도")
+        elif re.match(r"^13번 \d+$", t):
+            낸.append("소비처.%s" % t[4:])
+        elif t.startswith("손잡이 "):
+            낸.append("손잡이 「%s」 가 읽는 칸" % t[4:])
+    return list(dict.fromkeys(낸))
 
 
 def _원가대응대상(x):
@@ -2380,6 +2507,12 @@ def _원가대응대상(x):
     m = re.search(r"분류기 줄 ([\d ·]+?) 의 자리", 글)
     if m:
         return {n: 빠짐 for n in re.findall(r"\d+", m.group(1))}
+    # 고침 32회(오뚜기 E1 2a339b723b). 가정이 선언한 원가 줄에 성격 분류기 줄이 없는 꼴(「선언에만 있는 줄 7 은 성격별 줄이 없어」).
+    # 지금 대응은 「가정 원가 줄 7 은 받는 분류기 줄이 없음」(판단값 `넘긴몫확인값.비움말` 첫 말, 「7=비움」)
+    m = re.search(r"선언에만 있는 줄 ([\d ·]+?) 은 성격별 줄이 없어", 글)
+    if m:
+        빔 = ([w for w in (확인값설정().get("비움말") or []) if isinstance(w, str) and w] or ["비움"])[0]
+        return {n: 빔 for n in re.findall(r"\d+", m.group(1))}
     return None
 
 
@@ -2401,6 +2534,9 @@ def _구조대상(설, x, s=None):
     원 = _원가대응대상(x)
     if 원:
         return {"갈래": "원가대응", "줄": 원}
+    구 = _구조칸대상(x)
+    if 구:
+        return 구
     기행 = _기타계열행(x)
     if 기행 is not None and x.get("상태") in (None, "미결"):
         if not 기행:
@@ -2414,9 +2550,26 @@ def _구조대상(설, x, s=None):
             행.append((n, 적 or 기, ("가정 `소비처.%s`" % n) if 적 else (("기본, 가정 `소비처.%s` 빔" % n) if 기 else "가정 `소비처.%s` 빔" % n)))
         return {"갈래": "분류", "행": 행, "스위치": None}
     t = _확인대상(설, x, s)
+    if t and t.get("못세움"):
+        return {"갈래": "못세움", "까닭": t["못세움"], "칸": t.get("칸") or []}
     if t:
         return {"갈래": "분류", "행": t["행"], "스위치": t["스위치"]}
     return _숫자대상(x)
+
+
+def _구조칸대상(x):
+    """고침 32회(대한유화 809131fd35). 출처가 판단값 `넘긴몫묶임.구조출처` 의 줄은 그 가정 구조 칸(「구조.영구가치.정상화계단」)의 지금 값에 묶는다.
+    {"갈래": "구조", "키": 경로, "자리", "값": 지금 값 또는 None} 또는 None."""
+    출 = "%s" % ((x or {}).get("출처") or "")
+    표 = 묶임설정().get("구조출처")
+    경로 = next((v for k, v in (표.items() if isinstance(표, dict) else []) if isinstance(k, str) and k and 출.startswith(k) and isinstance(v, str) and v), None)
+    if not 경로:
+        return None
+    d = _사유재료.get("가정") if isinstance(_사유재료.get("가정"), dict) else {}
+    for k in 경로.split("."):
+        d = d.get(k) if isinstance(d, dict) else None
+    v = d if isinstance(d, (str, int, float)) and not isinstance(d, bool) else (("%s" % d).lower() if isinstance(d, bool) else None)
+    return {"갈래": "구조", "키": 경로, "자리": "가정 `%s`" % 경로, "값": v}
 
 
 def _확인보기(t):
@@ -2426,6 +2579,8 @@ def _확인보기(t):
         return ", ".join(_수글(v) for v in t["값"]) if t["값"] else (확인값설정().get("비움말") or ["비움"])[0]
     if g == "원가대응":
         return ",".join("%s=%s" % kv for kv in t["줄"].items())
+    if g == "구조":
+        return _수글(t["값"]) if t["값"] is not None else (확인값설정().get("비움말") or ["비움"])[0]
     if t.get("스위치"):
         return "%s" % t["스위치"][1]
     안읽 = _사유재료.get("엔진안읽음") or set()
@@ -2439,11 +2594,18 @@ def _확인보기(t):
 def _지금글(t):
     g = t["갈래"]
     if g == "숫자":
+        말 = t.get("자리말") or []
+        if t["값"] and len(말) == len(t["값"]):          # 고침 32회(E-집합). 값이 여럿이면 자리와 함께 차례대로 보인다
+            return "%s 차례대로 %s" % (t["자리"], ", ".join("%s %s" % (m, _수글(v)) for v, m in zip(t["값"], 말)))
         return "%s %s" % (t["자리"], ", ".join(_수글(v) for v in t["값"]) if t["값"] else "빔")
     if g == "원가대응":
         빠짐 = "%s" % (확인값설정().get("빠짐말") or "빠짐")
-        return "원가 줄 대응 " + " · ".join(("분류기 줄 %s 은 어느 가정 원가 줄에도 들지 않음" % n) if v == 빠짐 else ("분류기 줄 %s 은 가정 원가 줄 %s" % (n, v))
+        빔 = [w for w in (확인값설정().get("비움말") or ["비움"]) if isinstance(w, str)]
+        return "원가 줄 대응 " + " · ".join(("분류기 줄 %s 은 어느 가정 원가 줄에도 들지 않음" % n) if v == 빠짐 else
+                                       ("가정 원가 줄 %s 은 받는 성격 분류기 줄이 없음" % n) if v in 빔 else ("분류기 줄 %s 은 가정 원가 줄 %s" % (n, v))
                                        for n, v in t["줄"].items())
+    if g == "구조":
+        return "%s %s" % (t["자리"], ("「%s」" % _수글(t["값"])) if t["값"] is not None else "빔")
     글 = " · ".join("13번 %s 「%s」(%s)" % (n, v or "어디에도 안 닿음", w) for n, v, w in t["행"])
     if t.get("스위치"):
         글 = "스위치 「%s」 「%s」, %s" % (t["스위치"][0], t["스위치"][1], 글)
@@ -2451,21 +2613,21 @@ def _지금글(t):
 
 
 def _묻는것(t):
-    return {"숫자": "가정 값", "원가대응": "원가 줄 대응"}.get(t["갈래"]) or ("스위치" if t.get("스위치") else "분류")
+    return {"숫자": "가정 값", "원가대응": "원가 줄 대응", "구조": "가정 구조 칸"}.get(t["갈래"]) or ("스위치" if t.get("스위치") else "분류")
 
 
 def _확인없음글(t, x, 장부=False):
     """확인 값 없이 닫으려는 구조 줄의 안내 글."""
     머 = "확인 값 없이 닫힌 줄입니다. " if 장부 else ""
-    바꿈 = ("동인원천을 `--원가줄` 로 다시 돌린다" if t["갈래"] == "원가대응" else "가정 칸을 고치고 다시 돌린다")
+    바꿈 = _바꿈글(t)                                    # 고침 32회. 엔진이 읽지 않는 행(34 류)은 원천 보정 길만 말한다
     if t["갈래"] == "분류" and not t.get("스위치"):
         안읽 = _사유재료.get("엔진안읽음") or set()
         빈 = [n for n, v, _w in t["행"] if not v and n not in 안읽]
         if 빈:
-            return ("%s이 줄은 분류를 묻습니다(지금 %s). 13번 %s 는 가정 `소비처` 와 기본 분류가 모두 비어 있어 확인할 지금 값이 없습니다. 가정 `소비처.%s` 에 "
-                    "분류를 적고 다시 돌린 뒤 `--사유 %s \"까닭\" --확인 <지금 값>` 으로 닫는다" % (머, _지금글(t), " · ".join(빈), 빈[0], (x or {}).get("키") or "<키>"))
-    return ("%s이 줄은 %s%s 묻습니다(지금 %s). 사유 글에서 결정을 읽지 않는다. 지금 값을 그대로 둘 때는 `--사유 %s \"까닭\" --확인 %s` %s 닫는다. "
-            "바꾸려면 %s" % (머, _묻는것(t), "을" if _으로(_묻는것(t)) == "으로" else "를", _지금글(t), (x or {}).get("키") or "<키>", _확인인자(t),
+            return ("%s이 줄은 분류를 묻습니다(지금 %s). 13번 %s%s 가정 `소비처` 와 기본 분류가 모두 비어 있어 확인할 지금 값이 없습니다. 가정 `소비처.%s` 에 "
+                    "분류를 적고 다시 돌린 뒤 `--사유 %s \"까닭\" --확인 <지금 값>` 으로 닫는다" % (머, _지금글(t), " · ".join(빈), _조사(빈[-1], " 은", " 는"), 빈[0], (x or {}).get("키") or "<키>"))
+    return ("%s이 줄은 %s%s 묻습니다(지금 %s). 사유 글에서 결정을 읽지 않는다. 지금 값을 그대로 둘 때는 `--사유 %s \"까닭\" --확인%s` %s 닫는다. "
+            "바꾸려면 %s" % (머, _묻는것(t), "을" if _으로(_묻는것(t)) == "으로" else "를", _지금글(t), (x or {}).get("키") or "<키>", _확인붙임(_확인인자(t)),
                              _으로끝(_확인인자(t)), 바꿈))
 
 
@@ -2509,29 +2671,45 @@ def _확인견줌(확인, t, x):
     """확인 값이 구조 대상 t 의 지금 값과 같으면 None, 다르면 거절 글."""
     확 = re.sub(r"\s+", " ", "%s" % 확인).strip().strip("\"'「」`").strip()
     g = t["갈래"]
-    보 = _확인인자(t)
-    바꿈 = ("동인원천을 `--원가줄` 로 다시 돌린다" if g == "원가대응" else "가정 칸을 고치고 다시 돌린다")
-    다름 = "확인 값 「%s」, 지금 %s(`--확인 %s`). 결정을 바꾸려면 %s" % (확, _지금글(t), 보, 바꿈)
+    보 = _확인붙임(_확인인자(t))                         # 고침 32회. 음수는 `--확인=-3%` 꼴
+    바꿈 = _바꿈글(t)
+    다름 = "확인 값 「%s」, 지금 %s(`--확인%s`). 결정을 바꾸려면 %s" % (확, _지금글(t), 보, 바꿈)
     if g == "숫자":
         수 = _확인수들(확)
         if 수 is None:
-            return "확인 값 「%s」 를 수로 읽지 못했습니다(가정 칸 값 그대로, 여럿이면 쉼표와 띄어쓰기로 나눔. 억 · 조 단위는 쓰지 않음). 지금 %s(`--확인 %s`)" % (확, _지금글(t), 보)
+            return "확인 값 「%s」 를 수로 읽지 못했습니다(가정 칸 값 그대로, 여럿이면 쉼표와 띄어쓰기로 나눔. 억 · 조 단위는 쓰지 않음). 지금 %s(`--확인%s`)" % (확, _지금글(t), 보)
         설 = 확인값설정()
         if not t["값"]:
             return None if not 수 else 다름
-        if 수 and all(any(_같은수(a, b, 설) for b in t["값"]) for a in 수) and all(any(_같은수(a, b, 설) for a in 수) for b in t["값"]):
+        if len(t["값"]) == 1:                          # 값이 하나인 줄은 종전대로(같은 값을 되풀이해 적어도 받는다)
+            return None if (수 and all(_같은수(a, t["값"][0], 설) for a in 수)) else 다름
+        # 고침 32회(대한유화 N18-2 E-집합). 값이 여럿이면 자리 차례대로 하나씩 견준다(「0.01, 0.03」 처럼 기간 값과 TV 를 뒤바꾸면 다르다)
+        if len(수) == len(t["값"]) and all(_같은수(a, b, 설) for a, b in zip(수, t["값"])):
             return None
-        return 다름
+        return _반올림글(확, t, 설) + 다름
+    빔말 = [_붙임(w) for w in (확인값설정().get("비움말") or ["비움"]) if isinstance(w, str) and _붙임(w)]
+    if g == "구조":
+        # 고침 32회. 가정 구조 칸(문자 값). 빈 칸은 비움말, 수는 수로 견준다
+        if t["값"] is None:
+            return None if _붙임(확) in 빔말 else 다름
+        if isinstance(t["값"], (int, float)):
+            수 = _확인수들(확)
+            return None if (수 and len(수) == 1 and _같은수(수[0], float(t["값"]), 확인값설정())) else 다름
+        return None if _붙임(확) == _붙임(t["값"]) else 다름
     쌍 = []
     for 조 in [c.strip() for c in re.split(r"[,;/]", 확) if c.strip()]:
         m = re.match(r"^(?:13번\s*)?0*(\d+)\s*[=:]\s*(.+)$", 조)
         쌍.append((m.group(1), _붙임(m.group(2))) if m else (None, _붙임(조)))
     if g == "원가대응":
-        지 = {n: _붙임(v) for n, v in t["줄"].items()}
-        받 = {n: v for n, v in 쌍 if n}
+        # 비움말은 어느 말로 적어도 첫 말과 같다(「7=빈칸」 = 「7=비움」)
+        지 = {n: (빔말[0] if 빔말 and _붙임(v) in 빔말 else _붙임(v)) for n, v in t["줄"].items()}
+        받 = {n: (빔말[0] if 빔말 and v in 빔말 else v) for n, v in 쌍 if n}
         return None if (받 == 지 and len(쌍) == len(받)) else 다름
     if t.get("스위치"):
         칸, 지금 = t["스위치"][0], t["스위치"][1]
+        어 = _스위치어긋남(t, x)
+        if 어:
+            return 어
         if len(쌍) == 1 and 쌍[0][1] == _붙임(지금) and (쌍[0][0] is None):
             return None
         if len(쌍) == 1 and _붙임(확).replace(":", "=") == _붙임("%s=%s" % (칸, 지금)):
@@ -2541,17 +2719,36 @@ def _확인견줌(확인, t, x):
     분 = ("%s" % (_엔진안읽음설정().get("분류") or "운전자본")).strip()
     for n, v, _w in t["행"]:
         if n in 안읽 and v and v != 분 and (_사유재료.get("소비처") or {}).get(n):
-            return ("13번 %s 는 엔진이 가정 소비처를 읽지 않는 행(9번이 회전일수로 굴림)인데 가정 `소비처.%s` 에 「%s」 를 적었습니다. 적은 분류가 엔진에 닿지 않습니다. "
-                    "어떤 확인으로도 닫지 않는다. 가정 `소비처.%s` 를 지우거나 「%s」%s 고치고 다시 돌린다" % (n, n, v, n, 분, _으로(분)))
+            return ("13번 %s %s 엔진이 가정 소비처를 읽지 않는 행(9번이 회전일수로 굴림)인데 가정 `소비처.%s` 에 「%s」%s 적었습니다. 적은 분류가 엔진에 닿지 않습니다. "
+                    "어떤 확인으로도 닫지 않는다. 가정 `소비처.%s` %s 지우거나 「%s」%s 고치고 다시 돌린다"
+                    % (n, _은는수(n), n, v, _조사(v, "을", "를"), n, _을를수(n), 분, _으로(분)))
     빈 = [n for n, v, _w in t["행"] if not v and n not in 안읽]
     if 빈:
-        return ("13번 %s 는 가정 `소비처` 와 기본 분류가 모두 비어 있어 확인할 지금 값이 없습니다. 가정 `소비처.%s` 에 분류를 적고 다시 돌린다"
-                % (" · ".join(빈), 빈[0]))
+        return ("13번 %s%s 가정 `소비처` 와 기본 분류가 모두 비어 있어 확인할 지금 값이 없습니다. 가정 `소비처.%s` 에 분류를 적고 다시 돌린다"
+                % (" · ".join(빈), _조사(빈[-1], " 은", " 는"), 빈[0]))
     지 = {n: _붙임(분 if n in 안읽 else v) for n, v, _w in t["행"]}
     if len(지) == 1 and len(쌍) == 1 and (쌍[0][0] in (None,) + tuple(지)):
         return None if 쌍[0][1] == list(지.values())[0] else 다름
     받 = {n: v for n, v in 쌍 if n}
     return None if (받 == 지 and len(쌍) == len(받)) else 다름
+
+
+def _스위치어긋남(t, x):
+    """고침 32회(제일기획 N18-1 · int30 동작). 스위치에 걸린 행인데 가정 소비처에 스위치가 거는 분류와 다른 분류를 적었으면 엔진이 그 분류를 읽지 않는다.
+    그 거절 글(어떤 확인으로도 닫지 않는다), 아니면 None. 장부를 다시 돌릴 때도 같은 길이라 이미 닫힌 줄도 다시 연다."""
+    if not t.get("스위치"):
+        return None
+    칸, 지금 = t["스위치"][0], t["스위치"][1]
+    r = _원천행(x) or {}
+    분류어 = sorted((w for w in 정렬설정()[1].get("스위치분류어") or [] if isinstance(w, str) and w), key=len, reverse=True)
+    적 = next((w for w in 분류어 if isinstance(r.get("적은"), str) and r["적은"].startswith(w)), None)
+    분 = t["행"][0][1] if t.get("행") else None
+    if not (적 and 적 != 분):
+        return None
+    n = t["행"][0][0] if t.get("행") else (x or {}).get("번호")
+    return ("이 줄은 스위치 「%s」 에 걸려 엔진이 가정 `소비처.%s` 의 분류(「%s」)를 읽지 않습니다(지금 스위치 「%s」, %s). 어떤 확인으로도 닫지 않는다. "
+            "가정 `소비처.%s` 를 지우거나 스위치가 거는 분류로 고치거나, 스위치 값을 바꾸고 다시 돌린다"
+            % (칸, n, 적, 지금, ("엔진이 「%s」 쪽으로 읽음" % 분) if 분 else "어디에도 안 닿음", n))
 
 
 def _까닭글검사(사유, 설, x):
@@ -2579,8 +2776,10 @@ def _까닭글검사(사유, 설, x):
                 % ("」 · 「".join(빈근), 최소))
     알맹 = re.sub(r"[\s\W_]+", "", s)
     최 = 설.get("최소글자") if isinstance(설.get("최소글자"), int) and not isinstance(설.get("최소글자"), bool) else None
-    if 최 is not None and len(알맹) < 최:
-        return "까닭 글이 %d자(공백 · 부호 뺌)로 판단값 `넘긴몫사유.최소글자` %d자 아래입니다. 그 값을 둔 까닭(어느 실적 · 원문 · 판단)을 적습니다" % (len(알맹), 최)
+    기대 = _기본대로받음(s, 설, x) if (최 is not None and len(알맹) < 최) else None     # 고침 32회. 기본을 확인한 「기본대로 둔다」 는 받는다
+    if 최 is not None and len(알맹) < 최 and 기대 is not True:
+        return "까닭 글이 %d자(공백 · 부호 뺌)로 판단값 `넘긴몫사유.최소글자` %d자 아래입니다. %s그 값을 둔 까닭(어느 실적 · 원문 · 판단)을 적습니다" % (
+            len(알맹), 최, ("%s. " % 기대) if isinstance(기대, str) else "")
     남 = s
     for w in sorted((w for w in (설.get("빈낱말") or []) if isinstance(w, str) and w), key=len, reverse=True):
         남 = 남.replace(w, " ")
@@ -2592,12 +2791,13 @@ def _까닭글검사(사유, 설, x):
     if 반복:
         return "까닭 글이 같은 대상 낱말(「%s」)을 %d번 되풀이했습니다(판단값 `넘긴몫사유.동어반복수`). 왜 그 값인지(이 줄 글에 없는 사실)를 적습니다" % 반복
     if _꼴있음(s, 설.get("미루기꼴")) and not (_꼴있음(s, 설.get("까닭꼴")) and len(_사유사실(s, 설, x)) >= 최소):
-        return ("까닭 글이 예정 · 미루기 · 미확정 꼴(판단값 `넘긴몫사유.미루기꼴`)입니다. 지금 값을 둔 까닭을 적고, 아직 정하지 않았으면 줄을 열어 둡니다")
+        return ("까닭 글이 예정 · 미루기 · 미확정 · 검토만 말한 꼴(판단값 `넘긴몫사유.미루기꼴`, 예: 확인 중 · 검토 후 유지 · 일단 유지함)입니다. 지금 값을 둔 까닭을 적고, 아직 정하지 않았으면 줄을 열어 둡니다")
     return None
 
 
-def _다른결정말(사유, 설, x, t):
-    """까닭 글에 확인 값과 다른 결정으로 읽히는 말(옛 글 대조의 거르개). 짧은 조각 목록. 닫는 조건이 아니다."""
+def _다른결정말(사유, 설, x, t, 확인=None):
+    """까닭 글에 확인 값과 다른 결정으로 읽히는 말(옛 글 대조의 거르개). 짧은 조각 목록. 닫는 조건이 아니다.
+    고침 32회. 평가 · 철회 · 반대 말과 글로 쓴 수(`_까닭경보말`)를 더하고, 숫자 줄은 확인 값과 단위가 같은 숫자만 견준다(`_사실수거름`)."""
     s = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", "%s" % (사유 or "")).strip()
     낸 = []
     try:
@@ -2622,11 +2822,16 @@ def _다른결정말(사유, 설, x, t):
                     continue
                 if _무게수인가(글 + 단위, x, 설):
                     continue
+                if _사실수거름(s, m, 단위, 확인):
+                    continue
                 수들 = t["값"] if 단위 in ("%", "%p", "bp") else (t["값"] + [v * 100 for v in t["값"]])
                 if not _수같음(글, 단위 if 단위 in ("%", "%p", "bp") else "", 수들) and "숫자 「%s%s」" % (글, 단위) not in 낸:
                     낸.append("숫자 「%s%s」" % (글, 단위))
     except Exception:                                       # noqa: BLE001
         pass
+    for 조 in _까닭경보말(s, t):
+        if 조 not in 낸:
+            낸.append(조)
     return 낸
 
 
@@ -2663,15 +2868,25 @@ def _행별다른분류(s, 설, t):
 def 확인닫음까닭(사유, 설, x, 확인=None, 장부=False):
     """구조 줄이면 (거절 글 또는 None, 경보 글 또는 None, 참), 구조 줄이 아니면 (None, None, 거짓). 못세움 줄은 (확인이 있으면 거절 글, None, "못세움")."""
     s = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", "%s" % (사유 or "")).strip()
+    if isinstance(확인, str):
+        # 고침 32회(판정 18회차 에스원 N1). 확인 값은 여기 한 곳에서 NFC 로 맞춰 읽는다(맥 입력 · 복사의 NFD 글이 같은 분류 이름을 거절당하지 않게)
+        확인 = unicodedata.normalize("NFC", 확인)
     t = _구조대상(설, x, s)
     if not t:
         if 확인 is not None:
             return ("이 줄은 확인 값으로 닫는 줄이 아닙니다(분류 · 스위치 · 가정 키 숫자 · 원가 줄 대응 줄이 아님). `--확인` 없이 까닭을 적는다", None, False)
         return None, None, False
     if t["갈래"] == "못세움":
-        if 확인 is not None:
-            return ("이 줄은 가정 키를 세우지 못해 확인 값으로 닫지 않는다(%s). `--확인` 없이 까닭을 적는다(숫자 결정은 사유 글로 받지 않는다)" % t["까닭"], None, "못세움")
-        return None, None, "못세움"
+        # 고침 32회(판정 18회차 E-묶임). 결정을 묻는데 결정 칸을 못 세운 줄은 글로 닫지 않는다(「영구 OPM 7.60% 로 올린 것으로 본다」 가 닫던 틈).
+        # 막다른 길이 되지 않게 지금 값을 그대로 둔다는 확인(판단값 `넘긴몫묶임.그대로말`)으로 닫는 길을 둔다. 까닭 글은 빈말 · 미루기만 잰다
+        그대로 = [w for w in (묶임설정().get("그대로말") or ["그대로"]) if isinstance(w, str) and _붙임(w)] or ["그대로"]
+        if 확인 is None or not ("%s" % 확인).strip() or _붙임(("%s" % 확인).strip("\"'「」`")) not in {_붙임(w) for w in 그대로}:
+            return _못세움글(t, x, 확인, 장부, 그대로[0]), None, "못세움"
+        까 = _까닭글검사(사유, 설, x)
+        return 까, None, "못세움"
+    어 = _스위치어긋남(t, x) if t["갈래"] == "분류" else None
+    if 어:
+        return 어, None, True
     if 확인 is None or not ("%s" % 확인).strip():
         return _확인없음글(t, x, 장부), None, True
     다 = _확인견줌(확인, t, x)
@@ -2680,11 +2895,23 @@ def 확인닫음까닭(사유, 설, x, 확인=None, 장부=False):
     까 = _까닭글검사(사유, 설, x)
     if 까:
         return 까, None, True
-    말 = _다른결정말(사유, 설, x, t)
-    확글 = re.sub(r"\s+", " ", "%s" % 확인).strip()
-    경 = ("까닭 글에 다른 결정으로 읽히는 말이 있다(%s). 닫는 조건은 아니다. 결정은 확인 값 「%s」%s 받았다. 다른 결정이면 가정 칸을 고치고 다시 돌린다"
-         % (" · ".join(말), 확글, _으로(확글))) if 말 else None
+    말 = _다른결정말(사유, 설, x, t, 확인)
+    확글 = re.sub(r"\s+", " ", "%s" % 확인).strip().strip("\"'`「」").strip()        # 고침 32회. 확인 값의 「」 를 겹쳐 보이지 않는다
+    경 = ("까닭 글에 다른 결정으로 읽히는 말이 있다(%s). 닫는 조건은 아니다. 결정은 확인 값 「%s」%s 받았다. 다른 결정이면 %s"
+         % (" · ".join(말), 확글, _으로끝(확글), _바꿈글(t))) if 말 else None
     return None, 경, True
+
+
+def _못세움글(t, x, 확인, 장부, 그대로):
+    """고침 32회. 결정 칸을 못 세운 줄의 안내 글. 바꿀 칸 후보와 지금 값 확인 길을 보인다."""
+    머 = "확인 값 없이 닫힌 줄입니다. " if (장부 and 확인 is None) else ""
+    받지않음 = ("확인 값 「%s」 는 이 줄에서 받지 않는다. " % re.sub(r"\s+", " ", "%s" % 확인).strip()) if (확인 is not None and ("%s" % 확인).strip()) else ""
+    칸 = [w for w in t.get("칸") or [] if w]
+    칸글 = ("가정 %s" % " · ".join("`%s`" % w for w in 칸[:6])) if 칸 else "이 줄이 가리키는 가정 칸"
+    return ("%s%s이 줄의 결정 칸을 못 찾았다(%s). 사유 글에서 결정을 읽지 않는다. 결정을 바꾸려면 %s %s 고치고 다시 돌린다. "
+            "지금 값을 그대로 둘 때는 `--사유 %s \"까닭\" --확인 %s` %s 닫는다"
+            % (머, 받지않음, t.get("까닭") or "칸 없음", 칸글, "을" if 칸 and _으로(칸[-1].strip("`")) == "으로" else "를",
+               (x or {}).get("키") or "<키>", 그대로, _으로끝(그대로)))
 
 
 def _분류줄(x, 설):
@@ -2983,6 +3210,7 @@ def _사유표(장부, 옛키로=False):
         _옛공유표.clear()
         _옛칸사유.clear()
         _옛칸사유키.clear()
+        _옛묶임사유.clear()
         _확인표.clear()
     for x in ((장부 or {}).get("줄") or []) if isinstance(장부, dict) else []:
         if isinstance(x, dict):
@@ -3011,8 +3239,15 @@ def _사유표(장부, 옛키로=False):
                 # 판정 16회차 S16-3. 원천 물음 칸 줄의 사유를 (출처, 종류, 번호) 로 둔다. 가정이 바뀌어 칸 키가 바뀐 새 줄이 찾는다.
                 # 판정 17회차 K17-3. 칸에 묶인 다른 줄(근거 · 원천근거 · WACC근거 칸 줄. 정규키 없이 옛키만 단 줄)도 같이 둔다
                 _옛칸사유.setdefault((x.get("출처"), x.get("종류"), "%s" % x["번호"]), []).append((k, x.get("옛키") or "", v, 확))
-                if x.get("옛칸사유"):
-                    _옛칸사유키.add(k)
+            if v and k and not 옛키로 and x.get("옛칸사유"):
+                # 고침 32회. 번호 없는 줄(자체검사 경보 · 검토 의견)과 키가 그대로인 줄의 표지도 잇는다. 값은 그 옛 사유가 온 옛 줄의 옛키(옛 장부는 None)
+                _옛칸사유키[k] = x.get("옛칸사유옛키") if isinstance(x.get("옛칸사유옛키"), str) else None
+            if v and k and not 옛키로 and x.get("번호") is None:
+                # 고침 32회(에스원 N4 · 오뚜기 E3). 번호 없는 결정 줄(자체검사 숫자 줄 따위)은 글에 묶인 키라 값이 바뀌면 키가 바뀐다.
+                # 줄이 가리키는 결정 칸(`_묶임이름`)으로 사유를 두고 키가 바뀐 새 줄이 찾는다
+                묶 = _묶임이름(x)
+                if 묶:
+                    _옛묶임사유.setdefault((x.get("출처"), x.get("종류"), 묶), []).append((k, x.get("옛키") or "", v, 확))
             if v and k:
                 낸.setdefault(k, v)
                 _사유옛글[("옛" if 옛키로 else "") + k] = _사유옛글.get(("옛" if 옛키로 else "") + k) or 옛글
@@ -3026,7 +3261,8 @@ def _사유표(장부, 옛키로=False):
 
 _확인표 = {}           # 고침 31회. _사유표 가 채운다: {사유를 찾은 키(사유찾기키 의 찾은 키 꼴): 그 사유와 함께 적은 확인 값}
 _옛칸사유 = {}         # 판정 16회차 S16-3. _사유표 가 채운다: {(출처, 종류, 번호): [(옛 장부 키, 옛키, 사유, 확인)]}(원천 물음 칸 줄, 판정 17회차부터 칸에 묶인 줄 모두)
-_옛칸사유키 = set()    # 판정 16회차 S16-3. 옛 장부에서 「가정 바뀜 뒤 옛 사유」 로 다시 연 줄의 키(사람이 새로 사유를 달 때까지 표지를 잇는다)
+_옛묶임사유 = {}       # 고침 32회. _사유표 가 채운다: {(출처, 종류, 결정 칸 이름): [(옛 장부 키, 옛키, 사유, 확인)]}(번호 없는 결정 줄)
+_옛칸사유키 = {}       # 판정 16회차 S16-3. 옛 장부에서 「가정 바뀜 뒤 옛 사유」 로 다시 연 줄의 키(사람이 새로 사유를 달 때까지 표지를 잇는다). 고침 32회: {키: 옛 사유가 온 옛 줄의 옛키}
 _사유옛글 = {}         # 판정 11회차 H11-4. _사유표 가 채운다: {표 키: (사유를 단 옛 줄의 글, 다시 열림이었나)}
 
 
@@ -3044,14 +3280,25 @@ def 사유붙이기(줄, 사유표, 건너뛸키=None, 옛키표=None, 폴더=No
     지금키 = {x["키"] for x in 줄}
     # 판정 17회차 K17-2. 같은 (출처, 종류, 번호) 의 이번 줄 수. 형제 줄이 있으면 옛 칸 사유는 옛키가 같은 줄에만 보낸다
     칸형제 = collections.Counter((x.get("출처"), x.get("종류"), "%s" % x.get("번호")) for x in 줄)
+    묶형제 = collections.Counter((x.get("출처"), x.get("종류"), _묶임이름(x)) for x in 줄 if x.get("번호") is None)
     for x in 줄:
         if 건너뛸키 and 건너뛸키 in (x["키"], x.get("옛키")):
             continue
         v, 찾키 = 사유찾기키(사유표, x, 옛키표)
         옛칸 = bool(v) and 찾키 in _옛칸사유키
         확 = _확인표.get(찾키) if v else None             # 고침 31회. 그 사유와 함께 적은 확인 값
+        출원 = (x.get("옛키") or "") if v else None       # 고침 32회. 옛 사유가 온 옛 줄의 옛키(표지를 이을 때 형제 줄로 옮겨 간 사유를 가린다)
+        if 옛칸:
+            출원 = _옛칸사유키.get(찾키)
+            if x.get("번호") is not None and 칸형제.get((x.get("출처"), x.get("종류"), "%s" % x["번호"]), 0) > 1 and (출원 if 출원 is not None else "\0") != (x.get("옛키") or ""):
+                # 고침 32회(코웨이 N5 · 352f 류). 판정 17회차에 형제 줄에서 옮겨 간 옛 사유 표지가 장부에 남아 이어지던 것. 형제 줄이 있으면
+                # 옛키가 같은 줄에서 온 표지만 잇는다(K17-2 와 같은 규칙). 출처를 모르는 옛 장부 표지는 버린다(이 줄 몫이라는 근거가 없다)
+                continue
         if not v:
-            v, 확 = _옛칸사유찾기(x, 지금키, 칸형제)
+            v, 확, 출원 = _옛칸사유찾기(x, 지금키, 칸형제)
+            옛칸 = bool(v)
+        if not v:
+            v, 확, 출원 = _옛묶임사유찾기(x, 지금키, 묶형제)
             옛칸 = bool(v)
         if not v:
             continue
@@ -3062,12 +3309,17 @@ def 사유붙이기(줄, 사유표, 건너뛸키=None, 옛키표=None, 폴더=No
             # 판정 16회차 S16-3. 소비처로 닫힌 줄에도 사람이 단 사유가 확인 꼴이 아니면 다시 연다(가정과 사유가 어긋난 채 닫히지 않게)
             x["소비처닫힘"] = x.get("닫힘까닭")
             x["상태"], x["닫힘까닭"] = "미결", None
-        if 옛칸 and not 까 and x.get("종류") != "원천 물음":
-            # 판정 17회차 K17-3. 칸 값이 바뀌어 키가 바뀐 줄(가정 근거 칸 등)은 옛 사유가 내용이 있어도 그대로 닫지 않는다. 바뀐 값을 보고 다시 적는다
+        if 까 and not 옛칸 and 확 is not None and _확인어긋남(설, x, v, 확):
+            # 고침 32회(대한유화 N18-4 · 오뚜기 E3). 키가 그대로여도 가정이 바뀌어 적은 확인 값이 지금 값과 어긋나면 옛 사유 표지를 단다
+            옛칸 = True
+        if 옛칸 and not 까 and x.get("종류") != "원천 물음" and not (확 is not None and _확인맞은구조줄(설, x, v)):
+            # 판정 17회차 K17-3. 칸 값이 바뀌어 키가 바뀐 줄(가정 근거 칸 등)은 옛 사유가 내용이 있어도 그대로 닫지 않는다. 바뀐 값을 보고 다시 적는다.
+            # 고침 32회(코웨이 N5). 확인 값을 적은 구조 줄은 확인 값이 지금 값과 같으면(가정을 바꿨다 되돌림) 분류 줄처럼 다시 닫는다
             까 = "가정 칸 값이 바뀐 뒤 옛 사유. 바뀐 값을 보고 이 줄에 `--사유` 를 다시 적는다"
         if 까 and 옛칸:
             # 판정 16회차 S16-3. 사유를 단 뒤 가정이 바뀌어 칸 키가 바뀐 줄. 옛 사유를 새 줄 글에 보이고 연다
             x["옛칸사유"] = True
+            x["옛칸사유옛키"] = 출원 if isinstance(출원, str) else ""
             x["글"] = "%s [가정 바뀜 뒤 옛 사유: %s]" % (x.get("글") or "", re.sub(r"\s+", " ", "%s" % v).strip()[:120])
             if x.get("상태") == "닫힘":
                 x["소비처닫힘"] = x.get("닫힘까닭")
@@ -3104,14 +3356,72 @@ def _옛칸사유찾기(x, 지금키, 칸형제=None):
     옛키가 같은 옛 줄이 있으면 그 줄, 없으면 그런 옛 줄이 하나뿐일 때만. 옛 키가 이번 줄에 아직 있으면(키가 바뀐 줄이 아님) 잇지 않는다.
     판정 17회차 K17-2. 이번 줄에 같은 (출처, 종류, 번호) 형제가 있으면 옛키가 같은 옛 줄에만 잇는다(형제 줄로 사유가 옮겨 가지 않게)."""
     if x.get("번호") is None or x["키"] not in _칸키들:                # 판정 17회차 K17-3. 원천 물음 밖 칸 줄도 찾는다
-        return None, None
+        return None, None, None
     후 = [(k, 옛, v, 확) for k, 옛, v, 확 in _옛칸사유.get((x.get("출처"), x.get("종류"), "%s" % x["번호"])) or [] if k != x["키"] and k not in 지금키]
-    같 = [(v, 확) for _k, 옛, v, 확 in 후 if 옛 and 옛 == x.get("옛키")]
+    같 = [(v, 확, 옛) for _k, 옛, v, 확 in 후 if 옛 and 옛 == x.get("옛키")]
     if 같:
         return 같[0]
     if 칸형제 is not None and 칸형제.get((x.get("출처"), x.get("종류"), "%s" % x["번호"]), 0) > 1:
-        return None, None
-    return (후[0][2], 후[0][3]) if len(후) == 1 else (None, None)
+        return None, None, None
+    return (후[0][2], 후[0][3], 후[0][1]) if len(후) == 1 else (None, None, None)
+
+
+def _묶임이름(x):
+    """고침 32회. 번호 없는 결정 줄이 가리키는 결정 칸 이름(가정 값은 읽지 않는다): 숫자 칸(`_숫자키`, 시나리오 머리 포함) · 구조 칸(판단값
+    `넘긴몫묶임.구조출처`) · 분류 출처 줄의 13번 행. 못 세우면 None."""
+    try:
+        k = _숫자키(x)
+    except Exception:                                       # noqa: BLE001
+        k = None
+    if k and k[0] != "못세움":
+        return "%s.%s|%s" % (k[0], k[1], k[2] or "")
+    출 = "%s" % (x.get("출처") or "")
+    묶 = 묶임설정()
+    표 = 묶.get("구조출처") if isinstance(묶.get("구조출처"), dict) else {}
+    경로 = next((v for kk, v in 표.items() if isinstance(kk, str) and kk and 출.startswith(kk) and isinstance(v, str)), None)
+    if 경로:
+        return "구조." + 경로
+    행 = ["%s" % t for t in x.get("뿌리") or [] if re.match(r"^13번 \d+$", "%s" % t)]
+    if 행 and len(행) == len(x.get("뿌리") or []):
+        return "분류." + ",".join(행)
+    return None
+
+
+def _옛묶임사유찾기(x, 지금키, 묶형제=None):
+    """고침 32회. 키로 사유를 못 찾은 번호 없는 결정 줄이면, 옛 장부에서 같은 (출처, 종류, 결정 칸) 이고 키가 다른(이번 줄에 없는) 줄의 (사유, 확인).
+    옛키가 같은 옛 줄이 있으면 그 줄, 없으면 그런 옛 줄이 하나뿐이고 이번 줄에 같은 결정 칸 형제가 없을 때만."""
+    if x.get("번호") is not None:
+        return None, None, None
+    묶 = _묶임이름(x)
+    if not 묶:
+        return None, None, None
+    후 = [(k, 옛, v, 확) for k, 옛, v, 확 in _옛묶임사유.get((x.get("출처"), x.get("종류"), 묶)) or [] if k != x["키"] and k not in 지금키]
+    같 = [(v, 확, 옛) for _k, 옛, v, 확 in 후 if 옛 and 옛 == x.get("옛키")]
+    if 같:
+        return 같[0]
+    if 묶형제 is not None and 묶형제.get((x.get("출처"), x.get("종류"), 묶), 0) > 1:
+        return None, None, None
+    return (후[0][2], 후[0][3], 후[0][1]) if len(후) == 1 else (None, None, None)
+
+
+def _확인맞은구조줄(설, x, v):
+    """고침 32회(코웨이 N5). 확인 값으로 닫는 구조 줄(분류 · 스위치 · 숫자 · 원가 대응 · 구조 칸, 못세움 밖)인가. 못세움 줄의 「그대로」 는 값을 견주지 않아 옛 사유를 다시 적게 둔다."""
+    try:
+        t = _구조대상(설, x, v)
+        return bool(t) and t["갈래"] != "못세움"
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
+def _확인어긋남(설, x, v, 확):
+    """고침 32회. 적은 확인 값이 이 줄의 지금 구조 값(분류 · 스위치 · 숫자 · 원가 대응 · 구조 칸)과 어긋나는가(가정이 바뀐 탓)."""
+    try:
+        t = _구조대상(설, x, v)
+        if not t or t["갈래"] == "못세움":
+            return False
+        return bool((t["갈래"] == "분류" and _스위치어긋남(t, x)) or _확인견줌(확, t, x))
+    except Exception:                                       # noqa: BLE001
+        return False
 
 
 def 장부짓기(줄, 낼, 가정경로, 옛):
@@ -3125,11 +3435,13 @@ def 장부짓기(줄, 낼, 가정경로, 옛):
     사유붙이기(줄, _사유표(옛), 옛키표=_사유표(옛, True), 폴더=os.path.dirname(os.path.abspath(낼)))       # 판정 9회차 K9-2. 무게를 단 뒤 사유를 잰다
     미결 = [x for x in 줄 if x["상태"] == "미결" and not x.get("사유")]
     차례 = 묶음차례(미결)
+    엇 = 엇갈림표(줄)                                    # 고침 32회. 닫힌 줄이라도 까닭경보가 있으면 따로 보인다(먼저 볼 것 차례는 그대로)
     return {"판": "넘긴몫-1", "작성": datetime.datetime.now().isoformat(timespec="seconds"), "가정": os.path.basename(가정경로),
             "요약": {"전체": len(줄), "미결": len(미결), "사유로닫힘": sum(1 for x in 줄 if x["상태"] == "미결" and x.get("사유")),
                    "닫힘": sum(1 for x in 줄 if x["상태"] == "닫힘"), "묶음": len(차례),
-                   "종류별미결": {k: sum(1 for x in 미결 if x["종류"] == k) for k in sorted({x["종류"] for x in 미결})}},
-            "먼저볼것": 먼저볼것(차례, 설), "줄": _사유상태(줄)}
+                   "종류별미결": {k: sum(1 for x in 미결 if x["종류"] == k) for k in sorted({x["종류"] for x in 미결})},
+                   "까닭경보": len(엇)},
+            "먼저볼것": 먼저볼것(차례, 설), "엇갈림": 엇, "줄": _사유상태(줄)}
 
 
 def _사유상태(줄):
@@ -3164,6 +3476,8 @@ def 미결수(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
     묶기(줄, os.path.dirname(os.path.abspath(낼)), None, 가정)
     사유붙이기(줄, _사유표(옛), 옛키표=_사유표(옛, True), 폴더=os.path.dirname(os.path.abspath(낼)))
     미결 = [x for x in 줄 if x["상태"] == "미결" and not x.get("사유")]
+    global 마지막까닭경보
+    마지막까닭경보 = [x["키"] for x in 줄 if x.get("까닭경보") and x.get("사유")]      # 고침 32회. 납품관문이 경보 줄 수를 보인다(막지는 않는다)
     return len(미결), 미결
 
 
@@ -3773,11 +4087,17 @@ def _보정기간글(조립, 이름, 가정=None, 번=None):
     if not (열 and 약 and 이):
         return ""
     몫 = {}
+    딴 = {}                                                  # 고침 32회(판정 18회차 코웨이 N6). 약정 표는 있으나 유형 이름에 행 이름이 없는 기간
     for y in 약:
         맞 = [v for k, v in y["장부금액"].items() if 이 in re.sub(r"\s+", "", "%s" % k) and _수(v)]
         if 맞 and y.get("열") in 열:
             몫[y["열"]] = 몫.get(y["열"], 0.0) + sum(abs(v) for v in 맞)
-    if not 몫:
+        elif y.get("열") in 열:
+            for k, v in y["장부금액"].items():
+                if _수(v):
+                    딴.setdefault(y["열"], {})["%s" % k] = 딴.get(y["열"], {}).get("%s" % k, 0.0) + abs(v)
+    딴 = {c: d for c, d in 딴.items() if c not in 몫}
+    if not (몫 or 딴):
         return ""
     단 = ("%s" % (((가정 or {}).get("메타") or {}).get("금액단위") or "")) if isinstance(가정, dict) else ""
     배 = (정렬설정()[0].get("금액단위배") or {}).get(단)
@@ -3787,9 +4107,18 @@ def _보정기간글(조립, 이름, 가정=None, 번=None):
     def 금(v):
         return ("{:,.0f}%s" % 단).format(v / 배) if (_수(배) and 배 and 단) else _억글(v)
     있 = ["%s%s %s" % (c, ("(가정 원천 %s)" % 가열[i]) if 가열 else "", 금(몫[c])) for i, c in enumerate(열) if c in 몫]
-    없 = [c for c in 열 if c not in 몫]
-    return (". 옮길 몫(약정 표의 「%s」 유형): %s.%s %s" % ((이름 or "").strip(), " · ".join(있),
-                                                  (" %s 는 약정 표 없음(옮길 몫 모름)." % " · ".join(없)) if 없 else "", 보정범위글))
+    없 = [c for c in 열 if c not in 몫 and c not in 딴]
+    이름 = (이름 or "").strip()
+    # 약정 유형 이름이 행 이름과 다른 기간은 몫을 짓지 않는다. 약정 표의 유형과 장부금액만 보이고 이 행 몫인지 모른다고 적는다
+    딴글 = " · ".join("%s%s(%s)" % (c, ("(가정 원천 %s)" % 가열[i]) if 가열 else "", " · ".join("「%s」 %s" % (k, 금(v)) for k, v in 딴[c].items()))
+                     for i, c in enumerate(열) if c in 딴)
+    딴열 = [c for c in 열 if c in 딴]
+    딴말 = ((" %s %s 약정 유형 이름이 행 이름 「%s」%s 달라 기간 몫을 못 읽음(약정 표의 유형과 장부금액: %s. 이 행 몫인지 모름)."
+            % (" · ".join(딴열), _조사(딴열[-1], "은", "는"), 이름, _조사(이름, "과", "와"), 딴글)) if 딴 else "")
+    없말 = (" %s %s 약정 표 없음(옮길 몫 모름)." % (" · ".join(없), _조사(없[-1], "은", "는"))) if 없 else ""
+    if not 몫:
+        return ". 옮길 몫:%s%s %s" % (딴말, 없말, 보정범위글)
+    return (". 옮길 몫(약정 표의 「%s」 유형): %s.%s%s %s" % (이름, " · ".join(있), 딴말, 없말, 보정범위글))
 
 
 def _안읽거절글(번, 이름, y, 분="운전자본", 적=None, 기간=""):
@@ -3797,11 +4126,12 @@ def _안읽거절글(번, 이름, y, 분="운전자본", 적=None, 기간=""):
     적 = 가정 소비처에 적은 다른 분류. 있으면 어떤 사유로도 닫지 않는다(스위치 줄의 「적은 분류가 엔진에 닿지 않는다」 와 같은 판단).
     기간 = `_보정기간글` 이 지은 기간마다 옮길 몫 글(판정 17회차 O17-2)."""
     if 적:
-        머 = ("13번 %s 는 9번이 회전일수(%s)로 굴려 엔진이 가정 `소비처.%s` 의 분류(「%s」)를 읽지 않는다. 적은 분류가 엔진에 닿지 않는다. "
-             "사유로는 닫지 않습니다. 가정 `소비처.%s` 를 지우거나 「%s」%s 고치고 다시 돌린다" % (번, _회전칸글(y), 번, 적, 번, 분, _으로(분)))
+        머 = ("13번 %s %s 9번이 회전일수(%s)로 굴려 엔진이 가정 `소비처.%s` 의 분류(「%s」)를 읽지 않는다. 적은 분류가 엔진에 닿지 않는다. "
+             "사유로는 닫지 않습니다. 가정 `소비처.%s` %s 지우거나 「%s」%s 고치고 다시 돌린다"
+             % (번, _은는수(번), _회전칸글(y), 번, 적, 번, _을를수(번), 분, _으로(분)))
     else:
-        머 = ("13번 %s 는 9번이 회전일수(%s)로 굴려 엔진이 가정 `소비처.%s` 를 읽지 않는다. 사유나 소비처로 분류를 바꿔도 값은 바뀌지 않는다. "
-             "지금 분류를 그대로 둘 때는 「%s%s 둔다」 와 까닭을 적는다" % (번, _회전칸글(y), 번, 분, _으로(분)))
+        머 = ("13번 %s %s 9번이 회전일수(%s)로 굴려 엔진이 가정 `소비처.%s` %s 읽지 않는다. 사유나 소비처로 분류를 바꿔도 값은 바뀌지 않는다. "
+             "지금 분류를 그대로 둘 때는 「%s%s 둔다」 와 까닭을 적는다" % (번, _은는수(번), _회전칸글(y), 번, _을를수(번), 분, _으로(분)))
     return ("%s. 그 몫을 옮기려면 원천 보정으로 다른 행에 나누도록 가정을 고치고 다시 돌린다. %s%s"
             % (머, 보정회전글 % (_회전칸글(y), 번, (이름 or "").strip()), 기간))
 
@@ -3822,8 +4152,8 @@ def _안닿음줄글(번, 이름, y, 적, 분="운전자본", 기간=""):
 
 def _안닿음거절글(번, 분="운전자본"):
     """`엔진안닿음:<행>` 줄에 사유나 확인을 적었을 때의 거절 글(어떤 사유 · 확인으로도 닫지 않는다)."""
-    return ("이 줄은 사유나 확인으로 닫지 않는다. 13번 %s 는 엔진이 가정 `소비처.%s` 를 읽지 않아 적은 분류가 값에 닿지 않는다. "
-            "가정 칸을 비우거나 「%s」%s 고치고 다시 돌리면 이 줄이 사라진다" % (번, 번, 분, _으로(분)))
+    return ("이 줄은 사유나 확인으로 닫지 않는다. 13번 %s %s 엔진이 가정 `소비처.%s` %s 읽지 않아 적은 분류가 값에 닿지 않는다. "
+            "가정 칸을 비우거나 「%s」%s 고치고 다시 돌리면 이 줄이 사라진다" % (번, _은는수(번), 번, _을를수(번), 분, _으로(분)))
 
 
 def _엔진안닿음줄(가정, 조립, 안읽분):
@@ -3841,7 +4171,8 @@ def _엔진안닿음줄(가정, 조립, 안읽분):
     for 번 in sorted(_엔진안읽는행(None, 가정), key=lambda n: int(n) if n.isdigit() else 0):
         v = 소.get(번)
         v = v.strip() if isinstance(v, str) else ""
-        if not v or v.startswith(안읽분):
+        # 고침 32회. 칸 글이 분류 이름과 정확히 같을 때만 선다(앞머리로 읽지 않는다). 정확히 같지 않은 글은 `분류칸글:<행>` 줄 하나가 맡는다
+        if not v or not _분류칸정확(v) or v == 안읽분:
             continue
         y = 칸.get(번) or {}
         이름 = 물이름.get(번)
@@ -3901,6 +4232,9 @@ def _안읽후보덧(줄):
 def _닫음까닭엔진(사유, 설, x, 확인=None, 장부=False):
     """`닫음까닭` 앞뒤의 엔진 안 읽음 처리. 소비처에 엔진이 읽는 갈래와 다른 분류를 적은 행(`엔진안닿음`)은 어떤 사유로도 닫지 않는다.
     그 밖의 거절 글이 가정 소비처를 고치라고 하면 엔진이 읽지 않으니 `엔진안읽음` 글로 바꾼다."""
+    if (x or {}).get("분류칸글") is True:
+        # 고침 32회(판정 18회차 H18-1). `분류칸글:<행>` 줄은 어떤 사유 · 확인으로도 닫지 않는다. 칸에 분류 이름 하나만 적으면 사라진다
+        return x.get("분류칸글글") or "이 줄은 사유나 확인으로 닫지 않는다. 가정 소비처 칸에 분류 이름 하나만 적고 다시 돌린다"
     if (x or {}).get("엔진안닿음"):
         # 고침 31회. engine-31 의 `엔진안닿음:<행>` 줄은 칸이 참(글은 `엔진안닿음글`). 어떤 사유 · 확인으로도 닫지 않는다
         v = x["엔진안닿음"]
@@ -3910,6 +4244,137 @@ def _닫음까닭엔진(사유, 설, x, 확인=None, 장부=False):
     if 까 and (x or {}).get("엔진안읽음") and "고치" in 까 and ("소비처" in 까 or "가정 칸" in 까) and 확인 is None and not _구조대상(설, x, 사유):
         return x["엔진안읽음"]
     return 까
+
+
+# ── 고침 32회(판정 18회차 H18-1 · 대한유화 N18-3). 가정 소비처 칸 글이 분류 이름과 정확히 같지 않은 줄(`분류칸글:<행>`).
+#    엔진(noa.분류낱말)은 칸 글의 앞머리만 읽어 「운전자본 아님 이자부부채」 를 운전자본으로 읽고, 분류 이름으로 시작하지 않는 글은 빈 분류(기본)로 읽는다.
+#    워크북 13번에는 적은 글이 보이거나(분류 이름으로 시작하는 글) 스캐폴드 기본이 남는다(붓기). 엔진은 고치지 않고 이 줄로 묻는다
+
+
+def _분류칸설정():
+    """판단값 `넘긴몫분류칸`(자체검사문턱.json)의 값. 없으면 빈 사전."""
+    d = _읽기(설정파일)
+    v = d.get("넘긴몫분류칸") if isinstance(d, dict) else None
+    v = v.get("값") if isinstance(v, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def _분류이름들():
+    """분류 목록의 이름(엔진/noa.py `분류어`). 엔진을 못 읽으면 빈 튜플."""
+    try:
+        from 엔진 import noa                                   # noqa: PLC0415
+        return tuple(w for w in noa.분류어 if isinstance(w, str) and w)
+    except Exception:                                       # noqa: BLE001
+        return ()
+
+
+def _분류칸정리(v):
+    """칸 글을 NFC 로 맞추고 공백을 정리한 글(앞뒤를 걷고 안쪽 연이은 공백은 한 칸)."""
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", v)).strip() if isinstance(v, str) else ""
+
+
+def _분류칸정확(v):
+    """칸 글이 분류 이름 하나와 정확히 같은가. 엔진은 앞뒤 공백만 걷고 읽으므로 그 글이 정리한 글과도 같아야 한다
+    (NFD 로 적었거나 안쪽 공백이 겹친 글은 엔진이 분류 이름으로 읽지 못한다)."""
+    원 = v.strip() if isinstance(v, str) else ""
+    return bool(원) and 원 == _분류칸정리(v) and 원 in _분류이름들()
+
+
+def _분류칸행(n, 설=None):
+    """13번 행 n 이 분류를 읽는 재무상태표 줄인가(판단값 `넘긴몫분류칸.행범위`. 붓기 `_분류낱말아님` 과 같은 범위)."""
+    설 = 설 if 설 is not None else _분류칸설정()
+    범 = 설.get("행범위") if isinstance(설.get("행범위"), list) else [[7, 59], [110, 111]]
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return False
+    return any(isinstance(r, list) and len(r) == 2 and r[0] <= n <= r[1] for r in 범)
+
+
+def _받침수(번):
+    """행 번호(글)를 읽은 소리의 끝에 받침이 있는가. 일 · 삼 · 육 · 칠 · 팔, 끝이 0 이면(십 · 백 · 천 · 만 · 영) 받침."""
+    t = re.sub(r"\D", "", "%s" % 번)
+    return bool(t) and t[-1] in "013678"
+
+
+def _은는수(번):
+    return "은" if _받침수(번) else "는"
+
+
+def _을를수(번):
+    return "을" if _받침수(번) else "를"
+
+
+def _조사(글, 받침, 없음):
+    """글 끝 낱자의 받침에 맞춘 조사. 끝의 닫는 괄호 · 부호는 걷고 본다. 숫자는 읽는 소리, 그 밖(로마자 따위)은 받침 없음 꼴."""
+    t = re.sub(r"[\s)\]」』>\"'.,·/]+$", "", "%s" % (글 or ""))
+    c = t[-1:] or " "
+    if c.isdigit():
+        return 받침 if _받침수(t) else 없음
+    return 받침 if ("가" <= c <= "힣" and (ord(c) - 0xAC00) % 28) else 없음
+
+
+def _엔진읽는분류(가정, 번, 안읽분):
+    """엔진이 13번 행 번 의 소비처 칸을 무엇으로 읽는지. (분류 이름 또는 None, 글 「엔진은 이 칸을 … 읽는다」).
+    엔진 함수(noa.계정분류 · 분류어, 엔진이 소비처를 읽지 않는 행 목록)를 불러 얻는다. 규칙을 다시 쓰지 않는다."""
+    if 번 in _엔진안읽는행(None, 가정):
+        return 안읽분, "엔진은 이 칸을 「%s」%s 읽는다(9번이 회전일수로 굴려 칸 글을 읽지 않음)" % (안읽분, _으로(안읽분))
+    try:
+        from 엔진 import noa                                   # noqa: PLC0415
+        L = noa.계정분류(가정, int(번))
+        이름 = next((w for w in noa.분류어 if L.startswith(w)), None) if L else None
+    except Exception:                                       # noqa: BLE001
+        return None, "엔진이 이 칸을 무엇으로 읽는지 모른다(엔진 모듈을 못 읽음)"
+    if 이름:
+        return 이름, "엔진은 이 칸을 「%s」%s 읽는다(칸 글의 앞머리만 읽음)" % (이름, _으로(이름))
+    기 = _엔진기본분류(번)
+    if 기:
+        return 기, "엔진은 이 칸을 기본 분류 「%s」%s 읽는다(칸 글이 분류 이름으로 시작하지 않아 빈 분류로 읽음)" % (기, _으로(기))
+    if _엔진분류자유(번):
+        return None, "엔진은 이 칸을 빈 분류로 읽는다(칸 글이 분류 이름으로 시작하지 않음. 이 행 금액은 어디에도 안 닿음)"
+    return None, "엔진은 이 행의 소비처 칸을 읽지 않는다"
+
+
+def _분류칸글줄(가정, 안읽분):
+    """가정 `소비처` 의 재무상태표 칸마다 글을 NFC · 공백 정리한 뒤 분류 이름과 정확히 같지 않으면 줄 하나를 낸다.
+    키 `분류칸글:<행>`, 줄 칸 `분류칸글: true`. 어떤 사유 · 확인으로도 닫지 않고(`_닫음까닭엔진`), 칸에 분류 이름 하나만 적으면 사라진다.
+    같은 칸의 `엔진안닿음:<행>` 줄은 칸 글이 분류 이름과 정확히 같을 때만 서므로 한 칸에 두 줄이 서지 않는다."""
+    소 = 가정.get("소비처") if isinstance(가정.get("소비처"), dict) else {}
+    설 = _분류칸설정()
+    이름들 = _분류이름들()
+    if not 이름들:
+        return []
+    try:
+        from 엔진 import noa                                   # noqa: PLC0415
+        보임 = noa.분류낱말
+    except Exception:                                       # noqa: BLE001
+        보임 = None
+    낸 = []
+    for 번 in sorted(소, key=lambda n: int(n) if ("%s" % n).isdigit() else 0):
+        v = 소.get(번)
+        if not (isinstance(v, str) and v.strip()) or not _분류칸행(번, 설) or _분류칸정확(v):
+            continue
+        번 = "%s" % 번
+        정 = _분류칸정리(v)
+        적 = 정[:40]
+        읽분, 읽글 = _엔진읽는분류(가정, 번, 안읽분)
+        if 정 in 이름들 and 읽분 == 정:
+            continue                                        # NFC · 공백 정리로 분류 이름과 같고 엔진도 그 분류로 읽는다
+        꼴 = " 글자 꼴(NFC)이나 공백만 다르다. 엔진은 원글 그대로 견준다." if 정 in 이름들 else ""
+        if 보임 is None:
+            워 = "워크북 13번에 무엇이 보이는지 모른다(엔진 모듈을 못 읽음)"
+        elif 보임(v):
+            워 = "워크북 13번에는 적은 글이 보인다"
+        else:
+            워 = "워크북 13번에는 적은 글이 아니라 스캐폴드 기본 분류가 보인다(붓기는 분류 이름으로 시작하지 않는 글을 칸에 쓰지 않음)"
+        # 분류 이름 목록은 줄 글에 싣지 않는다(묶기가 글의 분류 낱말을 다른 행 뿌리로 읽어 엉뚱한 묶음에 붙인다). 거절 글에만 싣는다
+        글 = ("13번 %s 가정 소비처 글 「%s」%s 분류 이름과 정확히 같지 않다.%s %s. %s. 칸에 분류 이름 하나만 적는다"
+             % (번, 적, _조사(적, "이", "가"), 꼴, 읽글, 워))
+        거 = ("이 줄은 사유나 확인으로 닫지 않는다. 13번 %s 가정 `소비처.%s` 의 글 「%s」%s 분류 이름과 정확히 같지 않다. "
+             "칸에 분류 이름 하나만(%s) 적고 다시 돌리면 이 줄이 사라진다" % (번, 번, 적, _조사(적, "이", "가"), " · ".join(이름들)))
+        낸.append({"키": "분류칸글:%s" % 번, "출처": "가정 소비처", "종류": "분류 칸 글", "번호": 번, "글": 글, "상태": "미결",
+                  "닫힘까닭": None, "분류칸글": True, "분류칸글글": 거})
+    return 낸
 
 
 def _안읽크기글(q, 재, 금, 주):
@@ -4404,12 +4869,14 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
              "아래" if (종 in (층설.get("아래") or []) or any(글.startswith(낱) for 낱 in (설.get("아래낱말") or []))) else "보통")
         if x.get("층") == "기록":                            # 판정 10회차 D10-3. 글만 다른 새 판 신호(기록 층)
             층 = "기록"
+        if x.get("분류칸글") is True:                        # 고침 32회(판정 18회차 H18-1). 판단값 `넘긴몫분류칸.층`
+            층 = "%s" % (_분류칸설정().get("층") or "위")
         if x.get("엔진안닿음") is True:                      # 판정 17회차. 워크북과 엔진이 어긋난 줄. 크기를 몰라도 낮게 두지 않는다(판단값 `넘긴몫엔진안읽음.안닿음층`)
             층 = "%s" % (_엔진안읽음설정().get("안닿음층") or "위")
         사값 = _사람값(x, 재) if 층 == "사람" and not w else None
         if 사값 is None and 글사값 and not w and 층 != "아래":
             사값 = 글사값
-        if 사값 is None and not w and not 약걸림 and 층 != "아래" and not x.get("엔진안닿음"):
+        if 사값 is None and not w and not 약걸림 and 층 != "아래" and not x.get("엔진안닿음") and not x.get("분류칸글"):
             사값 = _금액글값(글, 설, 재, 배, 단)            # 판정 10회차 D10-1. 글에 적힌 금액 차의 주주가치 몫
         b = 바닥.get(층) if 층 != "보통" or 사값 is None else 바닥.get("사람")
         if 사값 is not None:
@@ -4474,13 +4941,14 @@ def 묶기(줄, 폴더, 설=None, 가정=None):
         x["층"] = 층
         x["무게까닭"] = 까
         x["머리"] = 머
-        if x.get("엔진안닿음") is True:
+        if x.get("엔진안닿음") is True or x.get("분류칸글") is True:
             # 판정 17회차. 같은 층 안 차례는 그 행 기준일 금액 ÷ 기준 주주가치(분류로는 값이 바뀌지 않아 값영향은 적지 않는다). 모르면 0
             열 = (재.get("원천") or {}).get("%s" % x.get("번호"))
             v = 열[-1] if isinstance(열, list) and 열 else None
             주 = 재.get("주주가치원")
             x["차례값"] = round(abs(v) / 주, 4) if (_수(v) and 주) else 0.0
-            x["무게까닭"] = "%s. 적은 분류가 엔진에 닿지 않아 워크북과 엔진이 어긋남(분류 크기 0, 행 기준일 금액 %s)" % (
+            x["무게까닭"] = ("%s. 적은 분류가 엔진에 닿지 않아 워크북과 엔진이 어긋남(분류 크기 0, 행 기준일 금액 %s)" if x.get("엔진안닿음") is True else
+                          "%s. 가정 소비처 칸 글이 분류 이름과 정확히 같지 않아 적은 글과 엔진이 읽는 분류가 어긋날 수 있음(크기 모름, 행 기준일 금액 %s)") % (
                 까 or "", _억글(abs(v)) if _수(v) else "모름")
     return 줄
 
@@ -4712,8 +5180,9 @@ def 로그글(장부, 낼, 보기, 설):
     def 자름(t):
         t = "%s" % t
         return t if len(t) <= 길 else _말자르기(t, 길) + " …"
-    L = ["넘긴 몫: 전체 %d · 미결 %d%s · 묶음 %d%s" % (요["전체"], 요["미결"], (" · 사유로 닫힘 %d" % 요["사유로닫힘"]) if 요.get("사유로닫힘") else "",
-                                                len(차례), ("  (장부 %s)" % 낼) if not 보기 else "")]
+    L = ["넘긴 몫: 전체 %d · 미결 %d%s · 묶음 %d%s%s" % (요["전체"], 요["미결"], (" · 사유로 닫힘 %d" % 요["사유로닫힘"]) if 요.get("사유로닫힘") else "",
+                                                len(차례), (" · 까닭경보 %d(확인 값과 까닭 글이 엇갈림)" % 요["까닭경보"]) if 요.get("까닭경보") else "",
+                                                ("  (장부 %s)" % 낼) if not 보기 else "")]
     # 판정 13회차 H13-3. 묶음 줄 수는 미결 줄 수다. 같은 묶음에 사유로 닫힌 줄이 있으면 그 수와 모두 몇 줄인지 함께 적는다(10줄 묶음을 「9줄」 로만 적었다)
     닫셈 = {}
     for y in 장부["줄"]:
@@ -4730,6 +5199,7 @@ def 로그글(장부, 낼, 보기, 설):
             덧 += (" · 값 영향 모름 %d줄" % x["값영향모름"]) if x.get("값영향모름") else ""
             L.append("  %d. [%s] %s · 묶음 %s(%d줄%s%s) · %s: %s" % (i, x["키"], _무게글(x), x["묶음"], x["줄수"], 닫힘말(x["묶음"], x["줄수"]), 덧, x["종류"],
                                                                 자름(x["글"])))
+    L += 엇갈림글(장부.get("엇갈림") or [], 자름)
     if 요.get("종류별미결"):
         L.append("종류별 미결: %s" % " · ".join("%s %d" % (k, n) for k, n in 요["종류별미결"].items()))
     남 = [(묶, list(xs)) for 묶, xs in 차례]
@@ -4785,6 +5255,208 @@ def 로그글(장부, 낼, 보기, 설):
     return L
 
 
+# ── 고침 32회(text-32, 판정 18회차 E-까닭 · 조사 · 안내 글). 판단값 `넘긴몫보이기`(자체검사문턱.json).
+def 보이기설정():
+    """판단값 `넘긴몫보이기`. 없으면 빈 사전(까닭경보말 · 글수꼴을 보지 않고, 숫자는 종전대로 단위를 가리지 않고 견준다)."""
+    d = _읽기(설정파일)
+    v = d.get("넘긴몫보이기") if isinstance(d, dict) else None
+    v = v.get("값") if isinstance(v, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def _확인값들(t):
+    """구조 대상 t 의 지금 값(받힌 확인 값과 같다) 글 목록. 분류는 별칭을 맞춘 이름."""
+    별 = 결정대조설정().get("별칭") or {}
+    if t.get("스위치"):
+        return ["%s" % t["스위치"][1]]
+    if t["갈래"] == "분류":
+        안읽 = _사유재료.get("엔진안읽음") or set()
+        분 = ("%s" % (_엔진안읽음설정().get("분류") or "운전자본")).strip()
+        return [별.get(v, v) for v in ((분 if n in 안읽 else v) for n, v, _w in t["행"]) if v]
+    if t["갈래"] == "원가대응":
+        return ["%s" % v for v in t["줄"].values()]
+    return [_수글(v) for v in t.get("값") or []]
+
+
+def _까닭경보말(s, t):
+    """확인 값으로 닫힌 줄의 까닭 글에서 평가 · 철회 · 반대 말(`까닭경보말`)과 글로 쓴 수(`글수꼴`) 조각. 닫는 조건이 아니다(사람이 보게 한다)."""
+    p = 보이기설정()
+    if not p:
+        return []
+    대 = 결정대조설정()
+    별 = 대.get("별칭") or {}
+    값들 = _확인값들(t)
+    붙값 = {_붙임(별.get(v, v)) for v in 값들}
+    찾을 = {w for w in 붙값 if w} | {_붙임(k) for k, v in 별.items() if isinstance(k, str) and _붙임(v) in 붙값}
+    찾을 |= {_붙임(w) for w in 대.get("부정지시말") or [] if isinstance(w, str) and _붙임(w)}
+    창 = p.get("앞창") if isinstance(p.get("앞창"), int) and not isinstance(p.get("앞창"), bool) else 14
+    낸 = []
+    for e in p.get("까닭경보말") or []:
+        if not (isinstance(e, dict) and isinstance(e.get("꼴"), str) and e["꼴"]):
+            continue
+        if e.get("갈래") and t["갈래"] not in e["갈래"]:
+            continue
+        if e.get("맞는확인") and 붙값 & {_붙임(별.get(w, w)) for w in e["맞는확인"] if isinstance(w, str)}:
+            continue
+        try:
+            for m in re.finditer(e["꼴"], s):
+                if e.get("앞에확인") and not any(w in _붙임(s[max(0, m.start() - 창):m.start()]) for w in 찾을):
+                    continue
+                낸.append("평가 · 철회 · 반대 말 「%s」" % m.group(0).strip())
+                break
+        except re.error:
+            continue
+    for 꼴 in p.get("글수꼴") or []:
+        try:
+            낸 += ["글로 쓴 수 「%s」" % m.group(0).strip() for m in re.finditer(꼴, s)] if isinstance(꼴, str) and 꼴 else []
+        except re.error:
+            continue
+    return list(dict.fromkeys(낸))
+
+
+def _수단위갈래(u):
+    return {"%p": "%", "%": "%"}.get(u or "", u or "")
+
+
+def _사실수거름(s, m, 단위, 확인):
+    """숫자 줄 까닭 글의 숫자 m 을 견주지 않고 거를까(판단값 `넘긴몫보이기.사실수같은단위만`). 숫자 뒤가 결정 꼴(`결정수꼴`, 「가 맞다」 · 「로 둔다」)이면
+    늘 견준다. 아니면 숫자 뒤가 회사 실적을 말하는 꼴(`사실수뒤꼴`, 「…이라」 · 「오른」 · 「넘게」)이거나, 단위가 `비율단위` 밖(일 · 배)인데 확인 값에
+    그 단위가 없으면 거른다(오뚜기 「지급 조건이 45일이라」 대 확인 46). 확인 값을 모르면 거르지 않는다."""
+    p = 보이기설정()
+    if not p.get("사실수같은단위만") or 확인 is None:
+        return False
+    뒤 = s[m.end():]
+    try:
+        if p.get("결정수꼴") and re.match(p["결정수꼴"], 뒤):
+            return False
+        if p.get("사실수뒤꼴") and re.match(p["사실수뒤꼴"], 뒤):
+            return True
+    except re.error:
+        pass
+    비율 = {_수단위갈래(u) for u in (p.get("비율단위") or ["%", "%p", "bp", ""]) if isinstance(u, str)}
+    u = _수단위갈래(단위)
+    if u in 비율:
+        return False
+    return u not in {_수단위갈래(w) for w in re.findall(r"\d\s*(%p|%|bp|일|배)", "%s" % 확인)}
+
+
+마지막까닭경보 = []
+
+
+def 엇갈림표(줄):
+    """사유와 확인 값으로 닫혔으나 까닭 글이 다른 결정으로 읽히는 줄(`까닭경보`). 장부 「엇갈림」 과 요약 「까닭경보」 의 재료."""
+    return [{"키": x["키"], "종류": x.get("종류"), "확인": x.get("확인"), "까닭경보": x["까닭경보"],
+             "사유": _말자르기(re.sub(r"\s+", " ", "%s" % (x.get("사유") or "")), 80)}
+            for x in 줄 if x.get("까닭경보") and x.get("사유")]
+
+
+def 엇갈림글(엇, 자름):
+    """로그의 「확인 값과 까닭 글이 엇갈림」 표(먼저 볼 것 바로 뒤). 닫는 조건이 아니다. 막을지는 사람이 정한다."""
+    if not 엇:
+        return []
+    L = ["확인 값과 까닭 글이 엇갈림(닫힌 줄 %d. 결정은 확인 값이 받았다. 까닭 글이 다른 결정이면 가정 칸을 고치고 다시 돌린다):" % len(엇)]
+    for y in 엇:
+        경 = re.sub(r"^까닭 글에 다른 결정으로 읽히는 말이 있다\(", "", "%s" % y["까닭경보"]).split("). 닫는 조건은 아니다", 1)[0]
+        L.append("  [%s] %s · 확인 「%s」 · 까닭 「%s」: %s" % (y["키"], y.get("종류"), ("%s" % (y.get("확인") or "")).strip("「」"), y.get("사유"), 자름(경)))
+    return L
+
+
+def _확인붙임(v):
+    """안내 글의 `--확인` 뒤 글. 「-」 로 시작하는 값은 argparse 가 옵션으로 읽으므로 `--확인=-0.03` 꼴로 붙인다."""
+    v = "%s" % v
+    return ("=" + v) if v.lstrip("\"'").startswith("-") else (" " + v)
+
+
+def 음수확인잡기(argv):
+    """`--확인 -3%` 처럼 「-」 로 시작하는 확인 값을 띄어 적었으면 안내 글, 아니면 None(argparse 의 「expected one argument」 앞에서 잡는다)."""
+    for i, a in enumerate(argv[:-1]):
+        if a == "--확인" and re.match(r"^-\s*[\d.]", argv[i + 1] or ""):
+            return ("`--확인 %s` 는 argparse 가 「-」 로 시작하는 값을 옵션으로 읽어 받지 못합니다. 음수 확인 값은 `--확인=%s` 꼴로 붙여 적습니다"
+                    % (argv[i + 1], argv[i + 1]))
+    return None
+
+
+def _반올림글(확, t, 설):
+    """숫자 확인 값이 지금 값을 화면 자리수로 반올림한 값으로 보이면(「3.27%」 대 0.032676) 정확한 값과 허용 오차를 보이는 머리 글, 아니면 빈 글.
+    받아들이지는 않는다(허용 오차는 판단값 `넘긴몫확인값.상대` · `절대`)."""
+    낸 = []
+    for 조 in [c for c in re.split(r"[;/\s]+|,(?!\d{3}(?!\d))", re.sub(r"(\d)\s+(%p|%|bp|일|배)", r"\1\2", "%s" % 확)) if c]:
+        m = re.fullmatch(r"([+-]?)(\d[\d,]*)(?:\.(\d+))?(%p|%|bp|일|배)?", 조)
+        if not m:
+            continue
+        배 = 100.0 if m.group(4) in ("%", "%p") else 10000.0 if m.group(4) == "bp" else 1.0
+        a = float((m.group(1) or "") + m.group(2).replace(",", "") + ("." + m.group(3) if m.group(3) else "")) / 배
+        폭 = 0.5 * 10 ** -len(m.group(3) or "") / 배
+        if len((m.group(2).replace(",", "") + (m.group(3) or "")).lstrip("0")) < 2:      # 유효숫자 하나(「3%」 · 「0.03」)는 반올림으로 보지 않는다
+            continue
+        for b in t.get("값") or []:
+            if isinstance(b, (int, float)) and not _같은수(a, b, 설) and abs(a - b) <= 폭 * (1 + 1e-9):
+                지 = _수글(b) + (("(%s%s)" % ("%.10g" % (b * 배), m.group(4))) if 배 != 1.0 else "")
+                낸.append("「%s」%s 지금 값 %s%s 반올림한 값으로 보인다" % (조, _조사(조, " 은", " 는"), 지, _조사(지, " 을", " 를")))
+                break
+    if not 낸:
+        return ""
+    return ("%s. 확인 값은 가정 칸 값 그대로 적는다(허용 오차 max(절대 %s, 상대 %s × |가정 값|), 판단값 `넘긴몫확인값`). "
+            % (" · ".join(낸), _수글(설.get("절대") or 0), _수글(설.get("상대") or 0)))
+
+
+def _받침(w):
+    """글 끝 받침 여부(조사 고르기). 숫자는 읽는 소리(영 · 일 · 삼 · 육 · 칠 · 팔 은 받침), % 는 「퍼센트」, 닫는 괄호 · 따옴표는 건너뛴다."""
+    v = re.sub(r"[\s)\]」』\"'`]+$", "", "%s" % (w or ""))
+    c = v[-1:] or " "
+    if c.isdigit():
+        return c in "013678"
+    if "가" <= c <= "힣":
+        return (ord(c) - 0xAC00) % 28 != 0
+    return False
+
+
+def _조사(w, 받침말, 없음말):
+    """「은 · 는」, 「이 · 가」, 「을 · 를」 고르기(숫자 끝도 읽는 소리로)."""
+    return 받침말 if _받침(w) else 없음말
+
+
+def _기본대로받음(s, 설, x):
+    """까닭 글이 「기본대로 둔다」 꼴(판단값 `넘긴몫보이기.기본대로꼴`)이고 분류 줄의 모든 행 지금 값이 그 행 기본 분류와 같으면 참(최소 글자를 보지 않는다).
+    꼴이 아니면 None, 꼴인데 기본과 다르면 그 까닭 글."""
+    꼴 = 보이기설정().get("기본대로꼴")
+    try:
+        if not (isinstance(꼴, str) and 꼴 and re.match(꼴, s)):
+            return None
+    except re.error:
+        return None
+    t = _구조대상(설, x, s)
+    if not t or t.get("갈래") != "분류" or t.get("스위치") or not t.get("행"):
+        return None
+    별 = 결정대조설정().get("별칭") or {}
+    안읽 = _사유재료.get("엔진안읽음") or set()
+    분 = ("%s" % (_엔진안읽음설정().get("분류") or "운전자본")).strip()
+    for n, v, _w in t["행"]:
+        기 = 분 if n in 안읽 else (((_사유재료.get("행기본") or {}).get(n) or {}).get("기본") or _엔진기본분류(n))
+        if not (v and 기 and 별.get(v, v) == 별.get(기, 기)):
+            if not 기:
+                return "「기본대로」 라 적었으나 13번 %s%s 기본 분류가 없고 지금 값 「%s」%s 가정 `소비처.%s` 에 적은 값이다" % (
+                    n, _조사(n, " 은", " 는"), v or "빔", _조사(v or "빔", " 은", " 는"), n)
+            return "「기본대로」 라 적었으나 13번 %s 의 지금 값 「%s」%s 기본 「%s」%s 다르다" % (n, v or "빔", _조사(v or "빔", " 은", " 는"), 기, _조사(기, " 과", " 와"))
+    return True
+
+
+def _안읽행만(t):
+    """구조 대상 t 가 엔진이 소비처를 읽지 않는 행(34 류)만 묻는 분류 줄인가."""
+    안읽 = _사유재료.get("엔진안읽음") or set()
+    return t.get("갈래") == "분류" and not t.get("스위치") and bool(t.get("행")) and all(n in 안읽 for n, _v, _w in t["행"])
+
+
+def _바꿈글(t):
+    """안내 글의 「바꾸려면 …」 길. 엔진이 소비처를 읽지 않는 행만 묻는 줄은 가정 칸 대신 원천 보정 길만 말한다(판정 18회차 34 줄 안내)."""
+    if t.get("갈래") == "원가대응":
+        return "동인원천을 `--원가줄` 로 다시 돌린다"
+    if _안읽행만(t):
+        return ("원천 보정으로 몫을 다른 행에 나누고 회전일수도 그 몫을 뺀 실적으로 맞춘 뒤 다시 돌린다. 이 행은 9번이 회전일수로 굴려 "
+                "가정 `소비처` 를 읽지 않는다(소비처를 고치면 엔진안닿음 줄이 선다)")
+    return "가정 칸을 고치고 다시 돌린다"
+
+
 def main():
     ap = argparse.ArgumentParser(allow_abbrev=False, description="넘긴 몫 장부(S10-02)")
     ap.add_argument("가정")
@@ -4792,7 +5464,11 @@ def main():
     ap.add_argument("--보기", action="store_true", help="쓰지 않고 보기만")
     ap.add_argument("--사유", nargs=2, metavar=("키", "사유"), help="그 줄을 사유와 함께 닫는다")
     ap.add_argument("--확인", default=None, metavar="값",
-                    help="분류 · 스위치 · 가정 키 숫자 · 원가 줄 대응 줄을 닫을 때 그 줄의 지금 값(사람이 적는다). 예: 운전자본 · 포함 · 0.03 · 35=운전자본,37=이자부부채")
+                    help="분류 · 스위치 · 가정 키 숫자 · 원가 줄 대응 줄을 닫을 때 그 줄의 지금 값(사람이 적는다). 예: 운전자본 · 포함 · 0.03 · 35=운전자본,37=이자부부채. 음수는 --확인=-0.03 꼴")
+    음 = 음수확인잡기(sys.argv[1:])                       # 고침 32회(판정 18회차 한섬). argparse 오류 글 앞에서 붙잡는다
+    if 음:
+        sys.stderr.write(음 + "\n")
+        sys.exit(입력오류)
     a = ap.parse_args()
     if a.확인 is not None and not a.사유:
         sys.stderr.write("`--확인` 은 `--사유 키 \"까닭\"` 과 함께 씁니다\n")
