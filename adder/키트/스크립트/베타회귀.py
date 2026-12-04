@@ -3,23 +3,23 @@
 
 왜 만들었나 — 야간 80곳 실측에서 매핑표 저β 업종(0.28~0.47)이 값을 시장의
 2~7.5배로 부풀렸다(XOM +79% → CJ제일제당 +646%). 베타 규칙(블룸버그 없이 구하기)의
-유사기업 회귀를 **이미 쓰는 시세 창구(네이버)만으로** 돌린다 — 웹 수치 금지
+유사기업 회귀를 **키트가 쓰는 공식 시세 창구(`시세창구.py`)만으로** 돌린다. 웹 수치 금지
 조문의 예외인 시세 창구 그대로, 재무 수치는 손대지 않는다.
 
-방법 — 주간 수익률 · 회귀 창 `--창년`(기본 5년 — 2026-10-16 결정. 옛 기본은 약 2년):
-  · 국내: siseJson 일봉(기준일−창년 ~ 기준일) → 주 마지막 거래일 종가 → 수익률,
-    시장은 **종목의 상장시장 지수(KOSPI 또는 KOSDAQ)**.
-  · 미국: `sec_주봉.py` 의 Yahoo 주봉(창년 전체 · 수정주가)을 종목 · 지수(^GSPC) 둘 다 같은 창구로 받는다.
-    그 모듈을 못 읽거나 Yahoo 가 실패하면 종전 창구(naver chart/foreign weekCandle **110주 ≈ 2.1년** · .INX)로
-    물러서고 그 사실과 실제 표본 수를 줄마다 적는다. 두 창구를 한 회귀에 섞지 않는다(주 라벨 관행이 다르다).
+방법. 주간 수익률 · 회귀 창 `--창년`(기본 5년. 2026-10-16 결정. 옛 기본은 약 2년):
+  · 국내: 공공데이터포털 주식시세 일봉(기준일 앞 창년부터 기준일까지, 권리 사건 조정)의 주 마지막 거래일 종가로 수익률을 낸다.
+    시장은 **종목의 상장시장 지수(KOSPI 또는 KOSDAQ)** 이고 지수 일봉은 한국은행 경제통계다.
+  · 미국: `sec_주봉.py` 의 주봉(공식 창구 Alpha Vantage · 창년 전체 · 분할 조정)을 종목과 지수(^GSPC 는 SPY 로 대신) 둘 다 같은 창구로 받는다.
+    그 모듈을 못 읽거나 공식 창구가 실패하면 회귀하지 않고 「조회 실패」로 적는다. 종전 폴백(네이버 해외 주봉 110주)은 robots.txt 가
+    자동 접근을 금지해 2026-12-05 에 끊었다. 대안은 시세 파일을 사람이 넣고 회차에서 회귀하는 것이다.
 
 **KOSDAQ 지원 (펄29).** 옛 판은 국내를 전부 KOSPI 로 회귀했다 — KOSDAQ 대상회사(펄어비스)는
 자체 회귀를 못 내고 KOSPI 값(βL −0.224 · R² 0.01)을 「참고만」으로 적었다. 베타 규칙: 「한국 종목이라고
 KOSPI 를 자동으로 붙이지 않는다. 상장 시장을 먼저 확인한다」.
   · 시장 확인 순서: `코드:KOSDAQ` 처럼 직접 준 값 → `--시장` → 회차 캐시(_dartcache/상장명부_KIND.csv ·
-    _raw/peers/company/*.json corp_cls · 산업분류*.csv 상장구분) → 네이버 종목 기본정보
-    `m.stock.naver.com/api/stock/{코드}/basic` 의 stockExchangeType(KS·KQ) — 시세와 같은 창구다
-  · 지수 시세는 같은 siseJson 창구의 `symbol=KOSPI|KOSDAQ` 일봉이다(기존 출처 체계 그대로)
+    _raw/peers/company/*.json corp_cls · 산업분류*.csv 상장구분), 그다음 공공데이터포털 주식시세의 시장 구분(`mrktCtg`).
+    시세와 같은 공식 창구다(종전 네이버 종목 기본정보는 robots.txt 가 자동 접근을 금지해 2026-11-29 에 뺐다)
+  · 지수 시세는 한국은행 경제통계의 KOSPI · KOSDAQ 일봉이다
   · 끝내 못 정하면 회귀하지 않고 「시장 확인 불가」로 적는다 — 추측해서 붙이지 않는다
   · OLS: βL = cov(r_i, r_m) / var(r_m). R²·표본수를 함께 낸다 — R² 가 낮으면
     회귀 자체가 약하다는 뜻이니 그것도 판단 재료다.
@@ -42,26 +42,17 @@ import os
 import sys
 import time
 
-import requests
-
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "_raw", "베타회귀")
-H = {"User-Agent": "DCF-research/1.0"}
-FOREIGN = "https://api.stock.naver.com/chart/foreign/%s/%s?periodType=weekCandle&count=110"
-try:                                                         # 미국 — Yahoo 창년 주봉(sec_주봉.py)
-    _jspec = importlib.util.spec_from_file_location("sec_주봉", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                              "sec_주봉.py"))
+_여기 = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _여기)
+try:                                                         # 미국: 창년 주봉(sec_주봉.py · 공식 창구)
+    _jspec = importlib.util.spec_from_file_location("sec_주봉", os.path.join(_여기, "sec_주봉.py"))
     _jb = importlib.util.module_from_spec(_jspec)
     _jspec.loader.exec_module(_jb)
-except Exception:                                            # noqa: BLE001 — 폴백(naver 110주)
+except Exception:                                            # noqa: BLE001  모듈을 못 읽으면 미국 회귀를 하지 않는다
     _jb = None
-
-_여기 = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("naver_price",
-                                               os.path.join(_여기, "naver_price.py"))
-_np = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_np)
 
 
 def _캐시(이름, 만들기):
@@ -86,7 +77,7 @@ def 국내일봉(code, 부터, 까지):
 
 
 def 야후주봉(tic, 기준, 창년):
-    """Yahoo 창년 주봉 [(YYYYMMDD, 수정종가)] — sec_주봉.야후주봉 을 그대로 쓴다. 못 쓰면 None."""
+    """창년 주봉 [(YYYYMMDD, 분할 조정 종가)]. sec_주봉.야후주봉(이름은 옛 것. 창구는 공식 창구 Alpha Vantage)을 그대로 쓴다. 못 쓰면 None."""
     if _jb is None:
         return None
 
@@ -98,19 +89,6 @@ def 야후주봉(tic, 기준, 창년):
             return None
         return [(x[0], float(x[1])) for x in 줄] or None
     return _캐시("yh_%s_%s_%dy.json" % (tic.replace(".", "_").replace("^", ""), 기준, 창년), 받기)
-
-
-def 해외주봉(tic, 지수냐=False):
-    def 받기():
-        rc = tic if 지수냐 else _np.resolve_code(tic)
-        if not rc:
-            return None
-        r = requests.get(FOREIGN % ("index" if 지수냐 else "item", rc),
-                         headers=H, timeout=40)
-        j = r.json()
-        infos = j.get("priceInfos") or (j if isinstance(j, list) else [])
-        return [(x["localDate"], float(x["closePrice"])) for x in infos]
-    return _캐시("us_%s.json" % tic.replace(".", "_"), 받기)
 
 
 _시장 = {"Y": "KOSPI", "K": "KOSDAQ", "N": "KONEX", "KS": "KOSPI", "KQ": "KOSDAQ",
@@ -146,7 +124,7 @@ def 캐시시장(code, root=None):
 
 
 def 네이버시장(code):
-    """네이버 종목 기본정보의 stockExchangeType — 시세와 같은 창구. 캐시한다."""
+    """상장시장을 공식 시세 창구의 시장 구분으로 확인한다. 캐시한다(함수 이름은 옛 것을 둔다)."""
     def 받기():                                               # 2026-11-29 — 공공데이터포털 주식시세의 시장 구분(`mrktCtg`). 이름은 옛 것을 둔다
         import 시세창구 as _창                                   # noqa: PLC0415
         오 = datetime.date.today()
@@ -176,7 +154,7 @@ def 상장시장(항목, 기본=None, root=None):
     m, 근거 = 네이버시장(code)
     if m:
         return code, m, 근거
-    return code, None, "시장 확인 불가 — 캐시·네이버 기본정보 모두 실패"
+    return code, None, "시장 확인 불가. 캐시와 공식 시세 창구 시장 구분 모두 실패"
 
 
 def 주간화(rows):
@@ -190,8 +168,8 @@ def 주간화(rows):
 
 
 def 수익률(series):
-    """주간 **로그** 수익률(조립기와 같은 정의 — S7-16. 옛 판은 단순 수익률이었다). 가격 수익률이다(배당 미포함) —
-    국내 siseJson 종가 · 지수 · 미국 Yahoo 수정주가 대 ^GSPC 가격 지수의 차이는 근거에 적는다."""
+    """주간 **로그** 수익률(조립기와 같은 정의. S7-16. 옛 판은 단순 수익률이었다). 가격 수익률이다(배당 미포함).
+    국내 권리 사건 조정 종가 · 지수, 미국 분할 조정 종가 대 SPY(^GSPC 대신) 가격의 차이는 근거에 적는다."""
     import math
     return [math.log(series[i][1] / series[i - 1][1]) for i in range(1, len(series))
             if series[i][1] and series[i - 1][1] and series[i][1] > 0 and series[i - 1][1] > 0]
@@ -299,24 +277,18 @@ def main():
 
     if a.미국:
         yinx = 야후주봉("^GSPC", 기준, a.창년)
-        ninx = None
-
-        def 지수줄(창구):
-            nonlocal ninx
-            if 창구 == "Yahoo":
-                return yinx
-            if ninx is None:
-                ninx = [(d, c) for d, c in (해외주봉(".INX", 지수냐=True) or []) if d <= 기준]
-            return ninx
+        창구 = "공식 창구(SPY 로 대신)"
+        # 2026-12-05. 종전 폴백(네이버 해외 주봉 110주)은 robots.txt 가 자동 접근을 금지해 끊었다. 공식 창구가 실패하면 회귀하지 않는다
+        if not yinx:
+            print("%-14s %8s   지수 주봉(^GSPC 대신 SPY)을 공식 창구에서 받지 못했다. 이 도구는 다른 출처(네이버 · 야후)로 물러서지 않는다. "
+                  "대안: ALPHAVANTAGE_API_KEY 를 확인하고 다시 돌리거나, 시세 파일을 사람이 넣고 회차에서 회귀한다" % ("S&P500", "조회 실패"))
         for tic in [x.strip() for x in a.미국.split(",") if x.strip()]:
-            rows, 창구 = (야후주봉(tic, 기준, a.창년), "Yahoo") if yinx else (None, None)
+            rows = 야후주봉(tic, 기준, a.창년) if yinx else None
             if not rows:
-                rows, 창구 = 해외주봉(tic), "naver 110주 폴백"
-            if not rows:
-                print("%-14s %8s" % (tic, "조회 실패"))
+                print("%-14s %8s   공식 창구에서 받지 못했다(다른 출처로 물러서지 않는다)" % (tic, "조회 실패"))
                 continue
             rows = [(d, c) for d, c in rows if 부터 <= d <= 기준]
-            inx = [(d, c) for d, c in (지수줄("Yahoo" if 창구 == "Yahoo" else "naver") or []) if 부터 <= d <= 기준]
+            inx = [(d, c) for d, c in (yinx or []) if 부터 <= d <= 기준]
             def 주키(d):
                 dt = datetime.date(int(d[:4]), int(d[4:6]), int(d[6:8]))
                 return dt.isocalendar()[:2]

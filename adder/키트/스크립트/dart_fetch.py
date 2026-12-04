@@ -962,45 +962,33 @@ def _태그벗기기(h):
 
 
 def _뷰어우회(접수번호, 딱지):
-    """DART 공시뷰어에서 절 단위로 받는다 — `document.xml` 이 막혔을 때만 부른다.
-
-    **`딱지`(폴더 이름)를 넘긴다. 접수번호가 아니다.** 옛 판은 접수번호를 넘겨
-    뷰어 도구가 접수번호 이름의 폴더를 찾다가 실패했다(한화오션 회차에서 잡혔다).
-    """
-    try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import dart_뷰어원문 as V                              # noqa: PLC0415
-    except Exception as e:                                    # noqa: BLE001
-        sys.stderr.write("뷰어 우회 도구를 못 불렀습니다 — %s\n" % e)
-        return []
-    try:
-        낸것 = V.받기(딱지, 접수번호=접수번호)
-    except Exception as e:                                    # noqa: BLE001
-        sys.stderr.write("뷰어 우회도 실패했습니다 — %s\n" % e)
-        return []
-    print("  ※ document.xml 이 막혀 **뷰어 경로**로 받았습니다 — 같은 공시 원문입니다 "
-          "(절 %d개)" % len(낸것 or []))
-    return 낸것 or []
+    """`document.xml` 이 막혔을 때 부른다. 종전에는 DART 공시뷰어(dart.fss.or.kr)에서 절 단위로 받았다.
+    2026-12-05 에 그 길을 끊었다. 키트는 DART 뷰어를 쓰지 않는다(OpenDART API 와 `_dartcache` 만). 받지 않고 대안을 적은 뒤 빈 목록을 돌려준다.
+    함수 이름은 부르는 쪽 때문에 그대로 둔다."""
+    글 = ("  ※ 공시 원문 %s 을 받지 못했다(OpenDART document.xml 실패). 이 출처(DART 뷰어 dart.fss.or.kr)는 쓰지 않는다. "
+         "대안: 잠시 뒤 다시 돌린다(점검 status 800 은 대개 풀린다) · `_dartcache` 의 원문을 쓴다 · "
+         "공시 원문 파일을 사람이 받아 _raw/%s/ 에 넣는다" % (접수번호, 딱지))
+    print(글)
+    sys.stderr.write(글.strip() + "\n")
+    return []
 
 
 def 원문(접수번호, 딱지):
     """공시 원문 zip 을 받아 풀고 텍스트로 옮긴다. **주석은 여기에만 있다.**
 
-    **`document.xml` 이 막히면 뷰어 경로로 스스로 넘어간다.**
+    **`document.xml` 이 막히면 받지 않고 대안을 적는다(`_뷰어우회`).**
     실측(씨젠 회차, 2026-08-28): 이 엔드포인트가 회차 내내 `status 800`(시스템 점검)을
-    돌려주었다 — 네 번 재시도 모두 실패. 같은 키로 `company.json` 등 다른 엔드포인트는
+    돌려주었다. 네 번 재시도 모두 실패. 같은 키로 `company.json` 등 다른 엔드포인트는
     정상이었으니 키·한도 문제가 아니라 **그 엔드포인트만 막힌 것**이다.
-    주석(리스·이자비용·성격별 비용·이연법인세·**이월결손금**)은 원문에만 있으므로
-    여기서 멈추면 회차가 통째로 막힌다. 그래서 **DART 공시뷰어에서 절 단위로 받는
-    우회 경로**(`dart_뷰어원문.py`)로 넘어간다. **같은 공시 원문이다** — 포털·뉴스에서
-    옮겨 적는 것이 아니다.
+    주석(리스·이자비용·성격별 비용·이연법인세·**이월결손금**)은 원문에만 있다.
+    종전에는 DART 공시뷰어로 넘어갔으나 2026-12-05 에 그 길을 끊었다(키트는 DART 뷰어를 쓰지 않는다).
     """
     낼곳 = os.path.join(RAW, 딱지)
     os.makedirs(낼곳, exist_ok=True)
     try:
         r = _get("document.xml", rcept_no=접수번호)
     except Exception as e:                                    # noqa: BLE001
-        sys.stderr.write("document.xml 호출 실패(%s) — 뷰어 경로로 넘어갑니다\n" % e)
+        sys.stderr.write("document.xml 호출 실패(%s)\n" % e)
         return _뷰어우회(접수번호, 딱지)
     if r.content[:2] != b"PK":
         머리 = r.content[:200]
@@ -1010,7 +998,7 @@ def 원문(접수번호, 딱지):
         except ValueError:
             pass
         점검 = b"800" in 머리 or "시스템 점검".encode("utf-8") in 머리
-        sys.stderr.write("원문이 zip 이 아닙니다%s — 뷰어 경로로 넘어갑니다. 앞머리: %r\n"
+        sys.stderr.write("원문이 zip 이 아닙니다%s. 앞머리: %r\n"
                          % ("(시스템 점검으로 보입니다)" if 점검 else "", 머리[:120]))
         return _뷰어우회(접수번호, 딱지)
     낸것 = []

@@ -189,7 +189,7 @@ def 시장변동(가정, R, 자리, 설=None, 종가=None):
 
 
 def 지수받기(가정, 자리, 설=None):
-    """레터_지수.csv — 표시통화 시장의 대표 지수 일봉(F 앞 30일 ~ T). 국내 KOSPI(네이버 지수 창구) · 미국 S&P 500(야후 ^GSPC). → (경로, 줄 수)."""
+    """레터_지수.csv. 표시통화 시장의 대표 지수 일봉(F 앞 30일부터 T 까지). 국내 KOSPI(한국은행 경제통계 802Y001) · 미국 S&P 500(공식 창구 Alpha Vantage 의 SPY 로 대신). 돌려주는 것은 (경로, 줄 수)."""
     import urllib.request                                   # noqa: PLC0415
     import urllib.parse                                     # noqa: PLC0415
     import 기준일 as _기                                    # noqa: PLC0415

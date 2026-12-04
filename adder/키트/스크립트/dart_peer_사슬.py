@@ -174,7 +174,7 @@ def 거래량다시(code, 부터, 까지, key):
 
 
 def 시세한벌(code, 부터, 까지, tf):
-    """siseJson 기간 창구 — 회차 규약 그대로 sise_{code}_{tf}_{부터}_{까지}.json 에 캐시."""
+    """공식 시세 창구(시세창구.py)의 기간 시세. 회차 규약 그대로 sise_{code}_{tf}_{부터}_{까지}.json 에 캐시."""
     key = "%s_%s_%s_%s" % (code, tf, 부터, 까지)
     p = os.path.join(PEER, "sise_%s.json" % key)
     if os.path.exists(p):

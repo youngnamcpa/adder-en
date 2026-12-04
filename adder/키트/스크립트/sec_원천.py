@@ -28,6 +28,7 @@ import datetime
 import io
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -326,10 +327,18 @@ _기본문턱 = {
     "영업외대조허용": (0.002,),
     "유동차입대체태그": ("DebtCurrent", "LongTermNotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent"),
     "유동차입총액태그": ("DebtCurrent",),
+    "판관잔여닫기태그": ("+RestructuringCharges", "+RestructuringCosts", "+RestructuringCostsAndAssetImpairmentCharges",
+                    "+RestructuringSettlementAndImpairmentProvisions", "+OtherCostAndExpenseOperating", "-OtherOperatingIncomeExpenseNet",
+                    "+BusinessCombinationAcquisitionRelatedCosts", "+AssetImpairmentCharges"),
+    "판관잔여닫기확장꼴": ("+(?i)^Restructuring.*(Charges?|Costs?|Net|Other)$", "+(?i)^(Acquisition|Merger).*(Charges?|Costs?)$",
+                      "-(?i)^OtherOperating(Income|Gain).*(Net)?$"),
+    "판관잔여닫기묶음": (2,),
+    "받을행없음꼴": ("(?i)GovernmentAssistance", "(?i)CHIPS", "(?i)InvestmentTaxCredit", "(?i)GovernmentGrant"),
+    "받을행없음제외꼴": ("(?i)(Number|Maximum|Percent|Rate|Deferred|Cumulative)",),
 }
 
 
-_수문턱 = ("분할의심띠", "주식수가중대조띠", "영업외대조허용")
+_수문턱 = ("분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음")
 
 
 def _문턱(키):
@@ -352,6 +361,11 @@ _미배분제외말 = _문턱("미배분제외말")
 _분할띠 = _문턱("분할의심띠")
 _가중띠 = _문턱("주식수가중대조띠")
 _영업외허용 = _문턱("영업외대조허용")[0]
+_판관닫기 = tuple((t[0], t[1:]) for t in _문턱("판관잔여닫기태그") if isinstance(t, str) and t[:1] in "+-" and len(t) > 1)
+_판관닫기확장 = tuple((t[0], re.compile(t[1:])) for t in _문턱("판관잔여닫기확장꼴") if isinstance(t, str) and t[:1] in "+-" and len(t) > 1)
+_판관닫기묶음 = max(1, int(_문턱("판관잔여닫기묶음")[0]))
+_받을행없음 = tuple(re.compile(t) for t in _문턱("받을행없음꼴") if isinstance(t, str))
+_받을행없음제외 = tuple(re.compile(t) for t in _문턱("받을행없음제외꼴") if isinstance(t, str))
 # 38 유동성장기부채의 대체 태그를 대표 태그 뒤에 잇는다(열마다 값이 있는 첫 태그 · 비합산). 총액 태그(DebtCurrent)는 단기차입을 품을 수 있어
 # 그 열에 37 이 따로 있으면 값은 두고 겹침 의심을 알린다(조립 끝의 「유동 차입 겹침」)
 _유동차입대체 = tuple(t for t in _문턱("유동차입대체태그") if t not in 잔액표[38][1])
@@ -442,6 +456,34 @@ def 클래스주식(폴더):
         if 쓴:
             파일들.append(이름)
     return 낸, 파일들
+
+
+def 인스턴스흐름(폴더):
+    """`폴더`(보통 `_raw/xbrl`)에 받아 둔 정기 공시 XBRL 인스턴스의 **차원 없는 기간 사실**: {개념 QName: [(시작, 끝, 값, 접수번호)]}.
+
+    companyfacts 는 회사 확장 태그를 싣지 않는다(실측 TXN: 손익 「Restructuring charges/other」 가 txn:RestructuringChargesAndOtherNet).
+    65행 잔여 닫기와 받을 행 없는 태그 경보에만 쓴다. 차원 파싱은 `sec_부문.차원파싱`. 폴더가 없거나 못 읽으면 빈 것."""
+    낸 = {}
+    if not 폴더 or not os.path.isdir(폴더):
+        return 낸
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import sec_부문 as _부                                   # noqa: PLC0415
+    except Exception:                                        # noqa: BLE001: 없으면 이 길을 건너뛴다
+        return 낸
+    for 이름 in sorted(os.listdir(폴더)):
+        if not 이름.lower().endswith(".xml") or 이름.lower().endswith("_lab.xml"):
+            continue
+        try:
+            파 = _부.차원파싱(open(os.path.join(폴더, 이름), "rb").read())
+        except Exception:                                    # noqa: BLE001: 깨진 파일은 건너뛴다
+            continue
+        for x in 파["사실"]:
+            c = 파["맥락"].get(x["맥락"]) or {}
+            if c.get("차원") or c.get("형식차원") or not c.get("시작") or not _부._돈단위(x.get("단위")):
+                continue
+            낸.setdefault(x["개념"], []).append((c["시작"], c["끝"], float(x["값"]), 이름[:-4]))
+    return 낸
 
 
 def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
@@ -638,8 +680,37 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     #   ① `OperatingExpenses` 가 잔여와 맞으면 그것을 쓴다 (뜻이 회사마다 갈리는 태그라 **맞을 때만**)
     #   ② 합산 + 구조조정비(`RestructuringCharges` 등)가 잔여와 맞으면 그것을 쓴다
     #   ③ 둘 다 아니면 값을 두고 갭을 `주의` 에 적는다 — 메우지 않는다
-    _구조조정 = ("RestructuringCharges", "RestructuringCosts",
-              "RestructuringCostsAndAssetImpairmentCharges")
+    #   (2026-12-05 미국시험 4회 결함 7, TXN) ② 의 태그는 `sec_원천문턱.json` 판관잔여닫기태그(us-gaap, 부호 + 는 비용 · - 는 이익)와
+    #   판관잔여닫기확장꼴(회사 확장 태그 이름 꼴, 받아 둔 XBRL 인스턴스에서 읽는다. companyfacts 는 확장 태그를 싣지 않는다).
+    #   실측 TXN: 「Restructuring charges/other」 는 txn:RestructuringChargesAndOtherNet(FY2024 -124 이익 · FY2025 117), 9M26 은
+    #   BusinessCombinationAcquisitionRelatedCosts 41. 한 태그로 안 닫히면 판관잔여닫기묶음 개까지 묶어 보고, 같은 크기의 묶음이 둘 이상 닫히면 고치지 않는다
+    import itertools                                         # noqa: PLC0415
+    인흐름 = 인스턴스흐름(xbrl폴더 if xbrl폴더 is not None else os.path.join(RAW, "xbrl"))
+
+    def _인값(개념, 시, 끝):
+        가 = [x for x in 인흐름.get(개념) or [] if abs(_일수(x[0], 시)) <= 근접 and abs(_일수(x[1], 끝)) <= 근접]
+        return sorted(가, key=lambda x: x[3])[-1][2] if 가 else None
+
+    def _닫기후보(i):
+        시, 끝 = 흐름기간들[i]
+        낸 = []
+        for 부호, t in _판관닫기:
+            v, _t = _고르기(us, (t,), 흐름뽑기(시, 끝), 통화)
+            if v is None:
+                v = _인값("us-gaap:%s" % t, 시, 끝)
+            if v:
+                낸.append((t, v if 부호 == "+" else -v))
+        for 개념 in sorted(인흐름):
+            ns, _, 이름 = 개념.partition(":")
+            if ns in ("us-gaap", "ifrs-full", "dei", "srt"):
+                continue
+            for 부호, 꼴 in _판관닫기확장:
+                if 꼴.search(이름):
+                    v = _인값(개념, 시, 끝)
+                    if v:
+                        낸.append((개념, v if 부호 == "+" else -v))
+                    break
+        return 낸
     판관보정 = []
     for i in range(n):
         매, 원, 영 = _값(62, i), _값(63, i), _값(66, i)
@@ -654,14 +725,18 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
         새, 어떻게 = None, None
         if oe is not None and abs(oe - 잔여) <= 허용:
             새, 어떻게 = oe, "OperatingExpenses(잔여와 일치)"
-        else:
-            rc, rct = None, []
-            for _r in _구조조정:
-                rc, rct = _고르기(us, (_r,), 흐름뽑기(*흐름기간들[i]), 통화)
-                if rc is not None:
+        elif 판 is not None:
+            후 = _닫기후보(i)
+            for k in range(1, _판관닫기묶음 + 1):
+                맞 = [c for c in itertools.combinations(후, k) if abs(판 + sum(v for _t, v in c) - 잔여) <= 허용]
+                if len(맞) == 1:
+                    새 = 판 + sum(v for _t, v in 맞[0])
+                    어떻게 = "합산 %s(잔여와 일치)" % " ".join("%s %s" % ("+" if v >= 0 else "-", t) for t, v in 맞[0])
                     break
-            if rc is not None and 판 is not None and abs(판 + rc - 잔여) <= 허용:
-                새, 어떻게 = 판 + rc, "합산 + %s(잔여와 일치)" % rct[0]
+                if 맞:
+                    주의.append("**65행 판관비 %s열을 닫는 태그 묶음이 %d개입니다**(%s). 고르지 않았습니다. 손익 원문의 영업비용 줄로 고르십시오"
+                               % (열글[i], len(맞), " / ".join(" + ".join(t for t, _v in c) for c in 맞)))
+                    break
         if 새 is not None:
             판관보정.append((i, 판, 새, 어떻게))
             벌 = 원천.get("65") or [None] * n
@@ -671,7 +746,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                 못찾음.remove(65)
         else:
             주의.append("**65행 판관비 %s열이 잔여(매출 − 매출원가 − 영업이익)와 %s 벌어졌습니다**"
-                       "(매출의 %.2f%%). 총영업비용 태그로도 구조조정비로도 안 닫힙니다 — "
+                       "(매출의 %.2f%%). 총영업비용 태그로도 구조조정 · 기타 영업손익 태그(sec_원천문턱.json 판관잔여닫기태그 · 확장꼴)로도 안 닫힙니다. "
                        "10-K/10-Q 손익의 영업비용 줄을 원문으로 세십시오"
                        % (열글[i], format(int((판 or 0) - 잔여), ","),
                           abs((판 or 0) - 잔여) / abs(매) * 100))
@@ -683,6 +758,31 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                    % " · ".join("%s열 %s 에서 %s(%s)" % (열글[i], format(int(a or 0), ","),
                                                      format(int(b), ","), c)
                                 for i, a, b, c in 판관보정))
+
+    # ── **받을 행이 없는 태그**(2026-12-05 미국시험 4회 결함 7, TXN) ─────────────────
+    # 정부 보조(CHIPS 장려금) · 투자세액공제(ITC) 같은 흐름은 13번에 받을 행이 없다(모형에 새 구조를 두지 않는다). 실적 열 기간에 값이 있으면
+    # 알린다. 어느 행(설비투자 차감 · 기타 · 법인세)에 둘지는 사람이 정한다. 태그 이름 꼴은 sec_원천문턱.json 받을행없음꼴 · 받을행없음제외꼴
+    if _받을행없음:
+        본다 = {}
+        for t, 자료 in us.items():
+            if any(p.search(t) for p in _받을행없음) and not any(p.search(t) for p in _받을행없음제외):
+                for i in range(n):
+                    v, _t = _고르기(us, (t,), 흐름뽑기(*흐름기간들[i]), 통화)
+                    if v:
+                        본다.setdefault("us-gaap:%s" % t, {})[i] = v
+        for 개념 in sorted(인흐름):
+            이름 = 개념.split(":", 1)[-1]
+            if 개념 in 본다 or not any(p.search(이름) for p in _받을행없음) or any(p.search(이름) for p in _받을행없음제외):
+                continue
+            for i in range(n):
+                v = _인값(개념, *흐름기간들[i])
+                if v:
+                    본다.setdefault(개념, {})[i] = v
+        if 본다:
+            주의.append("**13번에 받을 행이 없는 흐름 태그에 값이 있습니다**(정부 보조 · 투자세액공제 꼴): %s. 모형은 이 흐름을 따로 담지 않습니다. "
+                       "설비투자에서 뺄지 · 기타로 둘지 · 법인세로 볼지 사람이 정하고 그 행의 근거에 적으십시오"
+                       % " · ".join("%s %s" % (개념, " ".join("%s열 %s" % (열글[i], format(int(v), ",")) for i, v in sorted(칸.items())))
+                                    for 개념, 칸 in sorted(본다.items())))
 
     # ── **77행 상각은 세 열을 한 범위(한 태그)로 잡는다** (2026-09-13, CRM 실측) ─────────
     # 옛 판은 열마다 후보를 앞에서부터 훑어 **열마다 다른 태그**가 잡혔다. 실측(CRM):
