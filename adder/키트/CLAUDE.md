@@ -12,9 +12,12 @@
 > 4. **Automatic 17-Sheet English Excel Workbook Output**:
 >    - `워크북마감.py` automatically runs `scripts/export_en_workbook.py` at completion: it preserves the coordinate-verified internal copy at `짓기/_internal_ko.xlsx` (for `대조.py` and `자체검사.py`) and exports the user-facing `<Company>_DCF.xlsx` with English sheet names (`0. Summary`, then `1. Value_per_share` through `17. Driver_map_and_evidence`), English formulas/dropdowns and USD cents formatting, then checks the result: Korean left in cells the kit wrote, cells that differ from the kit's translation table, Korean in names or properties, broken links, and a recalculation match against the internal copy. The verdict is stored in the close record (`영문점검`) and the delivery gate (`납품관문`) blocks on a failure. Korean the author wrote in the assumptions file, template guidance left unchanged, and titles quoted from Korean sources stay as written and are listed by cell address.
 >    - You can also invoke `python -X utf8 scripts/export_en_workbook.py <input.xlsx> <output.xlsx>` directly at any time.
->    - **Run chain**: `python -X utf8 스크립트/회차실행.py` runs the default chain, which is the workbook path (engine, build, fill, close, checks, cross-check) and ends at the delivery gate (`납품관문`). The Korean letter stages and `레터*.py` scripts are no longer in the kit. A stage list such as `--단계 엔진,짓기,붓기,마감,대조` still works; `격자` is gone.
+>    - **Run chain**: `python -X utf8 스크립트/회차실행.py 돌기 --가정 가정_<TICKER>.json --국가 US` runs the default chain in order and skips stages already done with the same inputs. It assembles the sources, runs the engine, builds and fills the workbook, closes and checks it, cross-checks it against the engine and ends at the delivery gate (`납품관문`). The Korean letter stages and `레터*.py` scripts are no longer in the kit. A stage list such as `--단계 엔진,짓기,붓기,마감,대조` still works; `격자` is gone.
+>    - **Between the financial data date and the valuation date**: when the financial data date (F) differs from the valuation date (T), the chain runs two more steps. `스크립트/사이자본거래.py` collects dividends, share repurchases and share issues in (F, T] from SEC filings into `_raw/사이자본거래.json`. `스크립트/공시채움.py --적기` then writes them to sheet 13 lines 131 to 135 (valuation-date column), which the engine carries from F to T. An event the tools cannot read is left blank as unverified, never filled with 0, and the delivery gate stays closed until a person closes it. If your chain does not list these steps, run them before the workbook stages: `python -X utf8 스크립트/사이자본거래.py --가정 가정_<TICKER>.json --국가 US --ticker <TICKER>`, then `python -X utf8 스크립트/공시채움.py 가정_<TICKER>.json --적기`.
+>    - **Closing a line by hand**: enter the value in the valuation-date column of sheet 13 (the assumptions `원천` block) and start the third evidence entry of that line (`원천근거.<line>[2]`) with `Human confirmed: <source>`, or with `Confirmed none: <source>` when there was no event. Name the filing or announcement after the colon. The Korean marks `사람 확인: 출처` and `없음 확인: 출처` work the same way.
+>    - **Prices (Alpha Vantage)**: US closes and the index proxy come from Alpha Vantage (`ALPHAVANTAGE_API_KEY`). The free key allows 25 requests a day. When the limit is used up the price and index stages stop and make up no values. Run them again the next day, or save daily closes from a source you are allowed to use as `레터_주가.csv` and `레터_지수.csv` in the run folder (lines starting with `#` name the source, then `date,close`), leave the `주가` and `지수` stages out of the stage list, and give the valuation-date close with `--종가`.
 >    - **Native English build (optional)**: `회차실행.py --언어 en` builds the workbook in English from the generator (`templates/en/`, `짓기/<Company>_DCF.en.xlsx`) and writes the `0. Summary` sheet in English. It needs the English summary manuscript `_raw/요약원고.en.json`; without it the English stages are skipped. The export step above leaves such a workbook as is.
->    - **Valuation Memorandum (`Letter_<TICKER>.md`)**: generate it with `python -X utf8 scripts/build_en_letter.py 가정_<TICKER>.json --workbook <Company>_DCF.xlsx -o Letter_<TICKER>.md`.
+>    - **Valuation Memorandum (`Letter_<TICKER>.md`)**: generate it with `python -X utf8 scripts/build_en_letter.py 가정_<TICKER>.json --workbook 짓기/<Company>_DCF.xlsx -o Letter_<TICKER>.md` (the workbook sits in `짓기/`). The memo states the delivery gate result, the open items in `_raw/넘긴몫.json`, entries marked TEST ONLY, defaults still awaiting a person, and the (F, T] capital transaction bridge. It reads the scenario cell address from the workbook's coordinate map. Without a workbook file it says that no workbook was found.
 > 5. **English Preflight & Setup Commands**:
 >    - Preflight check: `python -X utf8 scripts/preflight.py` (or `/preflight`)
 >    - Save SEC contact email privately: `python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL`
@@ -293,12 +296,11 @@ S 가 본 뒤 가정을 고치면(값이든 근거든) 회차실행 「기법재
 | 독립 리서치 보고서(국내) | 한국IR협의회 기업리서치센터 `www.kirs.or.kr/research/<research22_1 인소싱 · research 아웃소싱 · valueup 밸류업>.html?mode=search&area=code2&keyword=<종목코드>`(키 · 로그인 없음 · PDF 는 `w4.kirs.or.kr/download/…` 바로 받기). `python 스크립트/kirs_리포트.py 받기 --종목 <6자리> --기준일 <평가기준일> --게시판 모두` → `_raw/리포트/KIRS_<종목>_<날짜>.pdf` · `.txt` · `KIRS_<종목>.json`(「KIRS리포트/1」). 인증서는 운영체제 저장소(`truststore`)를 쓰고, 없으면 AIA 중간 인증서를 받아 certifi 로 검증한다. 둘 다 안 되면 확인 불가로 건너뛰고 종료 코드 0. **축만 가져온다 — 증권사 리포트와 같은 규칙**(2026-10-25 결정) |
 | 채권 수익률 | 금융투자협회 채권정보센터. 국고채와 등급별 회사채를 같은 곳에서 받는다 |
 | 다모다란 | **자료 페이지에서 링크를 찾아 받는다.** `pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html` |
-| 주가·지수·환율 | 네이버페이 증권. 국내와 해외를 같은 곳에서 받는다.
+| 주가·지수·환율 | 공식 창구(`스크립트/시세창구.py`). 국내 종목은 공공데이터포털 주식시세(`DATA_GO_KR_KEY`), 국내 지수 · 원화 환율은 한국은행 경제통계(`ECOS_API_KEY`), 미국 종목은 Alpha Vantage(`ALPHAVANTAGE_API_KEY` · S&P 500 은 SPY 로 대신). 네이버 금융 · 야후 금융은 robots.txt 가 자동 접근을 금지해 쓰지 않는다(2026-11-29) |
 | 대만 상장사 재무(연결 · 개별, 분기 · 연간) | 公開資訊觀測站(MOPS) `mopsov.twse.com.tw/server-java/t164sb01?step=1&CO_ID=<종목>&SYEAR=<서기>&SSEASON=<1~4>&REPORT_ID=<C 연결 · A 개별>` — **인라인 XBRL**(ifrs-full 태그 · 맥락) · 키 없음 — `tw_원천.py` → `_raw/companyfacts.json` 에 companyfacts 꼴로(ADR 없는 회사는 새로 짓는다) → `sec_원천.py` 가 그대로 조립 (2026-10-24 W13) |
 | 대만 원주 종가 | 臺灣證券交易所 `STOCK_DAY`(일별 · 민국 연도) — `tw_원천.py --종가 YYYY-MM-DD` → `_raw/tw/종가_<종목>_<날짜>.json`(휴장이면 앞 마지막 거래일) — TPEx(上櫃) 종목은 이 창구 밖 (2026-10-24 W13) |
 | SEC companyfacts 지연 | 공시 색인(`Archives/edgar/data/<cik>/<접수번호>/index.json`)의 XBRL 인스턴스(`*_htm.xml`) — `sec_xbrl보충.py` — submissions 의 XBRL 정기 공시 가운데 companyfacts 가 본문 사실을 싣지 않은 것을 인스턴스에서 보충(비차원 · 표준 이름공간만 · 더하기만 · `_보충` 출처) (2026-10-24 W13) |
 | 미국 · 해외 발행인 부문 매출 · 부문 손익(연간 · 분기 · 누계) | 공시 색인(`Archives/edgar/data/<cik>/<접수번호>/index.json`)의 XBRL 인스턴스(`*_htm.xml`)와 라벨(`*_lab.xml`) — `sec_부문.py` — **companyfacts 는 비차원 사실만 싣는다**. 표준 부문 축(`us-gaap:StatementBusinessSegmentsAxis` · `ifrs-full:SegmentsAxis` 꼴)의 차원 사실 → `_raw/부문매출.json`(「부문매출/1」). 원문 HTML 표 읽기보다 먼저다 (2026-10-25 Y3-2) |
-지수는 `chart/domestic/index/KOSPI` · `KOSDAQ` · `chart/foreign/index/.INX` |
 
 | **국내 전 상장사 본표 전 계정(패널)** | OpenDART 공시정보활용마당 「재무정보 일괄다운로드」 `opendart.fss.or.kr/disclosureinfo/fnltt/dwld/main.do` — 사업연도 · 보고서 · 재무제표(BS · PL · CF · CE) ZIP(탭 TXT · cp949 · 표준 항목코드). 로그인 · 인증키 없이 세션으로 받힌다(2026-10-22 실측 — 2015~2026 · 172 ZIP). `dart_일괄패널.py` 가 상세 패널(`기저율/일괄/상세_{연도}.csv`)로 짓는다. **회사 하나의 재무는 여전히 fnlttSinglAcntAll — 이것은 패널(같은 집단) 용도다** |
 | **주석 태그(XBRL 원본)** | OpenDART `api/fnlttXbrl.xml?crtfc_key&rcept_no&reprt_code` → ZIP 안 인스턴스(`*.xbrl`) — 성격별 비용 · 유형자산 변동(종류 축) · 인건비 태그. 2025FY 부터 비금융 전 상장사. `주석태그.py` 가 A3 텍스트 추출값과 대사한다(재무 주석이라 재무기준일의 보고서를 찾는다 — `기준일.재무기준일` · 2026-10-25 날짜 둘) |
@@ -653,7 +655,7 @@ python 스크립트/naver_price.py --ticker 011230 --domestic --부터 20230601 
 python 스크립트/sec_fetch.py --ticker PLTR                  # CIK 역조회·제출 이력·companyfacts → _raw/
 python 스크립트/htm2txt.py                                  # 받아 둔 10-K·10-Q htm → 표 구조 살린 txt
 python 스크립트/market_data.py --date 2026-06-30            # 무위험이자율·ERP·스프레드 캐시
-python 스크립트/naver_price.py --ticker PLTR                # 주봉 시세 (국내는 --domestic, 지수는 --index)
+python 스크립트/sec_주봉.py --tickers PLTR,^GSPC --기준일 2026-06-30   # 주봉 시세(공식 창구 Alpha Vantage. ^GSPC 는 SPY 로 대신)
 ```
 
 - SEC 는 WebFetch 로 열면 403 이 난다. **User-Agent 에 연락처(`SEC_CONTACT_EMAIL`)를 붙인 requests 로만 간다** — 키트 sec 도구가
@@ -3097,6 +3099,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
   ⑤ 소각은 유통주식수를 바꾸지 않는다 ⑥ 전환 · 교환은 주식수만(사채 금액은 재무기준일 이자부부채에 들었는지 사람이 보고 131 에 더한다)
   ⑦ 못 읽은 사건은 0 으로 메우지 않는다. 미국은 10-Q 가 T 뒤라 8-K 배당(주당 × 표지 주식수 — 참고)과 「사람이 적는다」 줄(자기주식 매입 · 행사 · 공모)이다.
   그다음 `공시채움.py 가정.json --적기` ⑦ 이 13번 131 ~ 135(기준일 열)와 `관측.사이자본거래` 를 채운다(이월 판에서만 — 02_줄번호 3절).
+  기본 사슬 `회차실행.py 돌기` 는 F ≠ T 면 원천 뒤에 이 둘(「사이」 · 「사이채움」 단계)을 돌린다. 파일이 없거나 날짜가 가정과 다르면 자체검사 경보 · 넘긴몫 `사이미실행` · 납품관문이 막는다(미국시험 4회차).
   실측(2026-10-25 · F 2026-06-30 · T 2026-10-23 · 국내 메모리 대형사): 사건 8 · 반영 3(ADR 원주 제3자배정 증자 · 보상 처분 82주 · 분기 배당) ·
   진행 중 자기주식 취득 결정 하나가 확인 불가(취득 기간이 T 뒤에 끝나 결과보고서가 T 뒤) · F 앞 배당 결정 하나는 미지급 표지 · 두 번째 돌기 OpenDART 0 콜
 
@@ -4609,8 +4612,8 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
   주식은 후순위다. **Ke ≤ 세전 Kd 는 재무론적으로 성립하지 않고, 스프레드가 1%p 를
   밑돌면 경기민감 산업에서는 거의 언제나 표본 문제다.** 실측(한화오션 2차):
   Ke 7.13% · 세전 Kd 7.10% 로 스프레드가 **0.03%p** 였다.
-    · **가장 흔한 원인은 회귀 창이 짧은 것이다.** 확정 출처(네이버 주봉)가 캔들 110개
-      상한이라 회귀가 2.1년에 그치는데, 그 구간이 해당 업종의 **저변동 상승 국면**이면
+    · **가장 흔한 원인은 회귀 창이 짧은 것이다.** 옛 출처(네이버 주봉, 2026-11-29 에 뺐다)는 캔들 110개
+      상한이라 회귀가 2.1년에 그쳤다. 상장 이력이 짧은 회사는 지금도 그렇다. 그 구간이 해당 업종의 **저변동 상승 국면**이면
       사이클 위험이 통째로 빠진다. 표본 수가 적으면 더 심하다
     · **처방은 셋이다** — ① 다모다란 산업 무차입베타(`스크립트/산업베타.py`, 지역 EM/GLOBAL)로
       바꾼다. 표본이 크고 창이 길어 사이클을 담는다 ② 부채베타를 반영해 리레버한다
@@ -4637,25 +4640,25 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
   수익률은 **로그 · 가격 수익률**로 통일한다(주가 · 지수 모두 배당 미포함 — 2026-10-17 S9 이월: `sec_주봉.py` 도 종목을 가격(`close`)으로 받는다.
   총수익으로 맞추려면 `--총수익` 과 총수익 지수를 함께 쓰고 근거에 적는다 · 그 전 캐시는 adjclose 라 `--새로` 로 다시 받는다, S7-16)
   결정계수와 관측치 수를 반드시 함께 출력한다
-- **주가의 출처와 창은 도구마다 다르다 — 실제로 받은 주 수를 적는다.**
-  · 네이버 차트 API(`api.stock.naver.com`) 주봉은 캔들 110개가 상한이라 최대 약 110주(2.1년)다. 시작일·종료일 파라미터는
-    무시된다 — 확정 출처의 알려진 한계다
-  · **국내 종목 · 지수는 `naver_price.py --부터/--까지`**(`api.finance.naver.com/siseJson.naver`, 기간 지정 · 상한 없음)로
+- **주가의 출처와 창은 도구마다 다르다. 실제로 받은 주 수를 적는다.**
+  · 시세는 모두 공식 창구(`시세창구.py`)에서 받는다. 종전 창구(네이버 차트 API 110개 상한 · 네이버 siseJson · Yahoo chart API)는
+    robots.txt 가 자동 접근을 금지해 2026-11-29 에 뺐고 남은 폴백도 2026-12-05 에 끊었다(이력)
+  · **국내 종목 · 지수는 `naver_price.py --domestic --부터/--까지`**(이름은 옛 것. 공공데이터포털 주식시세 · 한국은행 KOSPI · KOSDAQ, 기간 지정 · 상한 없음)로
     **5년 창을 그대로 받는다**
-  · 미국 · 해외 종목은 `sec_주봉.py`(Yahoo chart API — 실패하면 naver 110개 폴백)가 받고 **기본 창은 5년 주간**이다(`--창년`,
-    2026-10-16 코드 반영). 상장 5년 미만이면 있는 기간 전부를 받고 **실제 표본 주 수를 근거 칸에 적는다**
-  다른 출처로 창을 채우려면 전 종목을 같은 출처로 바꾸고 어느 출처인지 적는다 — 한 회차 안에서 두 창구를 섞지 않는다
-- **네이버가 커버하지 않는 시장이 있다**(일본 등 — reutersCode 해석 실패).
-  그 회사는 시세 확인 불가로 적고 표본에서 뺀 사실을 기록한다.
+  · 미국 종목은 `sec_주봉.py`(Alpha Vantage 주봉 · 분할 조정. 지수 ^GSPC 는 SPY 로 대신)가 받고 **기본 창은 5년 주간**이다(`--창년`,
+    2026-10-16 코드 반영). 상장 5년 미만이면 있는 기간 전부를 받고 **실제 표본 주 수를 근거 칸에 적는다**. 실패해도 다른 출처로 물러서지 않는다
+  다른 출처로 창을 채우려면 전 종목을 같은 출처로 바꾸고 어느 출처인지 적는다. 한 회차 안에서 두 창구를 섞지 않는다
+- **공식 창구가 커버하지 않는 시장이 있다**(일본 · 대만 · 유럽 같은 미국 밖 상장 종목과 해외 지수. 무료 공식 창구가 없다).
+  그 회사는 시세 확인 불가로 적고 표본에서 뺀 사실을 기록한다. 사람이 시세 파일을 넣으면 출처를 근거 칸에 적는다.
   일부만 다른 출처로 받아 섞지 않는다
 - **국내 종목은 창구가 다르다 — `스크립트/peer_기준일종가_국내.py` 를 쓴다.**
-  `peer_기준일종가.py` 는 해외 창구(`chart/foreign`)만 쓰기 때문에 **국내 6자리 코드가
-  전부 「reutersCode 확인 불가」로 떨어진다**(실측 CJ프레시웨이 회차: 21곳 중 21곳).
-  국내는 `api.finance.naver.com/siseJson.naver` 의 기간 지정 창구를 쓴다.
+  `peer_기준일종가.py` 는 미국 종목 창구(Alpha Vantage)만 쓰기 때문에 **국내 6자리 코드가
+  전부 실패로 떨어진다**(옛 판 실측 CJ프레시웨이 회차: 21곳 중 21곳).
+  국내는 공식 창구(공공데이터포털 주식시세)의 기간 지정 시세를 쓴다.
   **국내 회차에서 종가가 통째로 안 잡히면 이 파일을 안 쓴 것이다** — 시가총액이 비고,
   그러면 D/E 가 0 이 되어 **할인율이 조용히 무너진다**(검사 ⑲ 의 ⑤ 가 그 자리를 본다).
-- **해외 종목도 일봉 창구가 열려 있다** — `api.stock.naver.com` 의 `periodType=dayCandle` 이
-  해외에도 110거래일(약 5개월)을 준다. `스크립트/peer_기준일종가.py` 가 그 창구다.
+- **미국 종목도 일봉 창구가 열려 있다.** 공식 창구(Alpha Vantage `TIME_SERIES_DAILY`)가 무료 키로
+  최근 100거래일(약 다섯 달)을 준다. `스크립트/peer_기준일종가.py` 가 그 창구다. 평가기준일이 그보다 앞이면 「못 닿음」 으로 적는다.
   **「해외는 주봉이 최소 단위」가 아니다** — 이 오해가 실측으로 비용을 냈다(IREN 회차):
   **CP1(시가총액 규모대 재판정)** 에 종가 1점이면 되는데 **주봉을 33곳에 먼저 받아**
   CP2 상한(핵심+예비 7~12곳)을 세 배 넘겼다. **싼 대안을 확인하기 전에 비싼 것을 돌리지 않는다** —
@@ -4668,8 +4671,8 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
 - **평가기준일 종가는 일봉으로, 회귀 수익률은 주봉으로 받는다.** 주봉만 쓰면 주중
   평가기준일(T — 분석일)의 종가가 없다. 출처 입도를 근거 칸에 갈라 적는다
 - **해외 종목코드의 접미사를 추측하지 않는다.** `.O`·`.K`·무접미사는 거래소별 규칙이 아니다.
-  종목 기본 정보에서 reutersCode 를 먼저 해석하고 `_raw/peers/reuters_codes.json` 에
-  캐시한다. 있으면 재조회하지 않는다
+  미국 종목은 티커 그대로 공식 창구에 넣는다. 종전 reutersCode 해석(네이버 종목 기본 정보 · `_raw/peers/reuters_codes.json`)은
+  2026-12-05 에 뺐다
 - 베타를 기억으로 적지 않는다. 주가를 받아 직접 계산한 값만 쓴다
 - E는 시가총액. 장부가 자기자본을 쓰지 않는다
 
@@ -4877,7 +4880,7 @@ D는 부채총계가 아니라 이자부부채다. 아래 기준으로 계정을
     5. **해외 상장 동종**(2026-10-17 S7-02) — **국내 컷 통과가 핵심 목표의 절반 미만이거나 대상회사 매출의 절반 이상이 수출이면 연다.**
        **완화를 두 단 이상 했거나 핵심 표본의 사업 접점 미확인이 과반이어도 연다**(S7R1-N3 — S9 이월: 「규모는 맞고 사업은 다른」 국내 회사로 핵심이 채워지는
        유형 — 예: 플랫폼 · 게임 · 유통 · 소비재). **도구의 해외 경로는 미국 SEC 신고인(10-K · companyfacts)뿐이다** — 20-F 신고인(시가총액이 안 서는 외국 상장사)과
-       미국 밖 상장 동종(일본 · 대만 · 유럽)은 도구 길이 없다. 그 동종이 대표 동종이면 Yahoo 주봉 + 그 나라 넓은 지수 + 다모다란 매핑표의 재무로
+       미국 밖 상장 동종(일본 · 대만 · 유럽)은 도구 길이 없다. 그 동종이 대표 동종이면 사람이 구해 넣은 주봉(출처를 적는다) + 그 나라 넓은 지수 + 다모다란 매핑표의 재무로
        사람이 재고, 근거에 「도구 밖 — 손 측정」을 적는다
        후보는 다모다란 매핑표에서 대상회사와 **같은 산업 줄**의 미국 상장 회사(`산업베타.py --대상 … --해외후보` · 국내 C1 도구가
        `해외경로` 에 싣는다) · B1 `mentioned_peers` 의 해외 회사 · SEC SIC 스크린이다. 규모대 · 사업 접점 · 슬롯 순서는 같은 규칙으로

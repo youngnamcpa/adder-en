@@ -198,7 +198,7 @@ def 원문경로(접수, 뿌리들):
 
 
 def 원문받기(접수, 딱지="표현실현"):
-    """dart_fetch.원문 으로 받는다(뷰어 우회 포함). 본체에서는 멈춘다."""
+    """dart_fetch.원문 으로 받는다(OpenDART 만. DART 뷰어 우회는 2026-12-05 에 끊었다). 본체에서는 멈춘다."""
     import dart_fetch                                        # noqa: PLC0415
     import 본체가드                                          # noqa: PLC0415
     본체가드.본체면멈춘다(dart_fetch.ROOT)

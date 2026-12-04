@@ -3132,6 +3132,16 @@ def _다른결정말(사유, 설, x, t, 확인=None):
     except Exception:                                   # noqa: BLE001
         pass
     낸 += [w for w in (t or {}).get("가림경보") or [] if w not in 낸]      # 고침 37회. 지금 값을 버리는 말(`_기각가림`)
+    return _가림표빼기(낸)
+
+
+def _가림표빼기(말들):
+    """고침 39회. 경보 조각에 남은 가림 표(□)를 걷는다(가린 글은 판별 재료일 뿐 사람에게 보일 말이 아니다)."""
+    낸 = []
+    for w in 말들:
+        w2 = re.sub(r"\s{2,}", " ", re.sub(r"「\s+", "「", re.sub(r"\s*□+\s*", " ", w)))
+        if w2 not in 낸:
+            낸.append(w2)
     return 낸
 
 
@@ -3196,13 +3206,14 @@ def 확인닫음까닭(사유, 설, x, 확인=None, 장부=False):
         까 = _까닭글검사(사유, 설, x)
         # 고침 33회(판정 19회차 W2). 못세움 줄은 견줄 지금 값이 없다. 까닭 글이 값 · 결정을 말하면(「7.60% 로 올린 것으로 본다」) 까닭경보를 남긴다
         가s, 가t = _기각가림(s, t, x) if not 까 else (s, t)   # 고침 36회. 부정 · 기각된 다른 값 · 단위를 고른 글로 본다
-        말 = [] if 까 else list(dict.fromkeys(_값말함(가s) + _까닭경보말(가s, 가t)))
+        말 = [] if 까 else _가림표빼기(_값말함(가s) + _까닭경보말(가s, 가t))
         if not 까:
             try:
                 말 = _결정대상맞춤(말, 가s, 가t, 확인, x)     # 고침 34회(판정 20회차 W2). 숫자 없는 결정(「공정가치를 반영한다」)도 대상이 지금 값이 아니면 까닭경보
             except Exception:                           # noqa: BLE001
                 pass
             말 += [w for w in (가t or {}).get("가림경보") or [] if w not in 말]     # 고침 38회(판정 24회차 B24-1). 「그대로 두자는 안은 기각했다」
+            말 = _가림표빼기(말)
         경 = ("까닭 글에 다른 결정으로 읽히는 말이 있다(%s). 닫는 조건은 아니다. 이 줄은 결정 칸을 못 세워 까닭 글의 값이 가정에 닿지 않는다. "
              "결정은 확인 값 「%s」%s 받았다(지금 값을 그대로 둠). 다른 결정이면 %s 고치고 다시 돌린다"
              % (" · ".join(말), 그대로[0], _으로끝(그대로[0]),
@@ -4926,6 +4937,8 @@ def _스위치값줄(가정):
             if 뜻 and 갈 and 뜻 != 갈:
                 읽 += (". 워크북 머리에는 적은 글 %s%s 보이나 값은 「%s」 시나리오다%s"
                       % (_스위치값글(v), _조사(unicodedata.normalize("NFC", _스위치값글(v)), "이", "가"), 갈, _자체검사시나리오글(가정, 칸, v, 갈)))
+            elif not 뜻 and 갈:
+                읽 += _자체검사시나리오글(가정, 칸, v, 갈)        # 고침 39회(판정 25회차 C25-10). 받는 이름이 아닌 글(예: 영어 이름)도 다른 꼴처럼 자체검사가 읽는 갈래를 잇는다
         걸 = (". 이 스위치가 갈래를 정하는 13번 행(%s)의 분류 칸 줄도 「%s」 갈래로 본다" % (" · ".join(행), 갈)) if (행 and 갈) else ""
         if 빈:
             다읽 = sorted({w for w in 비.get("빈읽기") or () if w[0] != 갈})
@@ -5168,12 +5181,47 @@ def _안닿음거절글(번, 분="운전자본", 칸말=None):
             "가정 칸을 비우거나 「%s」%s 고치고 다시 돌리면 이 줄이 사라진다" % (번, _은는수(번), 곳, 분, _으로(분)))
 
 
+def 사이미실행까닭(가정, 폴더):
+    """미국시험 4회차 새 결함 1. 이월 판(재무기준일 ≠ 평가기준일)인데 `<폴더>/사이자본거래.json` 이 없거나 꼴이 아니거나 날짜 둘이 가정과 다르면
+    그 까닭 글, 아니면 None(F = T · 날짜를 못 읽음 포함). 자체검사 · 납품관문도 이 함수를 쓴다."""
+    try:
+        import 기준일 as _기                                        # noqa: PLC0415
+        F, T = _기.재무기준일(가정).isoformat(), _기.평가기준일(가정).isoformat()
+    except Exception:                                              # noqa: BLE001
+        return None
+    if F == T:
+        return None
+    d = _읽기(os.path.join(폴더, "사이자본거래.json"))
+    if not isinstance(d, dict) or d.get("형식") != "사이자본거래/1":
+        return "재무기준일 %s 와 평가기준일 %s 가 다른데 `_raw/사이자본거래.json` 이 없다" % (F, T)
+    if d.get("재무기준일") != F or d.get("평가기준일") != T:
+        return ("`_raw/사이자본거래.json` 의 날짜(%s · %s)가 가정(%s · %s)과 다르다(가정보다 낡은 파일)"
+                % (d.get("재무기준일"), d.get("평가기준일"), F, T))
+    return None
+
+
+def 사이미실행길(가정이름=None):
+    """`사이미실행` 을 닫는 길(도구를 돌리는 명령)."""
+    g = 가정이름 or "<가정>"
+    return ("`python 스크립트/회차실행.py 돌기 --가정 %s --단계 사이,사이채움`(또는 `python 스크립트/사이자본거래.py --가정 %s --raw _raw` 뒤 "
+            "`python 스크립트/공시채움.py %s --적기`). 그 뒤 자체검사 · 넘긴몫을 다시 돌린다" % (g, g, g))
+
+
 def _사이확인불가줄(가정, 폴더, 앞줄=None):
     """us3 NIKE 133 · Adobe 132 · 135. `_raw/사이자본거래.json` 의 확인 불가가 닿은 13번 131~135 칸 가운데 사람이 닫지 않은 칸마다 critical 줄 하나
     (키 `사이확인불가:<번호>`). 빈칸 · 도구 0 은 엔진이 0 으로 읽어 이월 다리에서 그 거래가 빠진다. 판정은 `사이자본거래.열린칸`(공시채움 ⑦ · 자체검사와 같다).
     어떤 사유 · 확인으로도 닫지 않고(`엔진안닿음` 칸에 거절 글), 기준일 열에 값을 적고 원천근거 셋째 칸을 「사람 확인」 · 「없음 확인」 으로 적으면 사라진다.
     앞줄(이미 모은 줄)에 같은 칸의 자체검사 경보 줄이 있으면 빼서 한 줄로 보인다(자체검사 관문은 그 경보를 따로 센다)."""
     p = os.path.join(폴더, "사이자본거래.json")
+    미실행 = 사이미실행까닭(가정, 폴더)
+    if 미실행:                                                     # 미국시험 4회차 새 결함 1. F ≠ T 인데 사이 파일이 없거나 낡았다
+        길 = 사이미실행길()
+        if 앞줄 is not None:                                       # 같은 뜻의 자체검사 경보 줄은 빼서 한 줄로 보인다(자체검사 관문은 따로 센다)
+            앞줄[:] = [x for x in 앞줄 if not ("%s" % x.get("출처") or "").startswith("자체검사") or "사이 자본거래를 확인하지 않았다" not in ("%s" % x.get("글"))]
+        return [{"키": "사이미실행", "출처": "사이자본거래", "종류": "critical", "번호": None,
+                 "글": "사이 자본거래를 확인하지 않았다: %s. 엔진은 13번 131~135 빈칸을 0 으로 읽어 (재무기준일, 평가기준일] 배당 · 자기주식 · 발행이 "
+                       "이월 다리에서 빠진다. 닫는 길: %s" % (미실행, 길),
+                 "상태": "미결", "닫힘까닭": None, "엔진안닿음": "이 줄은 사유나 확인으로 닫지 않는다. 닫는 길: %s" % 길, "닫는길": 길}]
     if not os.path.exists(p):
         return []
     try:
@@ -8104,11 +8152,12 @@ def _기각가림(s, t, x=None):
     if not 가 or not t:
         return s, t
     s = _단위맞춤(s, 가)
+    s, 극버림 = _극성곱(s, t, 가, x)                     # 고침 39회(판정 25회차 C25-1 ~ C25-4). 옮김 · 명제 받음 · 양보절의 극성을 곱해 고쳐 적는다
     s = _옮겨받기(s, t, 가)                              # 고침 38회(판정 24회차 B24-2). 「37 은 이자부부채고 35 도 그렇다」 를 「… 35 도 이자부부채」 로 적는다
     s = _이중부정바꿈(s, 가)                            # 고침 37회. 「X 로 바꾸지 않는다는 안은 기각」 · 「X 를 버리지 않는다」 는 X 를 고른 말로 고쳐 적는다
     t2 = dict(t)
     갈 = t.get("갈래")
-    버림 = []                                           # 고침 37회. 지금 값을 버리는 말(기각 · 부정의 대상이 지금 값)
+    버림 = list(극버림)                                 # 고침 37회. 지금 값을 버리는 말(기각 · 부정의 대상이 지금 값)
     경 = 까닭경보설정()
     try:
         기 = re.compile("|".join("(?:%s)" % w for w in _꼴목록(가.get("기각꼴")))) if _꼴목록(가.get("기각꼴")) else None
@@ -8395,6 +8444,382 @@ def _옮겨받기(s, t, 가):
         except (re.error, IndexError):
             pass
     return s
+
+
+# ── 고침 39회(warn-39, 판정 25회차 C25-1 ~ C25-4 · 헛 까닭경보). 극성 곱. 판단값 `넘긴몫까닭경보.가림.극성`.
+#    옮겨 받는 말 · 명제를 받는 동사 · 양보절을 목록으로 늘리지 않고, 말의 극성(긍정 1 · 부정 -1)을 곱해 이 행 결정을 「X 다」 · 「X 가 아니다」 로 정한다.
+#    「X 다」 는 X 가 지금 값이면 가리고 아니면 「지금과 다른 값을 고르는 말」, 「X 가 아니다」 는 X 가 지금 값이면 「지금 값을 버리는 말」 아니면 가린다.
+
+def _극성설정(가=None):
+    """판단값 `가림.극성`. 없으면 빈 사전(극성 곱을 하지 않는다)."""
+    가 = _가림설정() if 가 is None else 가
+    v = 가.get("극성")
+    return v if isinstance(v, dict) else {}
+
+
+def _극꼴(극, 키):
+    v = 극.get(키)
+    try:
+        return re.compile(v) if isinstance(v, str) and v else None
+    except re.error:
+        return None
+
+
+def _극셈(꼴, 글):
+    """꼴이 글에 나온 수(겹치지 않게). 꼴이 없으면 0."""
+    return len(꼴.findall(글 or "")) if 꼴 is not None else 0
+
+
+def _값자리들(글, t, 극=None):
+    """글 안 결정 값 자리 [(시작, 끝, 보인 글)] 차례대로. 분류 줄(스위치 아님)은 분류 이름 · 별칭, 숫자 · 수 구조 · 못세움 줄은 수.
+    행 번호(「13번 10」 · 「53 은」) · 근거 번호(「주석 7」) · 항목 번호(「A-79」) · 단위가 셈 말인 수(판단값 `극성.수아닌뒤꼴`)는 뺀다."""
+    극 = _극성설정() if 극 is None else 극
+    낸 = []
+    갈 = (t or {}).get("갈래")
+    지시 = _가림설정().get("지금지시꼴")
+    try:
+        if isinstance(지시, str) and 지시:
+            낸 += [(q.start(), q.end(), q.group(0)) for q in re.finditer(지시, 글)]     # 값 없이 지금 값을 가리키는 말(「그대로 두자 · 지금 세율」)
+    except re.error:
+        pass
+    if 갈 == "분류" and not t.get("스위치"):
+        덮 = 글
+        for k in sorted(_분류이름표34(), key=len, reverse=True):
+            if not k:
+                continue
+            꼴k = r"\s*".join(re.escape(c) for c in k)
+            for q in re.finditer(꼴k, 덮):
+                낸.append((q.start(), q.end(), q.group(0)))
+            덮 = re.sub(꼴k, lambda q: "\0" * len(q.group(0)), 덮)
+    elif 갈 in ("숫자", "못세움") or (갈 == "구조" and isinstance(t.get("값"), (int, float)) and not isinstance(t.get("값"), bool)):
+        뒤아닌 = _극꼴(극, "수아닌뒤꼴")
+        for q in re.finditer(r"(?<![\d.,A-Za-z-])-?\d[\d,]*(?:\.\d+)?(?:\s*(?:%p|%|bp|일(?=[이으로은는과와을를도의]|(?![가-힣]))|배(?![가-힣])|억|조|원))?", 글):
+            if re.search(r"(?:13번|[A-Z]-|주석|FY)\s*$", 글[:q.start()]):
+                continue
+            if 뒤아닌 is not None and 뒤아닌.match(글, q.end()):
+                continue
+            if re.fullmatch(r"\d{1,3}", q.group(0)) and re.match(r"\s*(?:은|는|도|행|번|과|와|을|를|의)(?=\s|$)", 글[q.end():]):
+                continue                                # 「53 은」 은 행 번호다
+            낸.append((q.start(), q.end(), q.group(0)))
+    return sorted(낸)
+
+
+def _행가정분류(n):
+    """13번 행 n 의 지금 분류(가정 소비처 · 원천 기본 · 엔진 기본). 모르면 None."""
+    분류어 = [w for w in 정렬설정()[1].get("스위치분류어") or [] if isinstance(w, str) and w]
+    v = (_사유재료.get("소비처") or {}).get("%s" % n)
+    적 = next((w for w in sorted(분류어, key=len, reverse=True) if isinstance(v, str) and v.startswith(w)), None)
+    if 적:
+        return 적
+    기 = ((_사유재료.get("행기본") or {}).get("%s" % n) or {}).get("기본")
+    return 기 or _엔진기본분류("%s" % n)
+
+
+def _행지금들(t, 행=None):
+    """이 줄 행의 지금 분류(붙임) 모음. 행을 주면 그 행(이 줄에 없으면 None), 없으면 모든 행이 같을 때만 그 값. 모르면 None."""
+    별 = 결정대조설정().get("별칭") or {}
+    안읽 = _사유재료.get("엔진안읽음") or set()
+    분 = ("%s" % (_엔진안읽음설정().get("분류") or "운전자본")).strip()
+    지 = {}
+    for n, v, _w in (t or {}).get("행") or []:
+        v2 = 분 if n in 안읽 else v
+        if v2:
+            지["%s" % n] = _붙임(별.get(v2, v2))
+    if 행 is not None:
+        return {지["%s" % 행]} if "%s" % 행 in 지 else None
+    vs = set(지.values())
+    return vs if len(vs) == 1 else None
+
+
+def _값지금(보, t, x=None, 행=None, 문맥=""):
+    """값 글 보가 이 줄(행을 주면 그 행)의 지금 값인가. 참 · 거짓, 모르면 None."""
+    갈 = (t or {}).get("갈래")
+    if 갈 == "분류" and not t.get("스위치"):
+        든 = {_붙임(w) for w in _분류이름표34().get(_붙임(보)) or set()}
+        지 = _행지금들(t, 행)
+        if not 든 or not 지:
+            return None
+        return bool(든 & 지)
+    경 = 까닭경보설정()
+    if 갈 == "숫자":
+        값 = [v for v in t.get("값") or [] if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    elif 갈 == "구조":
+        값 = [t.get("값")] if isinstance(t.get("값"), (int, float)) and not isinstance(t.get("값"), bool) else []
+    elif 갈 == "못세움" and x is not None:
+        값 = [수 for _보, _g, 수 in _대상수들("%s" % (x.get("글") or ""), 경)]
+    else:
+        return None
+    수들 = _대상수들(보, 경)
+    if not 값 or not 수들:
+        return None
+    자 = _대상자리값(문맥 or 보, 값, t.get("자리말") or [], 경) if len(값) > 1 else []
+    return any(_수맞음(g, 수, 자 or 값, 경, 보2) for 보2, g, 수 in 수들)
+
+
+def _극가림(s, a, b):
+    return s[:a] + "□" * (b - a) + s[b:]
+
+
+def _극말(s, a, b, 길=40):
+    return re.sub(r"\s+", " ", s[a:b].replace("□", "")).strip()[:길]
+
+
+def _극행(앞, t):
+    """명제 · 옮김 글의 주어 행. (행 번호 또는 None, 다른 행인가). 이 줄에 없는 행이 주어면 다른 행이다."""
+    행들 = _줄행들(t)
+    m = None
+    for q in re.finditer(r"(?<![\d.,%A-Za-z-])(?:13번\s*)?(\d{1,3})\s*(?:행)?\s*(?:이|가|은|는|을|를|도)(?=\s)", 앞):
+        m = q
+    if not m or not 행들:
+        return None, False
+    return (m.group(1), False) if m.group(1) in 행들 else (None, True)
+
+
+def _명제극성(앞, 극, 값없음=False):
+    """명제 글(값 뒤부터 잇는 말 앞까지)의 극성. 부정 말(판단값 `극성.명제부정말`)마다 뒤집고, 바꿈 말(`극성.바꿈말`)은 값 뒤 조사가
+    「(으)로」 가 아닐 때만 뒤집는다(「X 를 바꾸자」 는 X 를 버리는 말, 「X 로 바꾸자」 는 X 를 고르는 말). 값없음이면 바꿈 말 바로 앞이
+    「(으)로」 인지로 본다(「법령 세율로 바꾸지 않는다는」)."""
+    n = _극셈(_극꼴(극, "명제부정말"), 앞)
+    꼴 = _극꼴(극, "바꿈말")
+    if 값없음:
+        n += sum(1 for q in (꼴.finditer(앞 or "") if 꼴 is not None else []) if not re.search(r"(?:으로|로)\s*$", (앞 or "")[:q.start()]))
+    elif not re.match(r"\s*(으로|로)(?![가-힣])", 앞 or ""):
+        n += _극셈(꼴, 앞)
+    return -1 if n % 2 else 1
+
+
+def _동사극성(v, 극):
+    """받음 동사 글의 극성. 버림 동사(판단값 `극성.버림동사`)면 -1 에서 시작하고 부정 말(`극성.동사부정말`)마다 뒤집는다(「기각하지 않았다」 는 1)."""
+    p = -1 if (_극꼴(극, "버림동사") and _극꼴(극, "버림동사").search(v or "")) else 1
+    return -p if _극셈(_극꼴(극, "동사부정말"), v) % 2 else p
+
+
+def _명제값판정(s, a, b, X, 극성, t, x, 행, 버림, 다시쓸=True):
+    """X(값 자리 (i, j, 글))에 극성을 매겨 s[a:b] 를 가리거나 경보 재료를 적는다. 모르면(다시쓸) 「X 로 둔다」 로 고쳐 적는다."""
+    i, j, 보 = X
+    지시 = _가림설정().get("지금지시꼴")
+    try:
+        q = re.compile(지시).match(s, i) if isinstance(지시, str) and 지시 else None
+    except re.error:
+        q = None
+    지금 = True if (q and q.end() == j) else _값지금(보, t, x, 행, s[max(0, i - 30):j])     # 지금 지시 말(판단값 `가림.지금지시꼴`)은 지금 값
+    말 = _극말(s, i, b)
+    if 극성 < 0:
+        if 지금:
+            버림.append("지금 값을 버리는 말 「%s」" % 말)
+        return _극가림(s, a, b)
+    if 지금 is False:
+        _문a, 문b = _문장자리(s, b - 1, b)
+        if not any(_값지금(w, t, x, 행, s[문b + p:문b + q]) for p, q, w in _값자리들(s[문b:], t)):
+            버림.append("지금과 다른 값을 고르는 말 「%s」" % 말)     # 뒤 문장이 지금 값을 적으면 그 문장이 결정이다(「50일을 버리자는 안은 받지 않았다. 46일」)
+        return _극가림(s, a, b)
+    if 지금:
+        return _극가림(s, a, b)
+    if 다시쓸:
+        새 = "%s%s 둔다" % (보, _조사(보, "으로", "로"))
+        return s[:i] + 새 + " " * max(0, (b - i) - len(새)) + s[b:]
+    return s
+
+
+def _주어조사맞춤(s, i, t):
+    """값 자리 i 바로 앞 이 줄 행 주어의 「가 · 이 · 을 · 를」 을 「는」 으로 적는다(「35 가 운전자본이 …」 를 가린 뒤 「35 는 □」)."""
+    m = re.search(r"(?<![\d.,%A-Za-z-])((?:13번\s*)?(\d{1,3}))\s*(?:행)?\s*(이|가|을|를)\s+$", s[:i])
+    if m and m.group(2) in _줄행들(t):
+        k = m.start(3)
+        return s[:k] + "는" + s[k + 1:]
+    return s
+
+
+def _양보가림(s, t, 극):
+    """C25-3. 「X 가 맞다는 의견도 있었으나 Y · X 안이 나왔으나 결론은 Y · X 안은 기각하지 않았으나 최종은 Y」 의 앞 절은 의견 소개다.
+    뒤 절에 값이나 결정 머리(판단값 `극성.양보뒤결정꼴`)가 있으면 앞 절을 첫 값부터 잇는 말까지 가린다(뒤 절이 결정)."""
+    끝꼴, 명, 뒤결 = _극꼴(극, "양보끝꼴"), _극꼴(극, "양보명사"), _극꼴(극, "양보뒤결정꼴")
+    if 끝꼴 is None or 명 is None:
+        return s
+    for m in reversed(list(끝꼴.finditer(s))):
+        a, e = _문장자리(s, m.start(), m.end())
+        절 = s[a:m.end()]
+        if not 명.search(절):
+            continue
+        뒤 = s[m.end():e]
+        if not (_값자리들(뒤, t, 극) or (뒤결 is not None and 뒤결.search(뒤))):
+            continue
+        값 = _값자리들(절, t, 극)
+        i = a + 값[0][0] if 값 else a
+        s = _주어조사맞춤(s, i, t)
+        s = _극가림(s, i, m.end())
+    return s
+
+
+def _명제받음(s, t, x, 극, 버림):
+    """C25-2 · 헛 까닭경보. 「X 가 맞지 않다는 의견은 받지 않았다 · X 를 바꾸자는 안을 채택했다 · X 가 옳다는 안은 기각하지 않았다 ·
+    X 로 확정했다는 말은 틀렸다 · X 라고 볼 근거는 없다」 의 극성(명제 극성 × 받음 동사 극성)으로 X 를 고른 말인지 버린 말인지 정한다.
+    명제에 값이 없으면 버린 명제만 가린다(「A-79 와 같게 둔다는 안은 받지 않았다」). 이 줄에 없는 행이 주어면 건드리지 않는다."""
+    for 키 in ("받음꼴", "근거없음꼴"):
+        꼴 = _극꼴(극, 키)
+        if 꼴 is None:
+            continue
+        for m in reversed(list(꼴.finditer(s))):
+            a, _e = _문장자리(s, m.start(), m.end())
+            앞 = s[a:m.start("n")]
+            if "□" in s[m.start():m.end()]:
+                continue
+            값 = _값자리들(앞, t, 극)
+            동 = _동사극성(m.group("v"), 극)
+            if not 값:
+                쉼 = [q.end() for q in re.finditer(r",\s*", 앞)]
+                a2 = a + (쉼[-1] if 쉼 else 0)
+                if 키 == "받음꼴" and 동 * _명제극성(s[a2:m.start("n")], 극, 값없음=True) < 0:
+                    s = _극가림(s, a2, m.end())         # 값 없는 명제를 버린 말(「A-79 와 같게 둔다는 안은 받지 않았다」). 고른 말은 종전 판별 몫
+                continue
+            i, j, 보 = 값[-1]
+            행, 남 = _극행(앞[:i], t)
+            if 남:
+                continue
+            극성 = 동 * _명제극성(앞[j:], 극)
+            s = _명제값판정(s, a + i, m.end(), (a + i, a + j, 보), 극성, t, x, 행, 버림)
+    return s
+
+
+def _앞결정(글, t, 극, 행=None):
+    """앞 글에서 옮겨 받을 결정 (값 글, 극성). 행을 주면 그 행 말(「43 은 · 13번 43 이」) 뒤 첫 값, 없으면 글의 마지막 값.
+    값 뒤 말이 판단값 `극성.앞결정부정꼴`(아니다 · 에서 뺀다 · 로 두지 않는다)이면 극성 -1. 없으면 None."""
+    if 행 is not None:
+        m = None
+        for q in re.finditer(r"(?<![\d.,%%A-Za-z-])(?:13번\s*)?%s\s*(?:은|는|도|행은|행도|행|이|가)(?=\s)" % re.escape(행), 글):
+            m = q
+        if not m:
+            return None
+        끝 = re.search(r"[.;!?\n]|,(?=\s)", 글[m.end():])
+        b = m.end() + (끝.start() if 끝 else len(글) - m.end())
+        값 = [(m.end() + i, m.end() + j, w) for i, j, w in _값자리들(글[m.end():b], t, 극)][:1]
+    else:
+        값 = _값자리들(글, t, 극)[-1:]
+    if not 값:
+        return None
+    _i, j, 보 = 값[0]
+    끝 = re.search(r"[.;!?\n,]", 글[j:])
+    뒤 = 글[j:j + (끝.start() if 끝 else len(글) - j)]
+    부 = _극꼴(극, "앞결정부정꼴")
+    return 보, (-1 if (부 is not None and 부.match(뒤)) else 1)
+
+
+def _옮김극성(s, t, x, 극, 버림):
+    """C25-1. 「53 은 그렇지 않다 · 35 는 43 과 다르게 둔다 · 이 행은 43 을 따르지 않는다 · 43 도 그렇지 않다 · 14 는 운전자본이 아니다. 43 도 마찬가지다」.
+    옮겨 받는 말(판단값 `극성.옮김맞음말` · `옮김반대말`)의 극성과 앞 조각 결정의 극성(`_앞결정`)을 곱해 이 행 결정을 정한다. 「도」 뒤 부정
+    (「43 도 그렇지 않다」)은 앞 값이 아니라는 말이다. 반대 말 뒤 같은 절에 값이 있으면(「13번 10 의 46일과 다르게 50일」) 견줌 말만 가린다.
+    둘 다 긍정인 옮김(「35 도 그렇다」)은 종전 `_옮겨받기` 몫이다. 견줄 행의 값을 글에서 못 읽고 가정에서 읽으면 그 행 값을 글에 적으라는 주의를 남긴다."""
+    주꼴, 맞, 반 = _극꼴(극, "옮김주어꼴"), _극꼴(극, "옮김맞음말"), _극꼴(극, "옮김반대말")
+    if 주꼴 is None or 맞 is None or 반 is None:
+        return s
+    갈 = (t or {}).get("갈래")
+    행들 = _줄행들(t)
+    for m in reversed(list(주꼴.finditer(s))):
+        b글 = re.sub(r"\s+", " ", m.group("b"))
+        이행 = bool(re.match(r"이\s*(?:행|줄)", b글))
+        n = None if 이행 else re.search(r"(\d{1,3})(?:\s*행)?$", b글).group(1)
+        if n is not None and (갈 != "분류" or (행들 and n not in 행들) or not 행들):
+            continue                                    # 이 줄에 없는 행(숫자 줄의 「13번 10 은」)이 주어면 다른 행 말이다
+        끝 = re.search(r"[.;!?\n]|,(?=\s)", s[m.end():])
+        ce = m.end() + (끝.start() if 끝 else len(s) - m.end())
+        꼬 = s[m.end():ce]
+        r = re.match(r"\s*(?:(?:13번\s*)?(?P<r>\d{1,3})\s*(?:행)?\s*(?:의\s*(?P<rv>[^\s.,;]+?)\s*)?|(?P<g>그)\s*)(?:과|와|을|를)\s+", 꼬)
+        k = r.end() if r else 0
+        p = re.match(r"\s*(?:(?![\d])[^\s.,;]+\s+){0,2}?", 꼬[k:])
+        위 = k + (p.end() if p else 0)
+        w반, w맞 = 반.match(꼬, 위), 맞.match(꼬, 위)
+        if not (w반 or w맞):
+            continue
+        w = w반 or w맞
+        종 = "반대" if w반 else "맞음"
+        if 종 == "반대" and m.group("p") == "도" and not r:
+            종 = "도부정"
+        말끝 = m.end() + w.end()
+        if 종 == "반대" and _값자리들(꼬[w.end():], t, 극):
+            s = _극가림(s, m.end() + (r.start() if r else w.start()), 말끝)     # 「… 과 다르게 50일」 은 뒤 값이 결정이다
+            continue
+        앞글 = s[:m.start()] + " " + s[ce:]
+        출처 = "글"
+        if r and r.group("rv"):
+            앞 = _앞결정(r.group("rv"), t, 극) or None
+        elif r and r.group("r"):
+            앞 = _앞결정(앞글, t, 극, r.group("r"))
+            if 앞 is None and 갈 == "분류":
+                rv = next((v for nn, v, _w in t.get("행") or [] if "%s" % nn == r.group("r") and v), None)
+                출처 = "줄" if rv else "가정"
+                rv = rv or _행가정분류(r.group("r"))
+                앞 = (rv, 1) if rv else None
+        else:
+            앞 = _앞결정(s[:m.start()], t, 극)
+        뒤값 = bool(_값자리들(s[ce:], t, 극))                # 다음 문장에 이 행 값을 적었는가(「… 따르지 않는다. 비영업자산」)
+        if 앞 is None:
+            if 종 == "반대" and r:
+                if not 뒤값:
+                    버림.append("견줄 행 값을 글에서 못 읽은 반대 말 「%s」" % _극말(s, m.start(), 말끝))
+                s = _극가림(s, m.start(), ce)
+            continue
+        X, 앞극 = 앞
+        결 = 앞극 if 종 == "맞음" else (-1 if 종 == "도부정" else -앞극)
+        if 종 == "맞음" and 앞극 > 0 and not r:
+            continue                                    # 견줄 행 없이 둘 다 긍정(「35 도 그렇다」)은 `_옮겨받기` 가 값으로 적는다
+        지금 = _값지금(X, t, x, n)
+        말 = _극말(s, m.start(), 말끝)
+        if 결 < 0:
+            if 지금:
+                버림.append("지금 값을 버리는 말 「%s」(앞 값 %s)" % (말, X))
+            elif 출처 == "가정" and not 뒤값:
+                버림.append("견줄 행 값을 글에 적지 않은 반대 말 「%s」(가정 13번 %s %s)" % (말, r.group("r"), X))
+            s = _극가림(s, m.start(), ce)
+        elif 지금 is False:
+            버림.append("지금과 다른 값을 고르는 말 「%s」(앞 값 %s)" % (말, X))
+            s = _극가림(s, m.start(), ce)
+        elif 지금:
+            s = _극가림(s, m.start(), ce)
+        else:
+            새 = "%s 는 %s" % (b글, X)
+            s = s[:m.start()] + 새 + s[말끝:]
+    return s
+
+
+def _극성곱(s, t, 가, x=None):
+    """고침 39회. 까닭경보 판별 앞에 극성을 곱해 글을 고쳐 적는다. (고친 글, 경보 재료 목록).
+    차례: 부정 아닌 말 가림(「변함없다」) · 결정 뒤 괄호 항목 이름 걷기 · 괄호 붙은 계정 이름 주어를 행 번호로 · 끝난 미루기 절 · 양보절 · 명제 받음 · 대조 가림 · 옮김 극성."""
+    극 = _극성설정(가)
+    버림 = []
+    if not 극 or not t or t.get("스위치"):
+        return s, 버림
+    try:
+        꼴 = _극꼴(극, "부정아닌말")
+        if 꼴 is not None:
+            s = 꼴.sub(lambda q: "□" * len(q.group(0)), s)
+        꼴 = _극꼴(극, "결정뒤괄호꼴")
+        if 꼴 is not None:
+            s = 꼴.sub(lambda q: " " * len(q.group(0)), s)    # 「확정치는 1500 이다(무형자산 취득)」 의 괄호는 결정 대상 이름이다
+        꼴 = _극꼴(극, "괄호주어꼴")
+        if 꼴 is not None and _줄행들(t):
+            이름 = _사유재료.get("행") or {}
+            for m in reversed(list(꼴.finditer(s))):
+                q = m.group("q").strip()
+                r = q if re.fullmatch(r"\d{1,3}", q) else next((n for n, ws in 이름.items()
+                                                               if _붙임(m.group("nm") + "(" + q + ")") in {_붙임(w) for w in ws or []}), None)
+                if r:
+                    s = s[:m.start()] + "13번 %s %s" % (r, "도" if m.group("j") == "도" else "는") + s[m.end():]
+        꼴 = _극꼴(극, "지난미루기꼴")
+        if 꼴 is not None:
+            for m in reversed(list(꼴.finditer(s))):
+                s = _극가림(s, _문장자리(s, m.start(), m.end())[0], m.end())     # C25-6. 「회신 전까지만 두기로 했고 이번에 확정」 의 앞 절은 끝난 일이다
+        s = _양보가림(s, t, 극)
+        s = _명제받음(s, t, x, 극, 버림)
+        꼴 = _극꼴(극, "대조가림꼴")
+        if 꼴 is not None:
+            for m in reversed(list(꼴.finditer(s))):
+                끝 = re.search(r"[.;!?\n]|,(?=\s)", s[m.end():])
+                if _값자리들(s[m.end():m.end() + (끝.start() if 끝 else len(s) - m.end())], t, 극):
+                    s = _극가림(s, m.start(), m.end())   # 「13번 43 이 운전자본인 것과 달리 비영업자산」 은 뒤 값이 결정이다
+        s = _옮김극성(s, t, x, 극, 버림)
+    except (re.error, IndexError, KeyError, AttributeError, TypeError):
+        pass
+    return s, 버림
 
 
 def _꼴맞음(꼴, s, i):

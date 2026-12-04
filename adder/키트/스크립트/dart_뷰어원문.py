@@ -1,39 +1,28 @@
 # -*- coding: utf-8 -*-
-"""DART 공시 뷰어(dart.fss.or.kr)에서 공시 원문 절을 받는다.
-OpenDART document.xml 이 점검(status 800)일 때의 우회 경로. 같은 공시 원문이다."""
-import io, os, re, sys, time, json, html
-import requests
+"""옛 DART 공시 뷰어 우회 도구. **받지 않는다(2026-12-05).**
+
+종전에는 OpenDART document.xml 이 점검(status 800)일 때 DART 공시 뷰어(dart.fss.or.kr)에서 절 단위로 받았다.
+키트는 DART 뷰어를 쓰지 않는다(OpenDART API 와 `_dartcache` 만). 그래서 받는 함수는 대안을 적고 멈춘다.
+파일 이름과 함수 이름은 부르는 쪽(`dart_fetch.py` · `서술유사도.py`)과 키트 갱신 때문에 그대로 둔다.
+이미 받아 둔 `_raw/<딱지>/_main.html` 을 읽는 `목차` 와 글 벗기기 `벗기기` 는 망을 타지 않아 남긴다."""
+import io, os, re, sys, json, html
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "_raw")
-H = {"User-Agent": "DCF-research/1.0",
-     "Referer": "https://dart.fss.or.kr/dsaf001/main.do"}
+안쓰는출처 = ("이 출처(DART 뷰어 dart.fss.or.kr)는 쓰지 않는다. 대안: OpenDART document.xml 을 잠시 뒤 다시 받는다 · "
+          "`_dartcache` 의 원문을 쓴다 · 공시 원문 파일을 사람이 받아 _raw/<딱지>/ 에 넣는다")
 
 
 def 본문받기(접수번호, tag):
-    """뷰어의 `_main.html`(목차 스크립트가 든 뼈대)을 받아 둔다.
-
-    **이것이 없으면 목차를 못 읽는다.** 옛 판은 누가 미리 받아 둔 것을 전제했는데,
-    `dart_fetch.원문()` 이 우회로 부를 때는 아무도 안 받아 둬서 **항상 실패했다**
-    (한화오션 회차에서 잡혔다). 이제 없으면 스스로 받는다.
-    """
-    낼곳 = os.path.join(RAW, tag)
-    os.makedirs(낼곳, exist_ok=True)
-    p = os.path.join(낼곳, "_main.html")
-    if os.path.exists(p) and os.path.getsize(p) > 1000:
-        return p
-    r = requests.get("https://dart.fss.or.kr/dsaf001/main.do",
-                     params={"rcpNo": 접수번호}, timeout=40,
-                     headers={"User-Agent": "DCF-research/1.0"})
-    r.raise_for_status()
-    io.open(p, "w", encoding="utf-8").write(r.text)
-    return p
+    """옛 뷰어 뼈대 받기. 받지 않고 멈춘다."""
+    raise RuntimeError(안쓰는출처)
 
 
 def 목차(tag, 접수번호=None):
+    """이미 받아 둔 `_main.html` 의 목차를 읽는다(망을 타지 않는다). 없으면 받지 않고 멈춘다."""
     p = os.path.join(RAW, tag, "_main.html")
-    if 접수번호 and not (os.path.exists(p) and os.path.getsize(p) > 1000):
-        본문받기(접수번호, tag)
+    if not (os.path.exists(p) and os.path.getsize(p) > 1000):
+        raise RuntimeError(안쓰는출처)
     s = io.open(p, encoding="utf-8").read()
     blocks = re.split(r"var node\d+ = \{\};", s)[1:]
     out = []
@@ -66,7 +55,7 @@ def 벗기기(h):
     h = html.unescape(h)
     lines = []
     for ln in h.split("\n"):
-        cells = [re.sub(r"[ \u00a0]+", " ", c).strip() for c in ln.split("\t")]
+        cells = [re.sub(r"[  ]+", " ", c).strip() for c in ln.split("\t")]
         cells = [c for c in cells if c]
         if cells:
             lines.append(" | ".join(cells))
@@ -75,49 +64,9 @@ def 벗기기(h):
 
 
 def 받기(tag, 골라=None, 접수번호=None):
-    """`tag` 는 **폴더 이름(딱지)** 이다. 접수번호를 주면 `_main.html` 을 스스로 받는다."""
-    toc = 목차(tag, 접수번호)
-    낼곳 = os.path.join(RAW, tag)
-    os.makedirs(낼곳, exist_ok=True)
-    io.open(os.path.join(낼곳, "_목차.json"), "w", encoding="utf-8").write(
-        json.dumps([{"i": i, "text": d["text"], "len": d.get("length")}
-                    for i, d in enumerate(toc)], ensure_ascii=False, indent=1))
-    낸것 = []
-    for i, d in enumerate(toc):
-        if 골라 is not None and i not in 골라:
-            continue
-        if d.get("length", "0") in ("0", ""):
-            continue
-        p = {"rcpNo": d["rcpNo"], "dcmNo": d["dcmNo"], "eleId": d["eleId"],
-             "offset": d["offset"], "length": d["length"], "dtd": d.get("dtd", "dart4.xsd")}
-        for 시도 in range(4):
-            try:
-                r = requests.get("https://dart.fss.or.kr/report/viewer.do",
-                                 params=p, headers=H, timeout=60)
-                if r.status_code == 200 and len(r.content) > 100:
-                    break
-            except Exception:
-                pass
-            time.sleep(1.0 + 시도)
-        else:
-            sys.stderr.write("실패 %d %s\n" % (i, d["text"][:20]))
-            continue
-        r.encoding = "utf-8"
-        txt = r.text
-        if "\ufffd" in txt[:2000] or txt.count("?") > len(txt) / 20:
-            r.encoding = "cp949"
-            txt = r.text
-        nm = "%03d_%s" % (i, re.sub(r"[^0-9A-Za-z가-힣]+", "_", d["text"])[:40])
-        io.open(os.path.join(낼곳, nm + ".txt"), "w", encoding="utf-8").write(벗기기(txt))
-        낸것.append(nm)
-        time.sleep(0.4)
-    print("받음 %d개 → %s" % (len(낸것), 낼곳))
-    return 낸것
+    """옛 뷰어 절 받기. 받지 않고 멈춘다."""
+    raise RuntimeError(안쓰는출처)
 
 
 if __name__ == "__main__":
-    tag = sys.argv[1]
-    골라 = None
-    if len(sys.argv) > 2:
-        골라 = set(int(x) for x in sys.argv[2].split(","))
-    받기(tag, 골라)
+    sys.exit(안쓰는출처)

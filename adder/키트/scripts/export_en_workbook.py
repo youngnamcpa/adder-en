@@ -312,6 +312,14 @@ STRUCTURED_REGEXES += [
     (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\(시세 파일 대조 없음\(조회처\s*[·;]\s*조회일을 근거 첫 칸에 더한다\)\)\s*[·;]\s*(.+)$"),
      r"[Observed] Closing price \1 as entered for the valuation date, not matched to a price file, so its trading date "
      r"is not checked (add the source and the date to the first evidence cell); \2"),
+    # 회차실행.py 종가채우기: the price file has no row for the valuation date, so the close is that of the last trading day before it
+    (re.compile(r"^\[관측\]\s*평가기준일 (\d{4}-\d{2}-\d{2}) 앞 마지막 거래일 (\d{4}-\d{2}-\d{2}) 종가\(시세 파일에 평가기준일 행 없음\)\s*"
+                r"([\d.,]+)\((\S+\.(?:csv|json)) (\d{4}-\d{2}-\d{2}) 종가와 같음\)\s*[·;]\s*(.+)$"),
+     r"[Observed] Closing price on \2, the last trading day before the valuation date \1 (the price file has no row for the "
+     r"valuation date), \3 (same as the \5 close in \4); \6"),
+    (re.compile(r"^도구 채움\s*[·;]\s*(--\S+) 인자를 13번\s*(\d+)\s*(\S+) 열에 옮김\. 평가기준일이 거래일이면 그 날 종가로 바꾼다$"),
+     r"Auto-populated; \1 argument copied to sheet 13 line \2, column \3. If the valuation date is a trading day, replace it "
+     r"with that day's close"),
     # 회차실행.py 종가채우기: `--종가` matched to the last row on or before the valuation date of a price file
     (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\((\S+\.(?:csv|json)) (\d{4}-\d{2}-\d{2}) 종가와 같음\)\s*[·;]\s*(.+)$"),
      r"[Observed] Closing price for the valuation date \1 (same as the \3 close in \2); \4"),
@@ -387,8 +395,13 @@ def _tr_seg_check(body: str) -> str:
     parts = []
     for item in _split_top(body.strip(), " · "):
         item = item.strip()
+        if not KO_RE.search(item):
+            parts.append(item)                       # a note appended after the verdicts (author text in English)
+            continue
         m = re.match(r"^(\S+)\s+(.+)$", item)
         col, verdict = (m.group(1), m.group(2)) if m else ("", item)
+        if any(item == ko for ko, _e in SEG_VERDICT_EN):
+            col, verdict = "", item                  # a verdict with no column name (`맞음(조정 포함)` has a space inside)
         en = None
         for ko, e in SEG_VERDICT_EN:
             if verdict == ko:
@@ -437,9 +450,12 @@ def _tr_left_out_reason(r: str) -> str:
         m = rx.match(r)
         if m:
             return rep(m) if callable(rep) else rep
-    m = re.match(r"^뒤의 시나리오 손잡이\((.+)\)가 이 손잡이가 민 줄\s*(.+?)\s*을 보간 값으로 덮어쓴다(.*)$", r, re.S)
+    m = re.match(r"^뒤의 시나리오 손잡이\((.+)\)가 이 손잡이가 민 줄\s*(.+?)\s*을 보간 값으로\s*(.*)$", r, re.S)
+    verb = "덮어쓴다"
+    if m and not (m.group(3).startswith(verb) or verb.startswith(m.group(3))):
+        m = None                                     # the cut at 100 characters can fall inside or before the verb
     if m:
-        tail = m.group(3)
+        tail = m.group(3)[len(verb):] if m.group(3).startswith(verb) else ""
         rest = ("; the distribution does not move" if tail.startswith("(분포를 움직이지 않는다)")
                 else "; lines it does not overwrite still move value (detail not translated)" if tail.strip(" .") else "")
         cut = "" if "결합에서 뺐다" in tail else " (text cut short)"
@@ -512,21 +528,85 @@ def _repl_dep_source(m):
             f"{obs}{tail_en}. {reason_en}")
 
 
+# 동인진단 156 range source measured on the PP&E note or on line 579, and the base it divides by
+DEP_NUMERATOR_EN = {
+    "유형 몫 상각": ("Depreciation of property and equipment (by class in the PP&E note; US us-gaap:Depreciation, excluding "
+                 "right-of-use and intangible amortization)"),
+    "579": ("Line 579 (depreciation, right-of-use and intangible amortization combined; the property and equipment share "
+            "could not be split out)"),
+}
+DEP_BASE_EN = {
+    "(기초 순장부 + 취득 ÷ 2)": "(opening net book value + additions ÷ 2)",
+    "기초 순장부(취득을 몰라 엔진 밑의 취득 ÷ 2 를 못 더했다)":
+        "opening net book value (additions unknown, so the engine base's additions ÷ 2 was not added)",
+}
+_DEP_SEP = r"(?:\s*\u2014|,|:)"
+DEP_SOURCE_RE = re.compile(
+    r"^(유형 몫 상각)\(유형자산 주석 종류별 상각 · 미국 us-gaap:Depreciation" + _DEP_SEP + r" 사용권 · 무형 상각 뺀\)"
+    r"|^(579)\(감가상각 · 사용권 · 무형 상각 합" + _DEP_SEP + r" 유형 몫을 못 갈랐다\)")
+DEP_SOURCE_REST_RE = re.compile(
+    r"^ ÷ (\(기초 순장부 \+ 취득 ÷ 2\)|기초 순장부\(취득을 몰라 엔진 밑의 취득 ÷ 2 를 못 더했다\))\.\s*"
+    r"((?:\S+ -?[\d.]+%)(?:\s*·\s*\S+ -?[\d.]+%)*)\s*[,.]\s*(156 은 관측 상각률을 넣는다.*)$", re.S)
+
+
+def _tr_dep_reason(reason: str) -> str:
+    """The reason sentence after a 156 range source. The kit table holds it with an em-dash; the cell may carry `, ` or `: ` instead."""
+    en = _TR(reason)
+    if KO_RE.search(en):
+        for sep in (", ", ": "):
+            i = reason.rfind(sep)
+            if i > 0:
+                alt = _TR(reason[:i] + " \u2014 " + reason[i + 2:])
+                if not KO_RE.search(alt):
+                    return alt
+    return en
+
+
+def _tr_dep_source(s: str):
+    """`유형 몫 상각(…) ÷ (기초 순장부 + 취득 ÷ 2). FY… x% · FY… y%, 156 은 …` in English, or None."""
+    m = DEP_SOURCE_RE.match(s)
+    if not m:
+        return None
+    r = DEP_SOURCE_REST_RE.match(s[m.end():])
+    if not r:
+        return None
+    obs = "; ".join(x.strip() for x in re.split(r"\s*·\s*", r.group(2)))
+    return f"{DEP_NUMERATOR_EN[m.group(1) or m.group(2)]} ÷ {DEP_BASE_EN[r.group(1)]}: {obs}. {_tr_dep_reason(r.group(3).strip())}"
+
+
+# 붓기._역산까닭글: why the reverse solve has no answer, with the range end it reaches (sheet 1 notes, sheet 14 line 52)
+REVERSE_WHY_EN = {"값 중립(RONIC = WACC)": "Value-neutral (RONIC = WACC)", "막힘": "Blocked", "범위 밖": "Out of range",
+                  "계산 실패": "Calculation failed", "범위 안에 없음": "Not within range"}
+REVERSE_WHY_RE = re.compile(r"^(값 중립\(RONIC = WACC\)|막힘|범위 밖|계산 실패|범위 안에 없음)\s*(?:\u2014|,|:)\s*"
+                            r"닿는 끝 (\S+?)\(주당 (-?[\d,.]+)\)$")
+
+
+def _repl_reverse_why(m):
+    return f"{REVERSE_WHY_EN[m.group(1)]}; the range end {m.group(2)} gives value per share {m.group(3)}"
+
+
 EARLY_REGEXES = [
+    (REVERSE_WHY_RE, _repl_reverse_why),
+    (re.compile(r"^(?:유형 몫 상각|579)\(.*156 은 관측 상각률을 넣는다.*$", re.S), lambda m: _tr_dep_source(m.group(0)) or m.group(0)),
     # 13. Source_financials, 공시채움 ⑦ (사이자본거래): `[공시] 배당 지급 현금: SEC <acc> · 사이자본거래.py · 공시채움.py`
     (re.compile(r"^\[공시\]\s*(.+?)\s*(?:—|:|,)\s*((?:SEC|DART) \S+(?:\s*·\s*(?:SEC|DART) \S+)*)\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
      lambda m: f"[Filing] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: {m.group(2).replace(' · ', '; ')}; {m.group(3)}; {m.group(4)}"),
     (re.compile(r"확인완료\(원문 표\)"), "confirmed (filing table)"),
-    (re.compile(r"확인 필요 (?:—|,|:) 보상 지급 처분"), "needs review: treasury shares disposed of as compensation"),
-    (re.compile(r"확인 필요 (?:—|,|:) 사채가 주식으로"), "needs review: bonds converted into shares"),
+    (re.compile(r"확인 필요\s*(?:\u2014|,|:)\s*보상 지급 처분"), "needs review: treasury shares disposed of as compensation"),
+    (re.compile(r"확인 필요\s*(?:\u2014|,|:)\s*사채가 주식으로"), "needs review: bonds converted into shares"),
     (re.compile(r"지급 예정일 미기재\(배당기준일로 판정\)"), "payment date not stated (judged by the record date)"),
     (re.compile(r"원문 표 (\d+)건"), lambda m: f"{m.group(1)} event{'s' if m.group(1) != '1' else ''} read from filing tables"),
-    (re.compile(r"(?<=\S) · 일부 확인 불가 (?:—|,|:) "), "; partly unverifiable: "),
-    (re.compile(r"(?<=\S) · 확인 필요 (?:—|,|:) "), "; needs review: "),
+    (re.compile(r"(?<=\S) · 일부 확인 불가\s*(?:\u2014|,|:)\s*"), "; partly unverifiable: "),
+    (re.compile(r"(?<=\S) · 확인 필요\s*(?:\u2014|,|:)\s*"), "; needs review: "),
     # 13. Source_financials, 공시채움 ⑥ (segment revenue): first and third evidence cells
     (re.compile(r"\[공시\]\s*(.+?)\s+XBRL 부문 차원 사실\s+(.+?)\s*·\s*부문 = (.+?):\s*(\S+\.py)"),
      lambda m: (f"[Filing] {m.group(1).replace(' · ', ', ')} XBRL segment-dimension facts {m.group(2).replace(' · ', ', ')}; "
                 f"segment = {m.group(3)}: {m.group(4)}")),
+    (re.compile(r"\[공시\]\s*(.+?)\s+XBRL 손익 매출 줄 사실\s+(.+?)\s*·\s*매출줄 = (.+?):\s*(\S+\.py)"),
+     lambda m: (f"[Filing] {m.group(1).replace(' · ', ', ')} XBRL income statement revenue line facts "
+                f"{m.group(2).replace(' · ', ', ')}; revenue lines = {m.group(3)}: {m.group(4)}")),
+    (re.compile(r"\s*·\s*이름만 바뀐 같은 부문의 공시 멤버 이름 (.+?)\(부문매출\.json 이음\)"),
+     lambda m: f"; filed member names of the same renamed segment: {m.group(1).replace(' · ', ', ')} (부문매출.json link)"),
     (re.compile(r"\[공시\]\s*(.+?)\s+원문 표\s+(.+?)\s*·\s*부문 = (.+?):\s*(\S+\.py)"),
      lambda m: (f"[Filing] {_TR(m.group(1).replace(' · ', ', '))} filing table {m.group(2).replace(' · ', ', ')}; "
                 f"segment = {_TR(m.group(3))}: {m.group(4)}")),
@@ -534,6 +614,10 @@ EARLY_REGEXES = [
     (re.compile(r"감사\(연차 보고서\)"), "audited (annual report)"),
     (re.compile(r"국내 원문 표\(([^)]*)\)"), r"domestic filing table (\1)"),
     (re.compile(r"부문 합 검산 (.+)$"), lambda m: _tr_seg_check(m.group(1))),
+    (re.compile(r"매출줄 검산 ((?:\S+ 매출줄 합 = 총매출\(sec_부문 매출줄\))(?: · \S+ 매출줄 합 = 총매출\(sec_부문 매출줄\))*)$"),
+     lambda m: "revenue line check " + "; ".join(
+         re.sub(r"^(\S+) 매출줄 합 = 총매출\(sec_부문 매출줄\)$", r"\1 revenue lines sum = total revenue (revenue lines from sec_부문.py)", x)
+         for x in m.group(1).split(" · "))),
     # 14. Sensitivity, declared range and the range that does not contain the current value (설계시트, 거친바퀴)
     (re.compile(r"^비관\s+(\S+)\s*~\s*낙관\s+(\S+?)\((A-\d+)(?: 외 (\d+)줄)?\)$"),
      lambda m: f"Bear {m.group(1)} to Bull {m.group(2)} ({m.group(3)}" + (f" +{m.group(4)} rows)" if m.group(4) else ")")),
@@ -579,12 +663,54 @@ def _O(*frags):
     return ("O", list(frags), None)
 
 
+# 사이자본거래.py: where a cover share count came from (dei cover, inline cover of a periodic report, us-gaap balance sheet)
+_COVER_SRC = (r"companyfacts dei 표지\([^)]*\)|dei 표지|정기보고서 인라인 표지 \S+?\(제출 \d{4}-\d{2}-\d{2}\)|"
+              r"정기보고서 인라인 재무상태표 \S+|companyfacts us-gaap \w+\([^,)]*, 재무상태표 발행주식수\)")
+
+
+def _tr_cover_src(s: str) -> str:
+    m = re.fullmatch(r"companyfacts dei 표지\(([^)]*)\)", s)
+    if m:
+        return f"companyfacts dei cover ({m.group(1)})"
+    if s == "dei 표지":
+        return "dei cover"
+    m = re.fullmatch(r"정기보고서 인라인 표지 (\S+?)\(제출 (\S+)\)", s)
+    if m:
+        return f"inline cover of periodic report {m.group(1)} (filed {m.group(2)})"
+    m = re.fullmatch(r"정기보고서 인라인 재무상태표 (\S+)", s)
+    if m:
+        return f"inline balance sheet of periodic report {m.group(1)}"
+    m = re.fullmatch(r"companyfacts us-gaap (\w+)\(([^,)]*), 재무상태표 발행주식수\)", s)
+    if m:
+        return f"companyfacts us-gaap {m.group(1)} ({m.group(2)}, balance sheet shares outstanding)"
+    return s
+
+
+_COVER_FROM = _O(_L(": 표지는 ", "; cover from "), _V(_COVER_SRC, _tr_cover_src))
+
+# 사이자본거래.py: why a 424B offering document did not settle the line
+_OFFER_UNREAD = {"글 없음": "no text", "받아 둔 원문 없음(오프라인 · 연락처 없음)": "no saved original (offline or no contact)"}
+
+
+def _tr_offer_unread(s: str) -> str:
+    if s in _OFFER_UNREAD:
+        return _OFFER_UNREAD[s]
+    m = re.fullmatch(r"문턱 공모받기최대 (\d+) 건을 넘어 받지 않았다", s)
+    if m:
+        return f"not downloaded, over the limit of {m.group(1)} in `사이자본거래문턱.공모받기최대`"
+    m = re.fullmatch(r"받기 실패 (\S+)", s)
+    if m:
+        return f"download failed: {m.group(1)}"
+    return s
+
+
 _BASIS_BUY = [
     _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: repurchases in "), _L(" 분기 매입 ", ""), _V(r"\d+", "{} quarters"),
        _L("번(끝 ", " (last "), _V(_DATE), _L(", 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD)", " USD)")),
     _O(_L(" · ", "; ")),
     _O(_L("표지 주식수가 재무기준일 발행주식수보다 적다(", "cover share count below the shares outstanding at the financial date ("),
        _V(_NUM), _L(", ", " at "), _V(_DATE), _L(" 대 ", " vs "), _V(_NUM), _L(", ", " at "), _V(_DATE), _L(")", ")")),
+    _COVER_FROM,
 ]
 _BASIS_ISSUE = [
     _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: inflows in "), _L(" 분기 유입 ", ""), _V(r"\d+", "{} quarters"),
@@ -592,6 +718,7 @@ _BASIS_ISSUE = [
     _O(_L(" · ", "; ")),
     _O(_L("표지 주식수가 재무기준일 발행주식수보다 많다(", "cover share count above the shares outstanding at the financial date ("),
        _V(_NUM), _L(", ", " at "), _V(_DATE), _L(" 대 ", " vs "), _V(_NUM), _L(", ", " at "), _V(_DATE), _L(")", ")")),
+    _COVER_FROM,
 ]
 CAPTX_REASONS = [
     # 사이자본거래.py 미국모으기: regular dividend history in XBRL, no (F, T] declaration found
@@ -605,7 +732,9 @@ CAPTX_REASONS = [
      _L("직전 분기 주당 ", "latest quarter "), _V(_NUM), _L(" USD(", " USD per share ("), _V(_TAG), _L(" · ", ", quarter ended "),
      _V(_DATE), _L(" 분기)", ")"),
      _O(_L(" · 재무기준일 미지급배당 ", "; dividends payable at the financial date "), _V(_NUM), _L(" USD(", " USD ("), _V(_TAG),
-        _L(" · ", ", "), _V(_DATE), _L(": 직전 선언 1회 총액에 가깝다)", "; close to one declared total)"))],
+        _L(" · ", ", "), _V(_DATE), _L(": 직전 선언 1회 총액에 가깝다)", "; close to one declared total)")),
+     _O(_L(" · 표지 주식수 ", "; cover share count "), _V(_NUM), _L("주(", " shares ("), _V(_DATE), _L(" · ", ", "),
+        _V(_COVER_SRC, _tr_cover_src), _L(")", ")"))],
     # regular share repurchases or a fall in the cover share count, no (F, T] repurchase established
     [_L("확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다. 근거: ",
         "Unverifiable: share repurchases may have continued in (F, T], but the amount and the share count could not be "
@@ -641,6 +770,36 @@ CAPTX_REASONS = [
         "Unverifiable: 8-K Item 3.02 (unregistered sale of equity): enter the quantity and the amount from the original by hand")],
     [_L("확인 불가: SEC_CONTACT_EMAIL 이 없고 _raw/submissions.json 도 없다",
         "Unverifiable: no SEC_CONTACT_EMAIL and no _raw/submissions.json")],
+    # dividend dates and fetch failures (사이자본거래.py, shared by the US and Korean paths)
+    [_L("확인 불가: 지급 예정일 · 배당기준일을 둘 다 원문에서 못 읽었다",
+        "Unverifiable: neither the payment date nor the record date could be read from the original")],
+    [_L("확인 불가: 이사회결의일(결정일)을 원문에서 못 읽었다",
+        "Unverifiable: the board resolution (declaration) date could not be read from the original")],
+    [_L("확인 불가: 원문을 받지 못했다(받기 실패 · 오프라인 · 한도)",
+        "Unverifiable: the original could not be downloaded (download failure, offline or rate limit)")],
+    [_L("확인 불가: 원문 읽기 오류 ", "Unverifiable: error reading the original ("), _V(r"\w+", "{}"), _L(": ", "): "),
+     _V(r".+", "{}")],
+    [_L("확인 불가: submissions 를 못 읽었다", "Unverifiable: the SEC submissions list could not be read")],
+    [_L("확인 불가: 배당금총액을 원문 표에서 못 읽었다", "Unverifiable: the total dividend could not be read from the filing table")],
+    # per-share dividend with no usable share count (dei cover, inline cover and us-gaap shares outstanding all tried)
+    [_L("확인 불가: 표지 주식수 못 읽음. 주당 ", "Unverifiable: no cover share count. "), _V(_NUM, "{} USD per share was read, but"),
+     _L(" 달러는 읽었으나 companyfacts dei · 정기보고서 인라인 표지 · us-gaap 발행주식수에서 쓸 만한 주식수를 못 찾아 총액을 못 셈"
+        "(사람이 기준일 주식수로 133 을 적는다)",
+        " no usable share count was found in the companyfacts dei cover, the inline cover of periodic reports or the us-gaap "
+        "shares outstanding, so the total was not computed (enter line 133 with the share count at the record date)")],
+    # 424B offering documents filed in (F, T]
+    [_L("확인 불가: ", "Unverifiable: the "), _V(r"\S+", "{} offering document could not be read ("),
+     _L(" 공모 서류 원문을 읽지 못했다(", ""),
+     _V(r"받아 둔 원문 없음\(오프라인 · 연락처 없음\)|[^)]*", _tr_offer_unread),
+     _L("). 지분 공모인지 사채 공모인지 사람이 보고 131 · 134 를 적는다",
+        "). Check by hand whether it is an equity or a debt offering and enter lines 131 and 134")],
+    [_L("확인 불가: ", "Unverifiable: the first page of the "), _V(r"\S+", "{} offering document"),
+     _L(" 공모 서류 첫 장이 지분 · 전환 공모 꼴이다(납입이 (F, T] 면 131 · 134 에 닿는다)",
+        " reads as an equity or convertible offering (if it settled in (F, T], it reaches lines 131 and 134)"),
+     _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
+    [_L("확인 불가: ", "Unverifiable: the first page of the "), _V(r"\S+", "{} offering document"),
+     _L(" 공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다",
+        " does not show whether it is an equity or a debt offering. Check by hand and enter lines 131 and 134")],
 ]
 
 
@@ -698,13 +857,14 @@ def _tr_captx_reasons(s: str):
 
 # 사이자본거래.닫는길: how a person closes an open line (the closing marks also accept "Human confirmed" / "Confirmed none")
 CLOSE_PATH_RE = re.compile(r"13번 (\d+) 기준일 열\(([^)]+)\)에 회사 발표 · 다음 10-Q 의 값을 적고\(사건이 없으면 0\) 원천근거\.(\d+) 셋째 칸을 "
-                           r"「사람 확인: 출처」\(사건이 없으면 「없음 확인: 출처」\)로 적는다")
+                           r"「사람 확인: 출처」\(사건이 없으면 「없음 확인: 출처」\)로 적는다(\. 출처가 비면 닫히지 않는다)?")
 
 
 def _tr_close_path(m) -> str:
     return (f"enter the value from the company announcement or the next 10-Q in the valuation-date column ({m.group(2)}) of "
             f"sheet 13 line {m.group(1)} (0 if there was no event) and start the third evidence entry for line {m.group(3)} in "
-            f'the assumptions file with "Human confirmed: <source>" ("Confirmed none: <source>" if there was no event)')
+            f'the assumptions file with "Human confirmed: <source>" ("Confirmed none: <source>" if there was no event)'
+            + (". A mark with no source does not close the line" if m.group(4) else ""))
 
 
 def _repl_open_captx(m):
@@ -720,7 +880,8 @@ def _repl_open_captx(m):
 
 def _repl_partly_unverifiable(m):
     reasons = _tr_captx_reasons(m.group(1))
-    return m.group(0) if reasons is None else "; partly unverifiable: " + reasons
+    # a reason with no template stays Korean after the English head, so the check reports that cell
+    return "; partly unverifiable: " + (m.group(1) if reasons is None else reasons)
 
 
 NOT_SEARCHED_EN = {
@@ -781,11 +942,14 @@ US3_REGEXES = [
     # 공시채움 ⑦: what a 0 rests on, a search that found no event or a line the US path does not search
     (re.compile(r"^도구 채움\s*·\s*확인한 사건 없음: \(F, T\] 공시 목록에 해당 사건 없음$"),
      "Auto-populated; no event found: no matching event in the (F, T] filings"),
-    (re.compile(r"^도구 채움\s*·\s*찾지 않음: (.+)$"),
-     lambda m: ("Auto-populated; not searched: " + NOT_SEARCHED_EN[m.group(1)]) if m.group(1) in NOT_SEARCHED_EN else m.group(0)),
-    (re.compile(r"^\[공시\]\s*(.+?):\s*\(F, T\]\s*(\S+)\s*~\s*(\S+)\s*금액 찾지 않음\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
-     lambda m: f"[Filing] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: (F, T] {m.group(2)} to {m.group(3)}, amounts not "
-               f"searched; {m.group(4)}; {m.group(5)}"),
+    (re.compile(r"^도구 채움\s*·\s*찾지 않음: (.+?)(\. 규칙의 기본 0\(사람이 회사 발표 · 다음 10-Q 로 확인하면 근거 첫 칸 딱지를 바꾼다\))?$"),
+     lambda m: ("Auto-populated; not searched: " + NOT_SEARCHED_EN[m.group(1)]
+                + (". The rule's default 0 (when a person confirms it with the company announcement or the next 10-Q, "
+                   "change the label in the first evidence cell)" if m.group(2) else ""))
+     if m.group(1) in NOT_SEARCHED_EN else m.group(0)),
+    (re.compile(r"^\[(공시|기본값)\]\s*(.+?):\s*\(F, T\]\s*(\S+)\s*~\s*(\S+)\s*금액 찾지 않음\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
+     lambda m: f"[{'Filing' if m.group(1) == '공시' else 'Default'}] {INTERIM_ITEMS.get(m.group(2), _TR(m.group(2)))}: (F, T] "
+               f"{m.group(3)} to {m.group(4)}, amounts not searched; {m.group(5)}; {m.group(6)}"),
     (re.compile(r"(?<=\S) · 일부 확인 불가(?: \u2014|:) (.+)$", re.S), _repl_partly_unverifiable),
     # 회차실행.py 종가채우기 without a price file: the second evidence cell of line 99 keeps the valuation date unconfirmed
     (re.compile(r"^(\d{4}-\d{2}-\d{2})\(시세 파일 대조 없음, 평가기준일을 적음\. 거래일 미확인\)$"),

@@ -443,6 +443,310 @@ class LetterTests(unittest.TestCase):
         self.assertEqual(self.L._close_price({}, P, "2026-12-04"), (None, "2026-12-04"))
 
 
+class LetterStatusTests(unittest.TestCase):
+    """build_en_letter (US fix 4): gate status, TEST ONLY, workbook path, scenario cell from the map, (F, T] bridge."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "_raw"))
+        os.makedirs(os.path.join(self.tmp, "짓기"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _put(self, rel, doc):
+        import json  # noqa: PLC0415
+        with open(os.path.join(self.tmp, rel), "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+
+    def test_no_gate_record_is_stated(self):
+        text = "\n".join(self.L._status_lines({"메타": {}}, self.tmp))
+        self.assertIn("not run for this folder", text)
+        self.assertIn("no ledger found", text)
+
+    def test_failed_gate_open_items_test_only_and_defaults(self):
+        A = {"메타": {"회사명": "X"}, "원천근거": {"10": ["[Judgment] TEST ONLY placeholder", "x", "y", "z"]}}
+        self._put("_raw/납품관문.json", {"판정": "미통과", "조건수": 9, "미통과수": 2, "만든때": "2026-12-05T04:04:21",
+                                       "가정": {"해시": self.L._assumptions_hash(A)},
+                                       "조건": [{"id": "자체검사", "판정": "미통과"}, {"id": "넘긴몫", "판정": "미통과"},
+                                              {"id": "모순", "판정": "통과"}]})
+        self._put("_raw/넘긴몫.json", {"요약": {"미결": 54, "사유로닫힘": 0, "종류별미결": {"기본값 의심": 9, "확인 불가": 20}}})
+        text = "\n".join(self.L._status_lines(A, self.tmp))
+        self.assertIn("**NOT PASSED**: 2 of 9 conditions open (자체검사, 넘긴몫)", text)
+        self.assertNotIn("another version", text)
+        self.assertIn("54 open", text)
+        self.assertIn("9 judgment values", text)
+        self.assertIn("1 entries in the assumptions file are marked TEST ONLY", text)
+        A["메타"]["회사명"] = "Y"
+        self.assertIn("another version", "\n".join(self.L._status_lines(A, self.tmp)))
+
+    def test_missing_workbook_is_not_named_as_present(self):
+        wb, note = self.L._find_workbook("짓기/Nope_DCF.xlsx", self.tmp)
+        self.assertIsNone(wb)
+        self.assertIn("not found", note)
+        self.assertEqual(self.L._find_workbook(None, self.tmp)[0], None)
+        open(os.path.join(self.tmp, "짓기", "Co_DCF.xlsx"), "wb").close()
+        self._put("짓기/워크북마감.json", {"워크북": {"마감본": "/elsewhere/짓기/Co_DCF.xlsx"}})
+        self.assertTrue(self.L._find_workbook(None, self.tmp)[0].endswith("Co_DCF.xlsx"))
+        self.assertTrue(self.L._find_workbook("Co_DCF.xlsx", self.tmp)[0].endswith(os.path.join("짓기", "Co_DCF.xlsx")))
+
+    def test_scenario_cell_comes_from_the_coordinate_map(self):
+        wb = os.path.join(self.tmp, "짓기", "Co_DCF.xlsx")
+        self.assertIsNone(self.L._scenario_cell(wb, self.tmp))
+        self._put("짓기/Co_DCF.xlsx.좌표지도.json", {"칸": {"12. 가정_시나리오!B12": "12. 가정_시나리오!B18"}})
+        self.assertEqual(self.L._scenario_cell(wb, self.tmp), "D18")
+        self._put("짓기/DCF_워크북_좌표지도.json", {"칸": {}, "행": {"S12R012": 17}})
+        self.assertEqual(self.L._scenario_cell(None, self.tmp), "D17")
+
+    def test_scaffold_scenario_cell_is_where_the_builder_writes(self):
+        tool = os.path.join(os.path.dirname(HERE), "스크립트", "붓기.py")
+        if not os.path.isfile(tool):
+            self.skipTest("kit layout only")
+        sheet, row, col = self.L.SCAFFOLD_SCENARIO
+        with open(tool, encoding="utf-8") as f:
+            self.assertIn('_쓰기(s12, "%s%d", S.get("적용시나리오"' % (col, row), f.read())
+
+    def _assump(self, F, T, lines=None, ev=None):
+        return {"메타": {"평가기준일": T, "재무기준일": F}, "원천": lines or {}, "원천근거": ev or {}}
+
+    def test_bridge_same_dates(self):
+        out = self.L._bridge_lines(self._assump("2026-12-04", "2026-12-04"), {}, self.tmp, "USD mn")
+        self.assertIn("none to bridge", out[0])
+
+    def test_bridge_amounts_status_and_missing_tool_output(self):
+        A = self._assump("2026-08-30", "2026-12-04",
+                         {"133": {"FY2026A": 13945.28}, "132": {"FY2026A": 200.0}, "135": {"FY2026A": 210000.0},
+                          "131": {"FY2026A": 0.0}},
+                         {"133": ["[Filing] 8-K", "2026-12-04", "Human confirmed: SEC 8-K (TEST ONLY)", ""],
+                          "131": ["[공시]", "", "도구 채움 · 찾지 않음: 주식 보상 행사", ""],
+                          "132": ["x", "", "Confirmed none: 10-Q", ""]})
+        R = {"기간": {"자리": {"기준일": "FY2026A"}}, "요약": {"이월적용": True, "자본거래합": -14145.28, "주식수변동합": -210000.0}}
+        out = "\n".join(self.L._bridge_lines(A, R, self.tmp, "USD mn"))
+        self.assertIn("dividends paid 13,945.3", out)
+        self.assertIn("shares removed 210,000 shares", out)
+        self.assertIn("shares added blank", out)
+        self.assertIn("Net equity bridge -14,145.3 (USD mn)", out)
+        self.assertIn("133 confirmed by hand", out)
+        self.assertIn("131 not searched by the tool", out)
+        self.assertIn("134 blank, read as 0", out)
+        self.assertIn("TEST ONLY", out)
+        self.assertIn("`_raw/사이자본거래.json` is missing", out)
+        self._put("_raw/사이자본거래.json", {"형식": "사이자본거래/1"})
+        self.assertNotIn("is missing", "\n".join(self.L._bridge_lines(A, R, self.tmp, "USD mn")))
+        self.assertNotIn("\u2014", out)
+
+    def test_memo_without_workbook_says_so(self):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        src = os.path.join(os.path.dirname(HERE), "가정_예시_물량단가형.json")
+        if not os.path.isfile(src):
+            self.skipTest("kit layout only")
+        dst = os.path.join(self.tmp, "가정_T.json")
+        shutil.copy(src, dst)
+        md, _html = self.L.build_english_memo(dst, "짓기/Missing_DCF.xlsx", os.path.join(self.tmp, "Letter_T.md"))
+        with open(md, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("not found at `짓기/Missing_DCF.xlsx`", text)
+        self.assertNotIn("Open `", text)
+        self.assertIn("Delivery gate", text)
+        self.assertIn("(per-share figures in USD)", text)
+
+
+class US4ToolTextTests(unittest.TestCase):
+    """US fix 4: reverse-solve reasons, a segment check verdict with no column, partly unverifiable dividend dates,
+    a left-out reason cut before its verb, and the PP&E-note depreciation source with an acquisition clause."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 공시채움 as F  # noqa: PLC0415
+        cls.F = F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def test_reverse_solve_reasons(self):
+        try:
+            import 붓기  # noqa: PLC0415
+            texts = [붓기._역산까닭글({"까닭": k, "닿는끝": {"값": 0.03, "주당": 886.2}})
+                     for k in ("막힘", "범위밖", "값중립", "계산실패")]
+        except Exception:                                # noqa: BLE001
+            texts = ["막힘 \u2014 닿는 끝 0.03(주당 886)", "범위 밖 \u2014 닿는 끝 0.03(주당 886)"]
+        for t in texts:
+            en = self.tr(t)
+            self.assertIn("the range end 0.03 gives value per share 886", en)
+        self.assertEqual(self.tr("범위 밖, 닿는 끝 0.99(주당 199)"), "Out of range; the range end 0.99 gives value per share 199")
+
+    def test_segment_check_without_column(self):
+        en = self.tr("도구 채움 · 감사(연차 보고서) · 부문 합 검산 맞음(조정 포함) · TEST ONLY: placed by a test script")
+        self.assertIn("segment sum check ties (with reconciling items); TEST ONLY: placed by a test script", en)
+
+    def test_partly_unverifiable_dividend_dates(self):
+        en = self.tr("도구 채움 · 원문 표 1건 · 일부 확인 불가 \u2014 0000909832-26-000096 확인 불가 \u2014 지급 예정일 · "
+                     "배당기준일을 둘 다 원문에서 못 읽었다")
+        self.assertIn("partly unverifiable: 0000909832-26-000096 Unverifiable: neither the payment date", en)
+        self.assertNotIn("일부", en)
+        self.assertIn("needs review: treasury shares", self.tr("도구 채움 · 원문 표 1건 · 확인 필요 \u2014 보상 지급 처분"))
+
+    def test_unknown_partly_unverifiable_reason_stays_visible(self):
+        en = E.translate_text("도구 채움 · 원문 표 1건 · 일부 확인 불가: 0000 확인 불가: 처음 보는 까닭", self.B)
+        self.assertIn("partly unverifiable: 0000 ", en)
+        self.assertIn("처음 보는 까닭", en)
+
+    def test_left_out_reason_cut_before_the_verb(self):
+        en = self.tr("예측기간 매출 증가율(뒤의 시나리오 손잡이(United States · Canada 판매량 증가율)가 이 손잡이가 민 줄 "
+                     "30 · 38 을 보간 값으로 , 홀로 16.5%)")
+        self.assertIn("overwrites line 30, 38", en)
+        self.assertIn("(text cut short), 16.5% alone)", en)
+
+    def test_depreciation_source_with_acquisition_clause(self):
+        en = self.tr("유형 몫 상각(유형자산 주석 종류별 상각 · 미국 us-gaap:Depreciation \u2014 사용권 · 무형 상각 뺀) ÷ "
+                     "(기초 순장부 + 취득 ÷ 2). FY2024A 12.2% · FY2025A 14.1% · 편입 해와 그 앞 해 뺌(편입 뒤 구조로 잼): "
+                     "FY2011A 사업결합(현금 취득 5,425, 전년 매출의 5% 이상. 판단값 `거친범위.비현금편입문턱`), 156 은 관측 "
+                     "상각률을 넣는다(1 ÷ 내용연수가 아니다). 신규 투자가 큰 회사는 상각률 판이 새 투자를 혼합 관측률로 "
+                     "상각해 앞당긴다 \u2014 빈티지를 본다")
+        self.assertTrue(en.startswith("Depreciation of property and equipment"), en)
+        self.assertIn("FY2024A 12.2%; FY2025A 14.1%", en)
+        self.assertIn("FY2011A business combination", en)
+        en = self.tr("579(감가상각 · 사용권 · 무형 상각 합 \u2014 유형 몫을 못 갈랐다) ÷ 기초 순장부(취득을 몰라 엔진 밑의 취득 ÷ 2 를 "
+                     "못 더했다). FY2024A 11.8% · FY2025A 11.6%, 156 은 관측 상각률을 넣는다(1 ÷ 내용연수가 아니다). "
+                     "사용권자산이 큰 회사는 유형 몫 자(사용권 제외)로 재면 상각이 절반 아래로 잡힌다")
+        self.assertTrue(en.startswith("Line 579"), en)
+
+
+class US4FollowUpTextTests(unittest.TestCase):
+    """Text the later US fix-4 tools write: a closing mark with no source, cover share count sources, 424B offering
+    reasons, the [Default] label of an unsearched 0, income statement revenue lines, renamed segment members and a
+    close taken from the last trading day before the valuation date."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 사이자본거래 as S  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.S, cls.F = S, F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def open_cell(self, line, reasons):
+        return "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길(line, "C"), reasons.strip()[:300])
+
+    def test_closing_mark_needs_a_source(self):
+        en = self.tr(self.open_cell("131", "확인 불가: 8-K 원문을 읽지 못했다(글 없음)"))
+        self.assertIn("A mark with no source does not close the line", en)
+        self.assertFalse(self.S.사람닫음({"원천": {"133": {"C": 0.0}}, "원천근거": {"133": ["x", "", "Human confirmed: ", None]}},
+                                      "133", "C"))
+
+    def test_cover_share_count_sources(self):
+        why = ("확인 불가: XBRL 에 정기 배당 이력(분기 5 번, 끝 2026-08-31)이 있는데 (F, T] 배당 선언을 8-K · 정기보고서에서 찾지 못했다"
+               "(보도자료로만 낼 수 있다). 사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다. 추정(참고, 값으로 넣지 않음): "
+               "직전 분기 주당 1.42 USD(CommonStockDividendsPerShareDeclared · 2026-09-30 분기) · 표지 주식수 908,000,000주"
+               "(2026-10-17 · 정기보고서 인라인 표지 txn-20260930.htm(제출 2026-10-24))")
+        en = _tr_reasons(self, why)
+        self.assertIn("cover share count 908,000,000 shares (2026-10-17, inline cover of periodic report txn-20260930.htm "
+                      "(filed 2026-10-24))", en)
+        why = ("확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다. 근거: "
+               "표지 주식수가 재무기준일 발행주식수보다 적다(389,200,000, 2026-10-17 대 391,000,000, 2026-09-30): "
+               "표지는 companyfacts us-gaap CommonStockSharesOutstanding(0000097476-26-000071, 재무상태표 발행주식수). "
+               "사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 매입 표로 132 · 135 를 적는다(직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)")
+        en = _tr_reasons(self, why)
+        self.assertIn("; cover from companyfacts us-gaap CommonStockSharesOutstanding (0000097476-26-000071, balance sheet "
+                      "shares outstanding)", en)
+        en = _tr_reasons(self, "확인 불가: 표지 주식수 못 읽음. 주당 0.25 달러는 읽었으나 companyfacts dei · 정기보고서 인라인 표지 · "
+                               "us-gaap 발행주식수에서 쓸 만한 주식수를 못 찾아 총액을 못 셈(사람이 기준일 주식수로 133 을 적는다)")
+        self.assertTrue(en.startswith("Unverifiable: no cover share count. 0.25 USD per share was read"), en)
+
+    def test_offering_document_reasons(self):
+        en = _tr_reasons(self, "0001193125-26-434821 확인 불가: 424B5 공모 서류 원문을 읽지 못했다(받아 둔 원문 없음(오프라인 · 연락처 없음)). "
+                               "지분 공모인지 사채 공모인지 사람이 보고 131 · 134 를 적는다 / 0001193125-26-434900 확인 불가: 424B2 공모 서류 "
+                               "원문을 읽지 못했다(문턱 공모받기최대 10 건을 넘어 받지 않았다). 지분 공모인지 사채 공모인지 사람이 보고 131 · 134 를 적는다")
+        self.assertIn("the 424B5 offering document could not be read (no saved original (offline or no contact))", en)
+        self.assertIn("over the limit of 10 in `사이자본거래문턱.공모받기최대`", en)
+        en = _tr_reasons(self, "확인 불가: 424B5 공모 서류 첫 장이 지분 · 전환 공모 꼴이다(납입이 (F, T] 면 131 · 134 에 닿는다): "
+                               "「offering of 10,000,000 shares of our common stock」")
+        self.assertIn('reads as an equity or convertible offering', en)
+        self.assertIn('"offering of 10,000,000 shares of our common stock"', en)
+        en = _tr_reasons(self, "확인 불가: 424B3 공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다")
+        self.assertIn("does not show whether it is an equity or a debt offering", en)
+        with open(os.path.join(E.KIT_SCRIPTS, "사이자본거래.py"), encoding="utf-8") as f:
+            src = f.read()
+        for part in ("공모 서류 원문을 읽지 못했다(%s). 지분 공모인지 사채 공모인지 사람이 보고 131 · 134 를 적는다",
+                     "공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다",
+                     "받아 둔 원문 없음(오프라인 · 연락처 없음)", "문턱 공모받기최대 %d 건을 넘어 받지 않았다"):
+            self.assertIn(part, src)                     # the kit still writes this text
+
+    def test_unsearched_zero_is_a_default(self):
+        en = self.tr("[기본값] 자기주식 취득 현금 \u2014 (F, T] 2026-09-30 ~ 2026-12-04 금액 찾지 않음 · 사이자본거래.py · 공시채움.py")
+        self.assertTrue(en.startswith("[Default] "), en)
+        self.assertIn("2026-09-30 to 2026-12-04, amounts not searched", en)
+        why = next(iter(E.NOT_SEARCHED_EN))
+        en = self.tr("도구 채움 · 찾지 않음: %s. 규칙의 기본 0(사람이 회사 발표 · 다음 10-Q 로 확인하면 근거 첫 칸 딱지를 바꾼다)" % why)
+        self.assertTrue(en.startswith("Auto-populated; not searched: "), en)
+        self.assertIn("The rule's default 0", en)
+        with open(os.path.join(E.KIT_SCRIPTS, "공시채움.py"), encoding="utf-8") as f:
+            self.assertIn("규칙의 기본 0(사람이 회사 발표 · 다음 10-Q 로 확인하면 근거 첫 칸 딱지를 바꾼다)", f.read())
+
+    def test_revenue_lines_and_renamed_members(self):
+        en = self.tr("[공시] 10-K 0000909832-25-000077(FY2025A) XBRL 손익 매출 줄 사실 us-gaap:RevenueFromContractWithCustomer"
+                     "ExcludingAssessedTax · 매출줄 = cost:MembershipMember(Membership fees): 공시채움.py")
+        self.assertIn("XBRL income statement revenue line facts", en)
+        self.assertIn("revenue lines = cost:MembershipMember(Membership fees)", en)
+        en = self.tr("도구 채움 · 감사(연차 보고서) · 매출줄 검산 FY2024A 매출줄 합 = 총매출(sec_부문 매출줄) · "
+                     "FY2025A 매출줄 합 = 총매출(sec_부문 매출줄)")
+        self.assertIn("revenue line check FY2024A revenue lines sum = total revenue (revenue lines from sec_부문.py); FY2025A", en)
+        en = self.tr("[공시] 10-K 0000097476-26-000010(FY2025A) XBRL 부문 차원 사실 us-gaap:Revenues · 부문 = "
+                     "txn:EmbeddedProcessingMember: 공시채움.py · 이름만 바뀐 같은 부문의 공시 멤버 이름 txn:OtherSegmentMember · "
+                     "txn:OtherMember(부문매출.json 이음)")
+        self.assertIn("; filed member names of the same renamed segment: txn:OtherSegmentMember, txn:OtherMember", en)
+
+    def test_close_from_the_last_trading_day_before(self):
+        en = self.tr("[관측] 평가기준일 2026-12-05 앞 마지막 거래일 2026-12-04 종가(시세 파일에 평가기준일 행 없음) 294.63"
+                     "(레터_주가.csv 2026-12-04 종가와 같음) · 회차실행.py --종가")
+        self.assertTrue(en.startswith("[Observed] Closing price on 2026-12-04, the last trading day before the valuation "
+                                      "date 2026-12-05"), en)
+        en = self.tr("도구 채움 · --종가 인자를 13번 99 C 열에 옮김. 평가기준일이 거래일이면 그 날 종가로 바꾼다")
+        self.assertIn("replace it with that day's close", en)
+
+
+def _tr_reasons(case, reasons):
+    """Reasons of an open between-dates line, translated on their own (the reason part of the open-line cell)."""
+    en = E._tr_captx_reasons(reasons)
+    case.assertIsNotNone(en, reasons)
+    case.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+    return en
+
+
+class TemplateCurrencyTests(unittest.TestCase):
+    """The English edition's assumption templates start in US dollars (the engine reads 메타.표시통화 · 금액단위 · 환산배율)."""
+
+    def test_templates_are_usd(self):
+        import glob  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        files = glob.glob(os.path.join(os.path.dirname(HERE), "가정_템플릿_*.json"))
+        if not files:
+            self.skipTest("kit layout only")
+        for p in files:
+            with open(p, encoding="utf-8") as f:
+                m = json.load(f)["메타"]
+            self.assertEqual((m["표시통화"], m["금액단위"], m["주당단위"], m["환산배율"]), ("USD", "백만달러", "달러", 1000000), p)
+
+
 class UpdateSkillTests(unittest.TestCase):
     def test_backup_folder_name_matches_the_tool(self):
         skill = os.path.join(os.path.dirname(os.path.dirname(HERE)), "skills", "update", "SKILL.md")

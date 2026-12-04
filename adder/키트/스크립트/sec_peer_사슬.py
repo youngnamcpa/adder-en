@@ -7,7 +7,7 @@ SEC 는 DART(2스레드·0.5초)와 달리 **10요청/초**까지 허용한다(U
 
 **처방:** 층별로 묶어 한 번에 돌리고, 창구가 다른 두 차선을 병렬로 겹친다.
   차선 A (SEC data.sec.gov) : frames → meta → concept 보충 → shares → ads·표지 → 차입금
-  차선 B (시세·환율 창구)    : 기준일 종가 → 회귀 창 주봉(Yahoo · `--창년` 기본 5년) → 환율
+  차선 B (시세·환율 창구)    : 기준일 종가, 회귀 창 주봉(공식 창구 Alpha Vantage · `--창년` 기본 5년), 환율(한국은행) 순서
 두 차선은 창구가 달라 서로의 요율을 안 먹는다. 차선 안은 순서를 지킨다.
 
 **단계와 갈래 (2026-09-13 개정 · 세일즈포스 회차 세14)**
@@ -556,7 +556,7 @@ def 후보표(a, 명단목록, 표본):
     대상매출출처 = "--대상매출" if a.대상매출 else "frames"
     if not a.대상매출 and 국내대상:
         # 2026-10-24 W16 — 국내 대상(해외 경로 ⑤)의 USD 매출을 사람이 환율로 나눠 넣던 자리(유니버스 조사 물결 실측): 공용 C1 캐시의
-        # 상장사 주요계정 매출(원) ÷ 평가기준일 환율(peer_환율 — 하나은행 고시)로 스스로 세운다
+        # 상장사 주요계정 매출(원) ÷ 평가기준일 환율(peer_환율. 한국은행 매매기준율)로 스스로 세운다
         대상매출, 대상매출출처 = 국내대상매출(국내대상_(a.대상) or a.대상.strip().upper().lstrip("A"), 기준)
     elif 대상 and not a.대상매출:
         # 2026-10-24 W16 — frames 연도(달력 해)가 대상의 최신 연차와 어긋나면(유니버스 조사 물결 실측) concept 보충의
@@ -723,11 +723,11 @@ def main():
     ap.add_argument("--기준일", "--평가기준일", dest="기준일", required=True, help="평가기준일 T(분석일 · 시장 쪽 — 종가 · 시가총액 · 주식수 · 베타 창 끝 · 환율 · 법령 시행일) YYYY-MM-DD")
     ap.add_argument("--재무기준일", default=None, help="재무 자료 기준일 F YYYY-MM-DD — 비싼 층의 peer_차입금 · peer_조립_us(→ peer_βU_us)에 넘긴다"
                                                    "(차입 · 현금 · 장부 값은 F 이하의 마지막 값). 비우면 평가기준일과 같다(날짜 둘)")
-    ap.add_argument("--지수", default="^GSPC", help="Yahoo 지수 티커 (저장 키는 _INX)")
+    ap.add_argument("--지수", default="^GSPC", help="지수 티커(^GSPC 는 공식 창구에서 SPY 로 대신 받는다. 저장 키는 _INX)")
     ap.add_argument("--대상", default=None, help="대상회사 티커")
     ap.add_argument("--대상주식수", default=None)
     ap.add_argument("--밴드생략", action="store_true",
-                    help="비싼: 해외 동종 경로 ⑤(대상이 다른 시장 — 국내 상장 · 대상은 Yahoo 티커, 예: 005930.KS) — 조립기에 넘긴다")
+                    help="비싼: 해외 동종 경로 ⑤(대상이 다른 시장. 국내 상장 · 대상은 시세 티커. 미국 밖 종목은 공식 창구가 없어 대상 주봉은 사람이 넣는다) 조립기에 넘긴다")
     ap.add_argument("--대상매출", default=None, help="후보표: frames 에 대상 매출이 없을 때만")
     ap.add_argument("--보충전부", action="store_true", help="싼층: frames 매출 없는 후보 전부에 concept · 외화개념(종전 동작)")
     ap.add_argument("--보충상한", type=int, default=40, help="싼층: 규모로 거른 뒤 보충할 상한(2026-10-24 W15)")

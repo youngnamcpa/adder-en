@@ -5,8 +5,8 @@
     "문턱로그": 0.15,
     "파일": "레터_지수.csv",
     "지수": {
-      "KR": {"이름": "KOSPI", "코드": "KOSPI", "출처": "api.finance.naver.com/siseJson.naver?symbol=KOSPI (일봉)"},
-      "US": {"이름": "S&P 500", "코드": "^GSPC", "출처": "query1.finance.yahoo.com/v8/finance/chart/%5EGSPC (일봉 · 가격 지수)"}
+      "KR": {"이름": "KOSPI", "코드": "KOSPI", "출처": "한국은행 경제통계시스템 802Y001 KOSPI (일별)"},
+      "US": {"이름": "S&P 500", "코드": "^GSPC", "출처": "Alpha Vantage TIME_SERIES_DAILY SPY (S&P 500 을 따르는 상장지수펀드의 가격. 지수 자체를 주는 무료 공식 창구가 없어 대신 쓴다)"}
     }
   },
   "지주": {
