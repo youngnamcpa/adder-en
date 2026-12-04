@@ -19,6 +19,54 @@
   "16. Narrative와 숫자": "16. Narrative_and_numbers",
   "17. 동인 지도와 근거": "17. Driver_map_and_evidence"
  },
+ "fonts": {
+  "뜻": "Font names in the English workbook. The generator writes every font as 맑은 고딕 (생성기/서식표준.py 글꼴이름); export_en_workbook.english_styles renames it in the font list so sizes, bold and colours stay. A Korean font name not in map takes default",
+  "map": {
+   "맑은 고딕": "Calibri"
+  },
+  "default": "Calibri"
+ },
+ "named_styles": {
+  "글_제목": "Text_title",
+  "글_부제": "Text_subtitle",
+  "글_구획": "Text_section",
+  "글_소구획": "Text_subsection",
+  "글_행이름": "Text_row_label",
+  "글_곁이름": "Text_side_label",
+  "글_단위": "Text_unit",
+  "글_번호": "Text_number",
+  "글_출처": "Text_source",
+  "글_주석": "Text_note",
+  "머리_띠": "Header_band",
+  "머리_보조": "Header_secondary",
+  "값_입력": "Value_input",
+  "값_입력글": "Value_input_text",
+  "값_입력긴글": "Value_input_long_text",
+  "값_선택": "Value_choice",
+  "값_계산": "Value_calculated",
+  "값_연결": "Value_linked",
+  "값_산출": "Value_output",
+  "값_글": "Value_text",
+  "값_연결글": "Value_linked_text",
+  "점검_결과": "Check_result",
+  "점검_표시": "Check_flag"
+ },
+ "gate_conditions": {
+  "뜻": "English names of the delivery gate conditions (스크립트/납품관문.py 넣기 id) for the Letter. A suffix .ko or .en names the workbook language the condition checked",
+  "자체검사": "self-check",
+  "모순": "contradiction ledger",
+  "넘긴몫": "open items",
+  "사이": "between-dates capital transactions",
+  "마감": "workbook close",
+  "영문점검": "English workbook check",
+  "가정": "workbook built from the current assumptions",
+  "대조": "engine cross-check",
+  "요약글": "summary text check",
+  "붓기": "workbook fill report"
+ },
+ "kept_names": {
+  "_구조지문": "Hidden name on sheet 12 holding the structure fingerprint (a hex string). 좌표.py 워크북구조지문 looks it up by this exact name (좌표.구조이름) when 붓기.py, 대조.py and 워크북마감.py match a workbook to its coordinate map, so the export keeps the name and the self-check lists it instead of failing. Its value has no Korean"
+ },
  "values": {
   "비관": "Bear",
   "기준": "Base",

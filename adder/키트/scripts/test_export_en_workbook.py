@@ -864,5 +864,183 @@ class UpdateSkillTests(unittest.TestCase):
         self.assertNotIn("_before_update_", text)
 
 
+
+class US6TextTests(unittest.TestCase):
+    """US test 6 (defects 3 and 8): a left-out reason cut right after `을`, the 기본형 template's segment 6 label on
+    sheet 17, and the A2 tag notes of sec_원천.py that travel into the sheet 13 evidence column."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(ko, self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def _tool(self, name):
+        p = os.path.join(E.KIT_SCRIPTS, name)
+        if not os.path.isfile(p):
+            self.skipTest("kit layout only")
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+
+    def test_left_out_reason_cut_after_the_object_marker(self):
+        en = self.tr("예측기간 매출 증가율(뒤의 시나리오 손잡이(North America · International · Channel Development 판매량 "
+                     "증가율)가 이 손잡이가 민 줄 30 · 38 · 46 을 , 홀로 16.3%) / A-156 감가상각률(순위 밖, 기저 오류: 범위의 기저 "
+                     "「다른정의」가 엔진이 이 칸을 읽는 자(엔진자)가 아니다, 홀로 6.7%)")
+        self.assertIn("overwrites line 30, 38, 46 that this driver moves", en)
+        self.assertIn("(text cut short), 16.3% alone) / A-156", en)
+        en = self.tr("예측기간 매출 증가율(뒤의 시나리오 손잡이(A · B)가 이 손잡이가 민 줄 30 · 3, 홀로 16.3%)")
+        self.assertIn("overwrites line 30, 3... that", en)
+        en = self.tr("예측기간 매출 증가율(뒤의 시나리오 손잡이(A · B)가 이 손, 홀로 16.3%)")
+        self.assertIn("a later scenario driver (A, B) overwrites the lines", en)
+
+    def test_left_out_reason_with_lines_not_overwritten(self):
+        en = self.tr("예측기간 매출 증가율(뒤의 시나리오 손잡이(A · B)가 이 손잡이가 민 줄 30 · 38 을 보간 값으로 덮어쓴다. 덮이지 "
+                     "않은 줄 46 이 남긴 주당가치 변화는 끝에서 0.67% 로 홀로 최대변화 137.6% 의 0.5% 다(판단값 "
+                     "`결합덮임남은몫`). 결합에서 뺐다, 홀로 16.3%)")
+        self.assertIn("the lines it does not overwrite (46) still change value per share by 0.67%", en)
+        self.assertIn("0.5% of its 137.6% largest change alone", en)
+        self.assertNotIn("cut short", en)
+
+    def test_overwrite_reason_matches_the_tool(self):
+        text = self._tool("결합민감도.py")
+        self.assertIn('"뒤의 시나리오 손잡이(%s)가 이 손잡이가 민 줄 %s 을 보간 값으로 덮어쓴다%s. 결합에서 뺐다"', text)
+        self.assertIn("덮이지 않은 줄 %s 이 남긴 주당가치 변화는 끝에서 %.2f%% 로 홀로 최대변화 %.1f%% 의 %.1f%% 다(판단값 `결합덮임남은몫`)",
+                      text)
+
+    def test_segment_six_label_on_sheet_17(self):
+        self.assertIn('"구조.매출구분[6].경로 · A-70(기타 매출액 증가율)"', self._tool("동인지도짓기.py"))
+        self.assertEqual(self.tr("구조.매출구분[6].경로 · A-70(기타 매출액 증가율)"),
+                         "structure.segment[6].path; A-70(Other revenue growth)")
+        self.assertEqual(self.tr("구조.매출구분[2].단가경로 · A-42(판매단가 증가율)"),
+                         "structure.segment[2].price_path; A-42(unit price growth rate)")
+
+    def test_a2_tag_notes(self):
+        text = self._tool("sec_원천.py")
+        for frag in ('"+ %s(소계 대조)"', '"%s %s(소계 대조)"', '"계산: CommonStockSharesIssued - CommonStockSharesOutstanding(같은 날)"',
+                     '"매출 \u2212 매출원가 \u2212 판관비"', '"자산총계 \u2212 자본총계(비지배 포함)"', '"보정: %s"'):
+            self.assertIn(frag, text)
+        en = self.tr("[Filing] SEC XBRL companyfacts OtherLiabilitiesNoncurrent,\u2212 FinanceLeaseLiabilityNoncurrent(소계 대조)")
+        self.assertTrue(en.endswith("\u2212 FinanceLeaseLiabilityNoncurrent (subtotal tie-out)"), en)
+        en = self.tr("[공시] SEC XBRL companyfacts · 계산: CommonStockSharesIssued - CommonStockSharesOutstanding(같은 날)")
+        self.assertIn("computed: CommonStockSharesIssued - CommonStockSharesOutstanding (same date)", en)
+        en = self.tr("us-gaap:X,+ Foo \u2212 12행(소계 대조),계산: 자산총계 \u2212 자본총계(비지배 포함),"
+                     "보정: OperatingExpenses(잔여와 일치)")
+        self.assertIn("+ Foo \u2212 line 12 (subtotal tie-out)", en)
+        self.assertIn("computed: total assets \u2212 total equity (incl. non-controlling interests)", en)
+        self.assertIn("adjusted: OperatingExpenses (matches the residual)", en)
+        self.assertTrue(E.TOOL_TEXT_RE.search("x + EmployeeRelatedLiabilitiesCurrent(소계 대조)"))
+
+
+class US6NamesFontsTests(unittest.TestCase):
+    """US test 6 (defect 8): the self-check counts Korean in sheet-scoped names, font and cell style names, comment
+    authors and document properties; the export renames fonts and cell styles and keeps the hidden structure name."""
+
+    def setUp(self):
+        from openpyxl.comments import Comment  # noqa: PLC0415
+        from openpyxl.styles import Font, NamedStyle  # noqa: PLC0415
+        from openpyxl.workbook.defined_name import DefinedName  # noqa: PLC0415
+        self.tmp = tempfile.mkdtemp(prefix="adder_en_test6_")
+        self.src = os.path.join(self.tmp, "ko.xlsx")
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "12. 가정_시나리오"
+        ns = NamedStyle(name="값_입력", font=Font(name="맑은 고딕", sz=10, bold=True))
+        wb.add_named_style(ns)
+        ws["B5"] = "평가기준일"
+        ws["B5"].style = "값_입력"
+        ws["C5"] = 1
+        ws["C5"].font = Font(name="맑은 고딕", sz=9, italic=True)
+        ws["C5"].comment = Comment("note", "검토자")
+        ws.defined_names["_구조지문"] = DefinedName("_구조지문", attr_text='"abc123"', hidden=True)
+        ws.defined_names["숨은이름"] = DefinedName("숨은이름", attr_text='"x"', hidden=True)
+        wb.properties.title = "DCF 시작키트"
+        wb.save(self.src)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_check_counts_names_fonts_styles_comments_properties(self):
+        res = E.self_check(self.src, self.src, E.AuthorText(None, None), recalc_check=False, B=E.load_bundle())
+        other = "\n".join(res["korean_other"])
+        self.assertIn("font name '맑은 고딕'", other)
+        self.assertIn("cell style name '값_입력'", other)
+        self.assertIn("comment author", other)
+        self.assertIn("document property 'title'", other)
+        self.assertIn("defined name '숨은이름'", other)
+        self.assertNotIn("_구조지문", other)
+        self.assertTrue(any("_구조지문" in x for x in res["kept_names"]))
+        self.assertFalse(res["ok"])
+
+    def test_export_renames_fonts_and_styles(self):
+        dst = os.path.join(self.tmp, "en.xlsx")
+        info = E.convert_workbook(self.src, dst, recalc=False, check=True)
+        res = info["self_check"]
+        self.assertEqual([x for x in res["korean_other"] if "숨은이름" not in x], [], res["korean_other"])
+        wb = openpyxl.load_workbook(dst)
+        ws = wb["12. Assumptions_scenarios"]
+        self.assertEqual(ws["B5"].style, "Value_input")
+        self.assertEqual((ws["B5"].font.name, ws["B5"].font.sz, ws["B5"].font.b), ("Calibri", 10, True))
+        self.assertEqual((ws["C5"].font.name, ws["C5"].font.sz, ws["C5"].font.i), ("Calibri", 9, True))
+        self.assertFalse(E.KO_RE.search(ws["C5"].comment.author))
+        self.assertEqual(ws.defined_names["_구조지문"].attr_text, '"abc123"')
+        sys.path.insert(0, E.KIT_SCRIPTS)
+        try:
+            import 좌표  # noqa: PLC0415
+        except ImportError:
+            self.skipTest("kit layout only")
+        self.assertEqual(좌표.구조이름, "_구조지문")
+        self.assertEqual(좌표.워크북구조지문(wb), "abc123")
+
+
+class US6LetterTests(unittest.TestCase):
+    """US test 6 (defect 8): the Letter names the workbook file, not the kit's build folder, and gives the gate
+    conditions in English."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "_raw"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_gate_names_in_english(self):
+        import json  # noqa: PLC0415
+        with open(os.path.join(self.tmp, "_raw", "납품관문.json"), "w", encoding="utf-8") as f:
+            json.dump({"판정": "미통과", "조건수": 10, "미통과수": 2, "만든때": "2026-12-05T07:56:28",
+                       "조건": [{"id": "영문점검.ko", "판정": "미통과"}, {"id": "대조.en", "판정": "미통과"}]}, f, ensure_ascii=False)
+        text = "\n".join(self.L._status_lines({"메타": {}}, self.tmp))
+        self.assertIn("that is: English workbook check; engine cross-check (English-built workbook)", text)
+        self.assertNotIn("납품관문.json", text)
+        self.assertNotIn("넘긴몫.json", text)
+        self.assertEqual(self.L._gate_name("새조건", {}), "condition 새조건")
+
+    def test_memo_names_the_file_only(self):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        src = os.path.join(os.path.dirname(HERE), "가정_예시_물량단가형.json")
+        if not os.path.isfile(src):
+            self.skipTest("kit layout only")
+        dst = os.path.join(self.tmp, "가정_T.json")
+        shutil.copy(src, dst)
+        os.makedirs(os.path.join(self.tmp, "짓기"))
+        open(os.path.join(self.tmp, "짓기", "Co_DCF.xlsx"), "wb").close()
+        md, _html = self.L.build_english_memo(dst, "짓기/Co_DCF.xlsx", os.path.join(self.tmp, "Letter_T.md"))
+        with open(md, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("**Companion 17-Sheet Model**: `Co_DCF.xlsx`", text)
+        self.assertIn("Open `Co_DCF.xlsx` in Microsoft Excel", text)
+        self.assertNotIn("짓기", text)
+        self.assertNotIn("_raw/", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
