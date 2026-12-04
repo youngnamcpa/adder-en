@@ -185,5 +185,184 @@ class CloseAndGateTests(unittest.TestCase):
         self.assertEqual(g({"영문점검": {"판정": "해당 없음", "까닭": "built in English"}})[0], [])
 
 
+class AcquisitionClauseTests(unittest.TestCase):
+    """Acquisition-year clauses (동인진단 · 거친바퀴) are translated part by part; unknown parts stay Korean."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def _clean(self, en):
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+
+    def test_sheet14_judgment_cell_with_years_before_an_acquisition(self):
+        en = E.translate_text("판단 칸(운전자본.기타 · 근거 추정) · 편입 전 해 포함(FY2008A · FY2014A)", self.B)
+        self.assertEqual(en, "Judgment cell (working capital (other); evidence estimated); "
+                             "range includes years before an acquisition (FY2008A, FY2014A)")
+
+    def test_sheet17_range_source_with_acquisition_years_left_out(self):
+        s = ("실적 매출채권회전일수 국면별 · 전체(FY2008A~FY2025A · 9해) · 편입 해 뺌: FY2009A 사업결합(현금 취득 1,583, "
+             "전년 매출의 5% 이상. 판단값 `거친범위.비현금편입문턱`) · FY2018A 사업결합(현금 취득 6,314 · 유형자산 사업결합 편입 120"
+             "(토지 · 건설중 뺀 종류 합. 변동표 합계 130), 전년 매출의 5% 이상. 판단값 `거친범위.비현금편입문턱`), 사이클 회사, "
+             "시나리오마다 국면 범위에서 고른다(비관 · 골 경로 = 저점 국면)")
+        en = E.translate_text(s, self.B)
+        self._clean(en)
+        self.assertIn("acquisition years left out: FY2009A business combination (cash paid for acquisitions 1,583;", en)
+        self.assertIn("PP&E added through business combinations 120", en)
+        self.assertIn("roll-forward total 130", en)
+        self.assertTrue(en.startswith("Reported receivables days by cycle regime"), en)
+
+    def test_not_left_out_variant(self):
+        en = E.translate_text("실적 매입채무회전일수 몇 개년(FY2023A~FY2025A · 3해) · 편입 해 못 뺌(남는 해 1): FY2024A 사업결합"
+                              "(현금 취득 50, 전년 매출의 5% 이상. 판단값 `거친범위.비현금편입문턱`), 사이클이 아니다", self.B)
+        self._clean(en)
+        self.assertIn("acquisition years not left out (1 years would remain)", en)
+
+    def test_unknown_part_is_not_made_up(self):
+        en = E.translate_text("판단 칸(운전자본.기타 · 근거 추정) · 편입 해 뺌: FY2009A 사업결합(무엇인가 새 글 12)", self.B)
+        self.assertTrue(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+
+    def test_setting_key_in_backticks_is_a_kit_name(self):
+        self.assertEqual(E.IDENT_RE.sub("", "threshold `거친범위.비현금편입문턱`"), "threshold ")
+
+
+class ClosePriceTextTests(unittest.TestCase):
+    """회차실행.py 종가채우기 evidence for line 99, with and without a price file."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def test_matched_to_a_price_file(self):
+        en = E.translate_text("[관측] 평가기준일 종가 36.07(레터_주가.csv 2026-12-03 종가와 같음) · 회차실행.py --종가", self.B)
+        self.assertEqual(en, "[Observed] Closing price for the valuation date 36.07 (same as the 2026-12-03 close in "
+                             "레터_주가.csv); 회차실행.py --종가")
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)))
+
+    def test_without_a_price_file_the_date_is_not_asserted(self):
+        en = E.translate_text("[관측] 평가기준일 종가 350(시세 파일 대조 없음(조회처 · 조회일을 근거 첫 칸에 더한다)) · 회차실행.py --종가",
+                              self.B)
+        self.assertIn("not matched to a price file", en)
+        self.assertIn("trading date is not checked", en)
+        self.assertNotIn("Closing price on the valuation date", en)
+
+
+class KeptListTests(_Fixture):
+    """Korean the check allows is listed by cell address, in the result and in `notes` (the close record keeps notes)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="adder_en_test_")
+        self.src = os.path.join(self.tmp, "ko.xlsx")
+        self.dst = os.path.join(self.tmp, "en.xlsx")
+        _workbook(self.src)
+        wb = openpyxl.load_workbook(self.src)
+        wb["13. 원천_재무제표"]["H117"] = "[공시] 배당 지급 현금: SEC 0000815556-26-000049 · 사이자본거래.py · 공시채움.py"
+        wb.save(self.src)
+        self.info = E.convert_workbook(self.src, self.dst, recalc=False, check=True)
+
+    def test_kit_names_only_cell_is_listed(self):
+        res = self.info["self_check"]
+        self.assertIn("'13. Source_financials'!H117", res["kept_kit_names"])
+        self.assertEqual(res["korean_cells"], [])
+        note = [n for n in res["notes"] if n.startswith(E.KEPT_NOTE_HEAD) and "kit file names" in n]
+        self.assertTrue(note and "'13. Source_financials'!H117" in note[0], res["notes"])
+
+    def test_format_check_does_not_repeat_the_kept_notes(self):
+        text = "\n".join(E.format_check(self.info["self_check"]))
+        self.assertNotIn("Note: " + E.KEPT_NOTE_HEAD, text)
+        self.assertIn("kit file names, command flags and setting keys only", text)
+
+    def test_kept_notes_cover_every_kind(self):
+        notes = E.kept_notes(["'a'!A1"], ["'b'!B2"], [], ["'c'!C3", "'c'!C4"])
+        self.assertEqual(len(notes), 3)
+        self.assertTrue(notes[2].endswith("2 cells: 'c'!C3, 'c'!C4"), notes)
+
+
+class SummaryFixupTests(unittest.TestCase):
+    def _wb(self, d7, d9):
+        wb = openpyxl.Workbook()
+        s0 = wb.active
+        s0.title = "0. 요약"
+        s0["D7"], s0["D9"] = d7, d9
+        s12 = wb.create_sheet("12. 가정_시나리오")
+        s12["A39"], s12["B39"] = "A-030", "Total revenue volume growth"
+        s12["A121"], s12["B121"] = "A-112", "Operating expenses (excl. D&A) (to revenue)"
+        s12["A50"], s12["B50"] = "A-040", "매출 구분 2"
+        return wb
+
+    def test_line_numbers_take_the_row_label(self):
+        wb = self._wb("x", "Moving only the assumption on line A-30 and the assumption on line A-112 to the bear values. "
+                           "Moving the assumptions on lines A-30 and A-112 together.")
+        E.summary_fixups(wb, False)
+        d9 = wb["0. 요약"]["D9"].value
+        self.assertNotIn("line A-", d9)
+        self.assertIn("Moving only Total revenue volume growth and Operating expenses (excl. D&A) (to revenue) to", d9)
+        self.assertIn("Moving Total revenue volume growth and Operating expenses (excl. D&A) (to revenue) together", d9)
+
+    def test_line_without_an_english_label_stays(self):
+        wb = self._wb("x", "Moving only the assumption on line A-40 to the bear value.")
+        E.summary_fixups(wb, False)
+        self.assertIn("the assumption on line A-40", wb["0. 요약"]["D9"].value)
+
+    def test_unmatched_close_date_is_flagged(self):
+        d7 = "The closing price on December 4, 2026, USD 350.00, is above the range."
+        wb = self._wb(d7, "y")
+        E.summary_fixups(wb, True)
+        self.assertEqual(wb["0. 요약"]["D7"].value, "The closing price entered for the valuation date (December 4, 2026; "
+                                                    "not matched to a price file), USD 350.00, is above the range.")
+        wb = self._wb(d7, "y")
+        E.summary_fixups(wb, False)
+        self.assertEqual(wb["0. 요약"]["D7"].value, d7)
+
+    def test_unmatched_close_is_detected_in_the_source(self):
+        self.assertTrue(E.UNMATCHED_CLOSE_RE.match("[관측] 평가기준일 종가 350(시세 파일 대조 없음(조회처 · 조회일을 근거 첫 칸에 더한다))"))
+        self.assertFalse(E.UNMATCHED_CLOSE_RE.match("[관측] 평가기준일 종가 36.07(레터_주가.csv 2026-12-03 종가와 같음)"))
+
+
+class LetterTests(unittest.TestCase):
+    """build_en_letter: section numbers without gaps, the reported anchor, the closing price label."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def test_sections_have_no_gap(self):
+        sec = self.L._Sections()
+        self.assertEqual([sec.head("a"), sec.head("b")], ["## 1. a", "## 2. b"])
+
+    def test_anchor_uses_the_year_to_date_column(self):
+        P = {"자리": {"FY실적.끝": "FY2025A", "누계": "9M26A"}}
+        self.assertEqual(self.L._anchor_text(P), "`9M26A` reported year-to-date anchor (last full fiscal year `FY2025A`)")
+        self.assertEqual(self.L._anchor_text({"자리": {"FY실적.끝": "FY2025A", "누계": "FY2025A"}}), "`FY2025A` reported anchor")
+
+    def test_close_label(self):
+        P = {"자리": {"기준일": "9M26A"}}
+        A = {"원천": {"99": {"9M26A": 350.0}},
+             "원천근거": {"99": ["[관측] 평가기준일 종가 350(시세 파일 대조 없음(조회처 · 조회일을 근거 첫 칸에 더한다)) · 회차실행.py --종가"]}}
+        px, label = self.L._close_price(A, P, "2026-12-04")
+        self.assertEqual(px, 350.0)
+        self.assertIn("not checked", label)
+        A["원천근거"]["99"] = ["[관측] 평가기준일 종가 350(레터_주가.csv 2026-12-03 종가와 같음) · 회차실행.py --종가"]
+        self.assertEqual(self.L._close_price(A, P, "2026-12-04")[1], "2026-12-03 close")
+        self.assertEqual(self.L._close_price({}, P, "2026-12-04"), (None, "2026-12-04"))
+
+
+class UpdateSkillTests(unittest.TestCase):
+    def test_backup_folder_name_matches_the_tool(self):
+        skill = os.path.join(os.path.dirname(os.path.dirname(HERE)), "skills", "update", "SKILL.md")
+        tool = os.path.join(os.path.dirname(HERE), "스크립트", "키트펴기.py")
+        if not (os.path.isfile(skill) and os.path.isfile(tool)):
+            self.skipTest("plugin layout only")
+        with open(tool, encoding="utf-8") as f:
+            self.assertIn('"_키트갱신전_%s_%s"', f.read())
+        with open(skill, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("_raw/_키트갱신전_", text)
+        self.assertNotIn("_before_update_", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
