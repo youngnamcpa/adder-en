@@ -85,6 +85,168 @@ def _close_price(A: dict, P: dict, val_date: str):
     return float(v), val_date
 
 
+# ── run status, workbook, scenario cell and the between-dates bridge (US fix 4: the memo says what the run is) ──
+SCAFFOLD_SCENARIO = ("12. 가정_시나리오", 12, "D")       # 붓기.py writes the active scenario to D12 of the scaffold
+TEST_ONLY_MARK = "TEST ONLY"
+CLOSED_MARKS = (("human confirmed:", "confirmed by hand"), ("사람 확인:", "confirmed by hand"),
+                ("confirmed none:", "confirmed none by hand"), ("없음 확인:", "confirmed none by hand"))
+INTERIM_LINES = (("133", "dividends paid"), ("132", "share repurchases"), ("131", "cash from share issues"),
+                 ("134", "shares added"), ("135", "shares removed"))
+
+
+def _read_json(path):
+    try:
+        with io.open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _assumptions_hash(A: dict) -> str:
+    """The hash the delivery gate keeps (납품관문.가정해시: sorted keys, compact JSON, keys starting with `_경로` left out)."""
+    import hashlib  # noqa: PLC0415
+    clean = {k: v for k, v in A.items() if not ("%s" % k).startswith("_경로")}
+    return hashlib.sha256(json.dumps(clean, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _strings(x):
+    if isinstance(x, dict):
+        for v in x.values():
+            yield from _strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _strings(v)
+    elif isinstance(x, str):
+        yield x
+
+
+def _status_lines(A: dict, root: str) -> list:
+    """Bullet lines on the delivery gate, the hand-off ledger, TEST ONLY entries and defaults awaiting a person."""
+    out = []
+    gate = _read_json(os.path.join(root, "_raw", "납품관문.json"))
+    if not isinstance(gate, dict):
+        out.append("- **Delivery gate**: not run for this folder (no `_raw/납품관문.json`). This memo is not a finished deliverable.")
+    else:
+        conds = [c for c in (gate.get("조건") or []) if isinstance(c, dict)]
+        open_ids = [c.get("id") or "?" for c in conds if c.get("판정") != "통과"]
+        total = gate.get("조건수") or len(conds)
+        if gate.get("판정") == "통과":
+            txt = f"passed (all {total} conditions, recorded {gate.get('만든때') or 'unknown time'})"
+        else:
+            n = gate.get("미통과수") if isinstance(gate.get("미통과수"), int) else len(open_ids)
+            txt = (f"**NOT PASSED**: {n} of {total} conditions open" + (f" ({', '.join(open_ids)})" if open_ids else "")
+                   + f", recorded {gate.get('만든때') or 'unknown time'}. This memo is not a finished deliverable")
+        rec = ((gate.get("가정") or {}).get("해시")) if isinstance(gate.get("가정"), dict) else None
+        if rec and rec != _assumptions_hash(A):
+            txt += ". The gate record was made for another version of the assumptions file, so run the gate again"
+        out.append(f"- **Delivery gate** (`_raw/납품관문.json`): {txt}.")
+    ledger = _read_json(os.path.join(root, "_raw", "넘긴몫.json"))
+    summ = (ledger.get("요약") or {}) if isinstance(ledger, dict) else None
+    if summ is None:
+        out.append("- **Open items** (`_raw/넘긴몫.json`): no ledger found, so open items were not counted.")
+    else:
+        kinds = summ.get("종류별미결") or {}
+        out.append(f"- **Open items** (`_raw/넘긴몫.json`): {summ.get('미결', 0)} open, "
+                   f"{summ.get('사유로닫힘', 0)} closed with a written reason.")
+        dflt = sum(v for k, v in kinds.items() if k in ("기본값", "기본값 의심") and isinstance(v, int))
+        if dflt:
+            out.append(f"- **Defaults awaiting a person**: {dflt} judgment values hold a kit default or look like one "
+                       "and have no answer from a person yet.")
+    n_test = sum(1 for t in _strings(A) if TEST_ONLY_MARK in t)
+    if n_test:
+        out.append(f"- **{TEST_ONLY_MARK}**: {n_test} entries in the assumptions file are marked {TEST_ONLY_MARK} "
+                   "(placed for a test run, not reviewed by a person). Do not read the values below as a valuation.")
+    return out
+
+
+def _find_workbook(workbook_path, root: str):
+    """(path of the workbook, note). The path given is used when it exists, else the same name under `짓기/`; with no path
+    the close record (`짓기/워크북마감.json`) names it. (None, note) when no workbook file is found."""
+    tries = []
+    if workbook_path:
+        tries += [workbook_path, os.path.join(root, workbook_path), os.path.join(root, "짓기", os.path.basename(workbook_path))]
+    else:
+        rec = _read_json(os.path.join(root, "짓기", "워크북마감.json"))
+        name = ((rec or {}).get("워크북") or {}).get("마감본") if isinstance(rec, dict) else None
+        if name:
+            tries.append(os.path.join(root, "짓기", os.path.basename(name)))
+    for t in tries:
+        if os.path.isfile(t):
+            return t, ""
+    if workbook_path:
+        shown = os.path.basename(workbook_path) if os.path.isabs(workbook_path) else workbook_path   # no local folder names
+        return None, f"not found at `{shown}`"
+    return None, "not found (no `--workbook` given and no close record in `짓기/`)"
+
+
+def _scenario_cell(workbook, root: str):
+    """Address of the active-scenario cell on 12. Assumptions_scenarios, read from the workbook's coordinate map
+    (`<workbook>.좌표지도.json`, else `짓기/DCF_워크북_좌표지도.json`). None when no map is found."""
+    sheet, row, col = SCAFFOLD_SCENARIO
+    for p in ([workbook + ".좌표지도.json"] if workbook else []) + [os.path.join(root, "짓기", "DCF_워크북_좌표지도.json")]:
+        m = _read_json(p)
+        if not isinstance(m, dict):
+            continue
+        new = (m.get("칸") or {}).get(f"{sheet}!B{row}")
+        hit = re.match(r"^.+!B(\d+)$", new or "")
+        if hit:
+            return f"{col}{hit.group(1)}"
+        r = (m.get("행") or {}).get("S12R%03d" % row)
+        if isinstance(r, int):
+            return f"{col}{r}"
+    return None
+
+
+def _line_status(ev) -> str:
+    third = ev[2] if isinstance(ev, list) and len(ev) > 2 and isinstance(ev[2], str) else ""
+    low = third.strip().lower()
+    for mark, label in CLOSED_MARKS:
+        if low.startswith(mark):
+            return label
+    if "찾지 않음" in third:
+        return "not searched by the tool"
+    if third.startswith("확인 불가"):
+        return "unverifiable"
+    if third.startswith("도구 채움"):
+        return "filled from filings by the tool"
+    return "source not stated" if not third else "see the evidence cells"
+
+
+def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
+    """One line on capital transactions between the financial data date (F) and the valuation date (T)."""
+    meta = A.get("메타") or {}
+    T = meta.get("평가기준일")
+    F = meta.get("재무기준일") or T
+    if not T or F == T:
+        return ["- **Between-dates capital transactions**: none to bridge (the financial data date is the valuation date)."]
+    col = ((Ra.get("기간") or {}).get("자리") or {}).get("기준일")
+    src = A.get("원천") if isinstance(A.get("원천"), dict) else {}
+    ev = A.get("원천근거") if isinstance(A.get("원천근거"), dict) else {}
+    parts, status = [], {}
+    for k, name in INTERIM_LINES:
+        v = (src.get(k) or {}).get(col) if isinstance(src.get(k), dict) and col else None
+        unit = "shares" if k in ("134", "135") else unit_en
+        parts.append(f"{name} " + ((_fmt_num(v, 0) + " shares" if unit == "shares" else _fmt_num(v, 1))
+                                   if isinstance(v, (int, float)) and not isinstance(v, bool) else "blank"))
+        st = "blank, read as 0" if not isinstance(v, (int, float)) else _line_status(ev.get(k))
+        status.setdefault(st, []).append(k)
+    test = any(TEST_ONLY_MARK in t for k, _n in INTERIM_LINES for t in _strings(ev.get(k)))
+    s = Ra.get("요약") or {}
+    num = all(isinstance(s.get(k), (int, float)) for k in ("자본거래합", "주식수변동합"))
+    net = (f" Net equity bridge {_fmt_num(s['자본거래합'], 1)} ({unit_en}), share count change "
+           f"{_fmt_num(s['주식수변동합'], 0)}.") if s.get("이월적용") and num else ""
+    have = os.path.isfile(os.path.join(root, "_raw", "사이자본거래.json"))
+    lines = [f"- **Between-dates capital transactions** ({F} to {T}, sheet 13 lines 131 to 135 in {unit_en} unless "
+             f"stated): {'; '.join(parts)}.{net} Line status: "
+             + "; ".join(f"{', '.join(v)} {k}" for k, v in status.items()) + "."
+             + (f" Some of these entries are marked {TEST_ONLY_MARK}." if test else "")]
+    if not have:
+        lines.append("- **Not checked**: `_raw/사이자본거래.json` is missing, so dividends, repurchases and share issues "
+                     f"between {F} and {T} may be left out of the values above. Run `스크립트/사이자본거래.py` and then "
+                     "`스크립트/공시채움.py --적기`.")
+    return lines
+
+
 def build_english_memo(assump_path: str, workbook_path: str | None = None, out_md: str | None = None) -> tuple[str, str]:
     with io.open(assump_path, encoding="utf-8") as f:
         A = json.load(f)
@@ -98,9 +260,9 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     ticker = meta.get("종목코드") or meta.get("티커") or ""
     val_date = meta.get("평가기준일") or datetime.date.today().isoformat()
     fin_date = meta.get("재무기준일") or val_date
-    currency = meta.get("통화") or "USD"
-    unit_raw = meta.get("단위") or "USD mn"
-    unit_map = {"백만달러": "USD mn", "달러": "USD", "원": "KRW", "백만원": "KRW mn"}
+    currency = meta.get("표시통화") or meta.get("통화") or "USD"
+    unit_raw = meta.get("금액단위") or meta.get("단위") or "USD mn"
+    unit_map = {"백만달러": "USD mn", "천달러": "USD thousands", "달러": "USD", "원": "KRW", "백만원": "KRW mn"}
     unit_en = unit_map.get(unit_raw, unit_raw)
     sym = "$" if currency in ("USD", "달러", "$") else f"{currency} "
 
@@ -127,7 +289,11 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
 
     # Narrative block (if written by Claude in English)
     narr = A.get("Narrative") if isinstance(A.get("Narrative"), dict) else {}
-    wb_name = os.path.basename(workbook_path) if workbook_path else f"{company.replace(' ', '_')}_DCF.xlsx"
+    root = os.path.dirname(os.path.abspath(assump_path))
+    workbook, wb_note = _find_workbook(workbook_path, root)
+    inside = workbook and os.path.abspath(workbook).startswith(root + os.sep)
+    wb_name = (os.path.relpath(workbook, root) if inside else os.path.basename(workbook)) if workbook else None
+    scen_cell = _scenario_cell(workbook, root)
 
     lines = []
     title_ticker = f" ({ticker})" if ticker else ""
@@ -135,7 +301,11 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     lines.append("")
     lines.append(f"- **Valuation Date**: {val_date}  |  **Financial Data Date**: {fin_date}")
     lines.append(f"- **Active Scenario**: {active_en}  |  **Reporting Unit**: {unit_en} (per-share figures in {currency})")
-    lines.append(f"- **Companion 17-Sheet Model**: `{wb_name}`")
+    lines.append(f"- **Companion 17-Sheet Model**: `{wb_name}`" if wb_name else f"- **Companion 17-Sheet Model**: {wb_note}")
+    lines.append("")
+    lines.append("**Run status**")
+    lines.append("")
+    lines.extend(_status_lines(A, root))
     lines.append("")
 
     # 1. Executive Summary Table
@@ -181,16 +351,26 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     lines.append(f"- **Operating Value**: {_fmt_num(s_sum.get('영업가치'), 1)} ({unit_en})")
     lines.append(f"- **Equity Value at Valuation Date**: {_fmt_num(s_sum.get('주주가치'), 1)} ({unit_en})")
     lines.append(f"- **Implied Fair Value per Share**: **{_fmt_num(s_sum.get('주당가치'), 2, sym)}**")
+    lines.extend(_bridge_lines(A, Ra, root, unit_en))
     lines.append("")
 
     # 4. How to Inspect & Stress-Test the Workbook
     lines.append(sec.head("Auditing & Updating Assumptions in Excel"))
     lines.append("")
-    lines.append(f"Open `{wb_name}` in Microsoft Excel:")
-    lines.append("1. **`1. Value_per_share`**: Review the scenario bridge, implied multiples, and key driver summary.")
-    lines.append("2. **`12. Assumptions_scenarios`**: Every editable forecast input sits on this single sheet alongside its `[Filing]` / `[Calculated]` / `[Observed]` / `[Judgment]` basis. Switch cell `D12` between `Bear`, `Base`, and `Bull` to watch the entire model recalculate.")
-    lines.append("3. **`14. Sensitivity` & `15. Checks`**: Inspect two-way WACC/growth/margin grids, Reverse DCF market-implied expectations, and automated integrity/completeness checks.")
-    lines.append("")
+    if not wb_name:
+        lines.append(f"No workbook was found ({wb_note}), so this memo describes no workbook. Build it with "
+                     "`스크립트/회차실행.py`, then run this script again with `--workbook 짓기/<Company>_DCF.xlsx`.")
+        lines.append("")
+    else:
+        where = (f"Switch cell `{scen_cell}`" if scen_cell else
+                 "Switch the `Active scenario` cell under `II. Scenario selection`")
+        lines.append(f"Open `{wb_name}` in Microsoft Excel:")
+        lines.append("1. **`1. Value_per_share`**: Review the scenario bridge, implied multiples, and key driver summary.")
+        lines.append("2. **`12. Assumptions_scenarios`**: Every editable forecast input sits on this single sheet alongside its "
+                     "`[Filing]` / `[Calculated]` / `[Observed]` / `[Judgment]` basis. "
+                     f"{where} between `Bear`, `Base`, and `Bull` to watch the entire model recalculate.")
+        lines.append("3. **`14. Sensitivity` & `15. Checks`**: Inspect two-way WACC/growth/margin grids, Reverse DCF market-implied expectations, and automated integrity/completeness checks.")
+        lines.append("")
     lines.append("---")
     lines.append("*Disclaimer: Generated with ADDER (English Edition). This memorandum records how public SEC filings and explicit user assumptions map into discounted cash flows. It does not recommend buying, selling, or holding any security.*")
     lines.append("")

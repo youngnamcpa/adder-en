@@ -53,6 +53,14 @@ Open Claude Code and enter these two commands in order:
    ```
    ADDER launches its parallel research lines, stops once with the key economic assumption choices that require human judgment, and produces the finished **17-sheet English `.xlsx` workbook** (`<Company>_DCF.xlsx`) with built-in integrity, completeness, and review checks on `15. Checks`.
 
+### What the run chain does
+
+- `python -X utf8 스크립트/회차실행.py 돌기 --가정 가정_<TICKER>.json --국가 US` runs the kit's stages in order: sources, engine, workbook build and fill, close, checks, cross-check, and the delivery gate (`납품관문`). The workbook lands in `짓기/<Company>_DCF.xlsx`.
+- When the financial data date (F) differs from the valuation date (T), the chain also runs `스크립트/사이자본거래.py` (dividends, repurchases and share issues between the two dates, from SEC filings) and `스크립트/공시채움.py --적기` (writes them to sheet 13 lines 131 to 135). If your chain does not list these steps, run them yourself before the workbook stages.
+- A line the tools could not verify stays blank and keeps the delivery gate closed. Close it by entering the value and starting the line's third evidence entry with `Human confirmed: <source>`, or `Confirmed none: <source>` when there was no event.
+- Prices come from Alpha Vantage. The free key allows 25 requests a day; when it runs out the price and index stages stop without making up values. Try again the next day, or save daily closes you are allowed to use as `레터_주가.csv` and `레터_지수.csv` (`#` source lines, then `date,close`) and give the close with `--종가`.
+- The optional memo (`scripts/build_en_letter.py`) states whether the delivery gate passed, how many items are still open, and which entries are TEST ONLY.
+
 ---
 
 ## Language
