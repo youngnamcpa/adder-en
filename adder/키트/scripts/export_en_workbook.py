@@ -135,8 +135,8 @@ STRUCTURED_REGEXES = [
      lambda m: f"Statistical prior: empirical Bayes shrinkage (peer {_tr_var_code(m.group(1))}, {m.group(2)} firms, shrinkage {m.group(3)})"),
     (re.compile(r"^민감도 표의 폭\s*([^\(]+)\(근거 범위 아님\s*[·;]\s*지렛대라 넣었다\)$"),
      r"Sensitivity grid width \1 (reference width; included as high-leverage driver)"),
-    (re.compile(r"^엔진 자 실적\(([^)]+)\)\s*([A-Za-z0-9~]+)\((\d+)해\)$"),
-     lambda m: f"Reported series ({m.group(1).replace('기타 순운전자본', 'other NWC').replace('원가 줄 금액', 'cost line').replace('매출액', 'revenue')}) {m.group(2)} ({m.group(3)} yrs)"),
+    (re.compile(r"^엔진 자 실적\((.+)\)\s*([A-Za-z0-9~]+)\((\d+)해\)$"),
+     lambda m: f"Reported series ({_tr_engine_basis(m.group(1))}) {m.group(2)} ({m.group(3)} yrs)"),
     (re.compile(r"^전사 매출 실적\s*[—:-]\s*(\d+~\d+)\s*연 증가율\s*(\d+)개.*$"),
      r"Consolidated reported revenue: \2 annual growth obs. (\1, excl. structural-break years)"),
     (re.compile(r"^외부 제약 경로\s*[—:-]\s*미국 법인세\s*[—:-]\s*(.+)$"),
@@ -243,8 +243,10 @@ STRUCTURED_REGEXES = [
      lambda m: f"Multi-year reported {_tr_var_code(m.group(1))} ({m.group(2).replace('해', ' yrs').replace(' · ', ', ')}): non-cyclical; scenarios anchored to multi-year range"),
     (re.compile(r"^실효세율 최근\s*(\d+)해.*$"),
      r"Recent \1-yr effective tax rate converging toward statutory marginal rate in terminal period"),
-    (re.compile(r"^(?:여러 해의|증설이 작은 해의|증설이 작은 해가 둘 미만\s*[—:-])\s*현금 유형 CAPEX\s*÷\s*매출.*$"),
-     r"Historical cash PP&E CAPEX ÷ revenue benchmark (asset-light revenue-linked maintenance CAPEX; intangibles separate via A-852)"),
+    (re.compile(r"^(?:여러 해의|증설이 작은 해의|증설이 작은 해가 둘 미만\s*[\u2014:,-])\s*현금 유형 CAPEX\s*÷\s*매출.*$"),
+     lambda m: ("Historical cash PP&E CAPEX ÷ revenue benchmark (asset-light revenue-linked maintenance CAPEX; intangibles "
+                + (f"separately through {n.group(1)})" if (n := re.search(r"무형 취득은 (\d+) 으로 따로", m.group(0)))
+                   else "separate via A-852)"))),
     (re.compile(r"^확인 불가\s*[—:-]\s*(?:최근 해\()?(FY\S+?)\)?\s*에 상각.*$"),
      r"Not verifiable: no depreciation in \1 to strip from functional cost totals (avoid double-counting D&A)"),
     (re.compile(r"^확인 불가\s*[—:-]\s*(?:\d+(?:년|해) 구간 하나뿐|유형자산 순장부가 늘고 매출도 는).*$", re.S),
@@ -258,6 +260,34 @@ STRUCTURED_REGEXES = [
     (re.compile(r"^확인 불가\s*[—:-]\s*직원 수\s*(\d+)해.*$"),
      r"Not verifiable: only \1 yr(s) of headcount disclosures; range derived from historical median revenue growth x headcount elasticity [0, 1]"),
 ]
+
+
+# 거친바퀴.py 엔진자실적: what the reported series of an assumption line measures (the measure the engine reads)
+ENGINE_BASIS_EN = {
+    "원가 줄 금액 ÷ 매출액": "cost line ÷ revenue",
+    "9번 회전일수": "sheet 9 turnover days",
+    "기타 순운전자본 ÷ 매출액": "other NWC ÷ revenue",
+    "(579 - 78) ÷ (기초 유형 + 사용권 순장부 + 취득 · 대체의 절반)":
+        "(579 - 78) ÷ (opening PP&E and right-of-use net book value + half of additions and transfers)",
+    "유형 상각 ÷ (기초 순장부 + 취득 · 대체의 절반)": "PP&E depreciation ÷ (opening net book value + half of additions and transfers)",
+    "7번 급여 대비": "vs salaries on sheet 7",
+    "7번 인건비 ÷ 매출액": "sheet 7 personnel cost ÷ revenue",
+    "7번 성과급 지급률": "sheet 7 bonus payout rate",
+    "7번 기능별 배분율": "sheet 7 functional allocation rate",
+    "7번 1인당 급여 상승률": "sheet 7 pay rise per head",
+}
+
+
+def _tr_engine_basis(s: str) -> str:
+    s = s.strip()
+    if s in ENGINE_BASIS_EN:
+        return ENGINE_BASIS_EN[s]
+    m = re.fullmatch(r"\(원가 줄 금액 \+ 재고 변동 몫\) ÷ 매출액\. 구조\.원가\.재고변동반영 = 예 · 701 = (\S+) 라 예측의 이 줄은 "
+                     r"재고 변동의 (\d+)% 를 품는다\. 매입액 ÷ 매출액이 아니다", s)
+    if m:
+        return (f"(cost line + inventory change share) ÷ revenue. With 구조.원가.재고변동반영 = 예 and 701 = {m.group(1)}, the "
+                f"forecast of this line carries {m.group(2)}% of the inventory change. Not purchases ÷ revenue")
+    return s.replace("기타 순운전자본", "other NWC").replace("원가 줄 금액", "cost line").replace("매출액", "revenue")
 
 
 GRADE_EN = {"추정": "estimated", "유추": "inferred", "실측": "measured", "명문": "explicit"}
@@ -302,6 +332,9 @@ STRUCTURED_REGEXES += [
     (re.compile(r"^실적 범위\s*(A-\d+)((?:\s*[·;]\s*.+)*)$"),
      lambda m: "Reported range " + m.group(1) + "".join("; " + _tr_extra(x) for x in re.split(r"\s*[·;]\s*", m.group(2)) if x.strip())),
     (re.compile(r"^(A-\d+)\s*안\((.+)\)$"), lambda m: f"Within {m.group(1)} ({_tr_extra(m.group(2))})"),
+    # 동인지도짓기.py: the working capital turnover choice when the assumptions file names one basis only
+    (re.compile(r"^(?:재고회전기준|매입채무회전기준) \S.*$"),
+     lambda m: (lambda t: t[:1].upper() + t[1:])("; ".join(_tr_extra(x) for x in re.split(r"\s*·\s*", m.group(0)) if x.strip()))),
     # Sheet 13 notes that kit tools write into the assumptions file (공시채움.py, 사이자본거래.py, 회차실행.py)
     (re.compile(r"^\[공시\]\s*(.+?):\s*\(F, T\] 공시 목록\s*(\S+)\s*~\s*(\S+)\s*[·;]\s*(.+)$"),
      lambda m: f"[Filing] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: (F, T] filings {m.group(2)} to {m.group(3)}; "
@@ -462,6 +495,11 @@ def _tr_left_out_reason(r: str) -> str:
         names = ", ".join(_TR(x.strip()) for x in re.split(r"\s*·\s*", m.group(1)))
         return (f"a later scenario driver ({names}) overwrites line {m.group(2).replace(' · ', ', ')} that this driver moves "
                 f"with interpolated values{rest}; left out of the joint run{cut}")
+    m = re.match(r"^뒤의 시나리오 손잡이\(([^()]+)$", r, re.S)
+    if m:                                            # cut at 100 characters inside the list of later drivers
+        names = ", ".join(_TR(x.strip()) for x in re.split(r"\s*·\s*", m.group(1)))
+        return (f"a later scenario driver ({names}...) overwrites the lines this driver moves; left out of the joint run "
+                f"(text cut short)")
     m = re.match(r"^순위 밖, (척도 오류|기저 오류|정의 다름|자 불일치): (.*)$", r, re.S)
     if m:
         kind = {"척도 오류": "scale error", "기저 오류": "basis error", "정의 다름": "different definition",
@@ -486,7 +524,8 @@ def _tr_left_out(s: str):
     """14. Sensitivity, drivers left out of the joint run: `이름(까닭, 홀로 p%) / …` (설계시트 `_결합뺀글`). None if `s`
     does not have that form."""
     items = []
-    for item in _split_top(s, " / "):
+    # a reason cut at 100 characters can leave a bracket open, so split items after each `, 홀로 p%)` first
+    for item in [x for part in re.split(r"(?<=%\)) / (?=\S)", s) for x in _split_top(part, " / ")]:
         item = item.strip()
         if not item.endswith(")"):
             return None
@@ -716,10 +755,64 @@ _BASIS_ISSUE = [
     _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: inflows in "), _L(" 분기 유입 ", ""), _V(r"\d+", "{} quarters"),
        _L("번(끝 ", " (last "), _V(_DATE), _L(", 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD)", " USD)")),
     _O(_L(" · ", "; ")),
+    # 사이자본거래.베스팅이력: shares vested or exercised under stock awards (no cash for RSU vesting), with the same season a year earlier
+    _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: "), _L(" ", ""), _V(_DATE), _L(" ~ ", " to "), _V(_DATE), _L(" ", ", "),
+       _V(_NUM, "{} shares"), _L("주", ""),
+       _O(_L(", 1년 전 같은 철(", "; same season a year earlier ("), _V(r"\d{4}-\d{2}-\d{2}(?:/\d{4}-\d{2}-\d{2})*",
+                                                                     lambda x: x.replace("/", ", ")),
+          _L(") ", ") "), _V(_NUM, "{} shares"), _L("주", "")),
+       _O(_L(", 같은 철 원천징수 납부 ", "; tax withheld and paid in the same season "), _V(_NUM), _L(" USD(", " USD ("), _V(_TAG),
+          _L(", 132 쪽 유출일 수 있다)", ", may be an outflow on line 132)"))),
+    _O(_L(" · ", "; ")),
     _O(_L("표지 주식수가 재무기준일 발행주식수보다 많다(", "cover share count above the shares outstanding at the financial date ("),
        _V(_NUM), _L(", ", " at "), _V(_DATE), _L(" 대 ", " vs "), _V(_NUM), _L(", ", " at "), _V(_DATE), _L(")", ")")),
     _COVER_FROM,
 ]
+
+# 사이자본거래.배당판정 (US path): whether the F balance sheet carries a dividend declared on or before F
+_F_PAYABLE = [
+    _O(_L("F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음)",
+          "the dividends payable on the F balance sheet could not be read (no companyfacts)")),
+    _O(_L("F 미지급배당 ", "dividends payable at F "), _V(_NUM), _L("(", " ("), _V(_TAG), _L(" · ", ", "), _V(_DATE), _L(")", ")")),
+    _O(_L("F 재무상태표에 미지급배당이 없다(문턱 미지급배당태그 ", "no dividends payable on the F balance sheet (threshold tags "),
+       _V(r"[\w/]+", lambda x: x.replace("/", ", ")), _L(" 가 F 에 없거나 0)", " absent at F or 0)")),
+    _O(_L(": 선언 총액을 못 세워 견주지 못했다", ": the declared total could not be set, so it was not compared")),
+    _O(_L(": 선언 총액 ", ": below the declared total "), _V(_NUM), _L(" 보다 작다", "")),
+]
+# the head of a dividend verdict (사이자본거래._T판정 머리)
+_DIV_HEAD = [
+    _O(_L("(F, T] 결정 ", "(F, T] declaration "), _V(_DATE)),
+    _O(_L("결정일 ", "declared "), _V(_DATE), _L(" ≤ 재무기준일 이나 ", " on or before the financial date, but "), *_F_PAYABLE,
+       _L(": (F, T] 에 빠질 몫", ": an amount that leaves in (F, T]")),
+    _O(_L("결정일 미기재 · 공시일 ", "declaration date not stated, filed "), _V(_DATE),
+       _L(" ≤ 재무기준일 이나 ", " on or before the financial date, but "), *_F_PAYABLE,
+       _L(": (F, T] 에 빠질 몫", ": an amount that leaves in (F, T]")),
+    _O(_L("결정일을 원문에서 못 읽었으나 ", "declaration date not read from the original, but "), *_F_PAYABLE,
+       _L(": 선언이 언제든 F 재무상태표에 없다", ": whenever it was declared, it is not on the F balance sheet")),
+]
+# 사이자본거래._미국배당사건: the declared total added for reference
+_DIV_TOTAL = _O(_L(" (선언 총액 참고: 주당 ", " (declared total for reference: "), _V(_NUM, "{} per share"), _L(" × 주식수 ", " × shares "),
+                _V(_NUM), _L(" = ", " = "), _V(_NUM), _L(")", ")"))
+
+
+def _tr_div_verdict(s: str) -> str:
+    """A dividend verdict that reflects the dividend (사이자본거래._T판정), e.g. `(F, T] 결정 D · 지급 D ≤ T`."""
+    out = []
+    for p in s.split(" · "):
+        m = re.fullmatch(r"\(F, T\] 결정 (\S+)", p)
+        if m:
+            out.append(f"(F, T] declaration {m.group(1)}")
+            continue
+        m = re.fullmatch(r"지급 (\S+) ≤ T", p)
+        if m:
+            out.append(f"payment {m.group(1)} on or before T")
+            continue
+        m = re.fullmatch(r"배당기준일 (\S+) ≤ T: T 주가는 배당락 뒤다\(뺀다\)", p)
+        if m:
+            out.append(f"record date {m.group(1)} on or before T: the T price is ex-dividend (deducted)")
+            continue
+        out.append(p)
+    return "; ".join(out)
 CAPTX_REASONS = [
     # 사이자본거래.py 미국모으기: regular dividend history in XBRL, no (F, T] declaration found
     [_L("확인 불가: XBRL 에 정기 배당 이력(분기 ", "Unverifiable: XBRL shows a regular dividend history ("), _V(r"\d+", "{} quarters"),
@@ -800,6 +893,58 @@ CAPTX_REASONS = [
     [_L("확인 불가: ", "Unverifiable: the first page of the "), _V(r"\S+", "{} offering document"),
      _L(" 공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다",
         " does not show whether it is an equity or a debt offering. Check by hand and enter lines 131 and 134")],
+    # US dividend verdicts that read the F balance sheet dividends payable (사이자본거래.배당판정 with F미지급)
+    [_L("확인 불가: ", "Unverifiable: "), *_DIV_HEAD,
+     _L(" · 지급 ", "; payment "), _V(_DATE),
+     _L(" 는 T 뒤인데 배당기준일을 원문에서 못 읽었다(기준일이 T 앞이면 T 주가는 배당락 뒤라 뺀다). 사람이 회사 발표로 배당기준일을 보고 133 을 적는다",
+        " is after T, but the record date could not be read from the original (if the record date is before T, the T price is "
+        "ex-dividend, so the dividend is deducted). Enter line 133 after checking the record date in the company announcement"),
+     _DIV_TOTAL],
+    [_L("확인 불가: ", "Unverifiable: "), *_DIV_HEAD,
+     _L(" · 지급 예정일 · 배당기준일을 둘 다 원문에서 못 읽었다", "; neither the payment date nor the record date could be read from the original"),
+     _DIV_TOTAL],
+    [_L("확인 불가: ", "Unverifiable: "), _O(_L("결정일 ", "declared "), _V(_DATE)),
+     _O(_L("결정일 미기재 · 공시일 ", "declaration date not stated, filed "), _V(_DATE)),
+     _L(" ≤ 재무기준일 · 지급이 F 뒤 · ", " on or before the financial date; paid after F; "), *_F_PAYABLE,
+     _L(". F 재무상태표가 이 배당을 품는지 판정하지 못했다(사람이 F 재무상태표 · 다음 10-Q 로 133 을 적는다)",
+        ". Could not judge whether the F balance sheet carries this dividend (enter line 133 from the F balance sheet and the "
+        "next 10-Q)"),
+     _DIV_TOTAL],
+    [_L("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 ", "Unverifiable: the declaration date could not be read from the "
+                                                       "original (the filing date "),
+     _V(_DATE + r"|\?"), _L(" 는 선언일이 아니다) · ", " is not the declaration date); "), *_F_PAYABLE,
+     _L(". 선언이 F 앞이면 F 미지급배당, F 뒤면 (F, T] 판정이다(사람이 회사 발표로 선언일을 보고 133 을 적는다)",
+        ". If it was declared before F, it is an F dividend payable; if after F, it is judged for (F, T] (enter line 133 after "
+        "checking the declaration date in the company announcement)"),
+     _DIV_TOTAL],
+    # a conditional dividend pre-announcement (사이자본거래._증액배당읽기, "contingent upon formal declaration")
+    [_L("확인 불가: 조건부 예고다(정식 선언 예정 ", "Unverifiable: a conditional pre-announcement (formal declaration expected "),
+     _V(r"\d{4}-\d{2}|\?"),
+     _L(", 이사회 정식 선언을 공시에서 확인하지 못했다). 선언됐다면 ",
+        "; the board's formal declaration was not found in filings). If declared: "),
+     _V(r".+?(?=: 주당 )", _tr_div_verdict), _L(": 주당 ", ": "), _V(_NUM, "{} USD per share"), _L(" 달러", ""),
+     _O(_L(" × 주식수 ", " × shares "), _V(_NUM), _L(" = ", " = "), _V(_NUM), _L("(참고)", " (reference)")),
+     _L(". 사람이 회사 발표로 정식 선언을 보고 133 을 적는다",
+        ". Enter line 133 after checking the formal declaration in the company announcement")],
+    # US repurchase sentences in periodic reports and 8-Ks (사이자본거래._미국매입사건)
+    [_L("확인 불가: 원문 문장은 ", "Unverifiable: the filing sentence states repurchases from "), _V(_DATE), _L(" ~ ", " to "),
+     _V(_DATE), _L(" 매입 ", ": "), _V(_NUM, "{} shares"), _L("주 · ", ", "), _V(_NUM),
+     _L(" USD 를 적었다(읽음). ", " USD (read). No repurchases after "), _V(_DATE),
+     _L(" 뒤 평가기준일 ", " up to the valuation date "), _V(_DATE),
+     _L(" 까지 매입은 공시에서 찾지 못했다. 사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 표로 둘을 더해 132 · 135 를 적는다",
+        " were found in filings. Add the two from the company announcement or the monthly table in Part II Item 2 of the next "
+        "10-Q and enter lines 132 and 135"),
+     _O(_L(" · 참고: XBRL ", "; reference: XBRL "), _V(_TAG), _L(" 직전 분기 ", " latest quarter "), _V(_NUM), _L(" USD", " USD")),
+     _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
+    [_L("확인 불가: 매입 프로그램 누적 매입액 ", "Unverifiable: a cumulative repurchase program amount of "), _V(_NUM),
+     _L(" USD(공시일 ", " USD (as of the filing date "), _V(_DATE),
+     _L(" 기준)를 읽었다. (F, T] 매입은 이 누적에서 재무기준일 누적(직전 10-K · 10-Q Part II 매입 표의 남은 한도로 셈)을 뺀 값과 "
+        "공시일 뒤 매입의 합이다. 사람이 그렇게 132 · 135 를 적는다",
+        ") was read. (F, T] repurchases are this amount less the cumulative amount at the financial date (computed from the "
+        "remaining authorization in the Part II repurchase table of the latest 10-K or 10-Q), plus repurchases after the "
+        "filing date. Enter lines 132 and 135 that way"),
+     _O(_L(" · 참고: XBRL ", "; reference: XBRL "), _V(_TAG), _L(" 직전 분기 ", " latest quarter "), _V(_NUM), _L(" USD", " USD")),
+     _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
 ]
 
 
@@ -857,14 +1002,21 @@ def _tr_captx_reasons(s: str):
 
 # 사이자본거래.닫는길: how a person closes an open line (the closing marks also accept "Human confirmed" / "Confirmed none")
 CLOSE_PATH_RE = re.compile(r"13번 (\d+) 기준일 열\(([^)]+)\)에 회사 발표 · 다음 10-Q 의 값을 적고\(사건이 없으면 0\) 원천근거\.(\d+) 셋째 칸을 "
-                           r"「사람 확인: 출처」\(사건이 없으면 「없음 확인: 출처」\)로 적는다(\. 출처가 비면 닫히지 않는다)?")
+                           r"「사람 확인: 출처」\(사건이 없으면 「없음 확인: 출처」\)로 적는다(\. 출처가 비면 닫히지 않는다)?"
+                           r"(?:\(예: 사람 확인: ([^)]*)\)\. 출처가 비었거나 자리표시\(미확인 · 추후 · N/A · TBD 따위\)면 닫히지 않는다)?")
 
 
 def _tr_close_path(m) -> str:
+    tail = ""
+    if m.group(5) is not None:
+        tail = (f', for example "Human confirmed: {m.group(5)}". A mark with no source does not close the line, and neither '
+                f"does a placeholder source (unconfirmed, later, N/A, TBD and the like)")
+    elif m.group(4):
+        tail = ". A mark with no source does not close the line"
     return (f"enter the value from the company announcement or the next 10-Q in the valuation-date column ({m.group(2)}) of "
             f"sheet 13 line {m.group(1)} (0 if there was no event) and start the third evidence entry for line {m.group(3)} in "
             f'the assumptions file with "Human confirmed: <source>" ("Confirmed none: <source>" if there was no event)'
-            + (". A mark with no source does not close the line" if m.group(4) else ""))
+            + tail)
 
 
 def _repl_open_captx(m):
@@ -885,6 +1037,15 @@ def _repl_partly_unverifiable(m):
 
 
 NOT_SEARCHED_EN = {
+    "주식 보상 행사 · ESPP · 공모 발행 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 발행 이력 · 가득 주식수 이력 · 표지 주식수 증가 근거 없음)":
+        "amounts of stock award exercises, ESPP purchases and public offerings are not searched in filings (no 8-K event "
+        "text, no regular issue history in XBRL, no vesting share history, no rise in the cover share count)",
+    "자기주식 매입 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · 매입 문장 · XBRL 정기 매입 이력 · 표지 주식수 감소 근거 없음)":
+        "share repurchase amounts are not searched in filings (no 8-K event text, no repurchase sentence, no regular "
+        "repurchase history in XBRL, no fall in the cover share count)",
+}
+# the same sentences as earlier kits wrote them (assumptions files filled by an older kit)
+NOT_SEARCHED_EN_OLD = {
     "주식 보상 행사 · ESPP · 공모 발행 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 발행 이력 · 표지 주식수 증가 근거 없음)":
         "amounts of stock award exercises, ESPP purchases and public offerings are not searched in filings (no 8-K event "
         "text, no regular issue history in XBRL, no rise in the cover share count)",
@@ -903,6 +1064,13 @@ SHARE_HOW = [
      lambda m: f"weighted average {'basic' if m.group(1) == '기본' else 'diluted'} shares (period {m.group(2)} to "
                f"{m.group(3)}; not period-end shares)"),
     (re.compile(r"^주식수 행$"), "share rows"),
+    # sec_원천.py: treasury shares (line 96) computed as 95 issued - 97 outstanding when no treasury share tag is filed
+    (re.compile(r"^계산: 95 발행 - 97 유통\(같은 날 재무상태표 us-gaap:CommonStockSharesIssued · CommonStockSharesOutstanding\. "
+                r"자기주식 주식수 태그 없음\)$"),
+     "computed: 95 issued - 97 outstanding (us-gaap:CommonStockSharesIssued and CommonStockSharesOutstanding on the same "
+     "balance sheet date; no treasury share count tag)"),
+    (re.compile(r"^계산: CommonStockSharesIssued - CommonStockSharesOutstanding\(같은 날\)$"),
+     "computed: CommonStockSharesIssued - CommonStockSharesOutstanding (same date)"),
 ]
 
 
@@ -943,10 +1111,10 @@ US3_REGEXES = [
     (re.compile(r"^도구 채움\s*·\s*확인한 사건 없음: \(F, T\] 공시 목록에 해당 사건 없음$"),
      "Auto-populated; no event found: no matching event in the (F, T] filings"),
     (re.compile(r"^도구 채움\s*·\s*찾지 않음: (.+?)(\. 규칙의 기본 0\(사람이 회사 발표 · 다음 10-Q 로 확인하면 근거 첫 칸 딱지를 바꾼다\))?$"),
-     lambda m: ("Auto-populated; not searched: " + NOT_SEARCHED_EN[m.group(1)]
+     lambda m: ("Auto-populated; not searched: " + {**NOT_SEARCHED_EN_OLD, **NOT_SEARCHED_EN}[m.group(1)]
                 + (". The rule's default 0 (when a person confirms it with the company announcement or the next 10-Q, "
                    "change the label in the first evidence cell)" if m.group(2) else ""))
-     if m.group(1) in NOT_SEARCHED_EN else m.group(0)),
+     if m.group(1) in NOT_SEARCHED_EN or m.group(1) in NOT_SEARCHED_EN_OLD else m.group(0)),
     (re.compile(r"^\[(공시|기본값)\]\s*(.+?):\s*\(F, T\]\s*(\S+)\s*~\s*(\S+)\s*금액 찾지 않음\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
      lambda m: f"[{'Filing' if m.group(1) == '공시' else 'Default'}] {INTERIM_ITEMS.get(m.group(2), _TR(m.group(2)))}: (F, T] "
                f"{m.group(3)} to {m.group(4)}, amounts not searched; {m.group(5)}; {m.group(6)}"),
