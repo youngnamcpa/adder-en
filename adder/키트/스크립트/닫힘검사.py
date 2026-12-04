@@ -19,6 +19,10 @@
      격자 축이 기준을 안 지난다는 뜻). `--격자없이` 로 건너뛴다
   ⑦ 재료 신선도(무디스 context layer 의 temporal validity 자리) — 가정 곁 `_raw/*.json` 의 만든날 · 조회일 · 작성이 가정 파일보다 오래되면 「가정 뒤에 안 돌린 도구」(참고),
      평가기준일보다 180일 넘게 뒤의 조회일(참고 — 기준일 뒤 자료는 사후 정보일 수 있다). 날짜 칸이 없는 파일은 세지 않는다
+     낡음은 내용 지문으로 먼저 본다(고침 36회). 산출에 찍힌 `가정값해시`, 진행판에 적힌 그 산출을 지은 단계의 가정 입력 지문
+     (산출 해시가 지금 파일과 같을 때), 산출 안 `가정해시` 가 지금 가정과 같으면 그것으로 정한다. 회차실행이 다시 짓지 않는 산출
+     (보호 산출, 진행판에 지은 단계가 없는 산출)은 이 도구가 `_raw/닫힘검사.json` 의 `신선도.기억` 에 적어 둔 가정 값 해시와 견줘
+     가정 값이 바뀌었을 때만 줄을 세운다. 지문이 없는 옛 산출은 종전처럼 수정 시각으로 본다
 종료 코드 — 0 경보 없음 · 1 경보 있음 · 2 입력 오류. 회사 · 업종 이름이 코드에 없다.
 """
 from __future__ import annotations
@@ -232,6 +236,89 @@ def 격자검산(가정, 신):
     return 낸
 
 
+def _파일sha(p):
+    import hashlib                                   # noqa: PLC0415
+    try:
+        with open(p, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def _가정지문들(가정, 가정경로):
+    """지금 가정의 지문 꼴들. 낸다: {"값": h, "전체": h, "파일": h, "검토": h}. 못 내는 칸은 None."""
+    import hashlib                                   # noqa: PLC0415
+    낸 = {"값": None, "전체": None, "파일": _파일sha(가정경로), "검토": None, "정렬": None}
+    try:
+        import 가정해시 as _가                       # noqa: PLC0415
+        낸["값"], 낸["전체"] = _가.값(가정), _가.전체(가정)
+        낸["검토"] = hashlib.sha256(json.dumps(가정.get("검토의견"), sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+    except Exception:                                # noqa: BLE001
+        pass
+    try:
+        낸["정렬"] = hashlib.sha256(json.dumps(가정, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    except (TypeError, ValueError):
+        pass
+    return 낸
+
+
+def _진행판지문(진행판, 가정키, 이름, 경로, 지금sha):
+    """진행판에서 이 산출을 지은 단계의 가정 입력 지문. 낸다: (지문 | None, 단계 | None, 보호인가, 지은단계있나).
+    지문은 산출 해시가 지금 파일과 같거나(산출) 자동 산출이 그 단계 끝 뒤에 고쳐지지 않았을 때만 낸다."""
+    rel = "_raw/" + 이름
+    지문, 단계, 보호, 있음 = None, None, False, False
+    for 단, rec in ((진행판 or {}).get("단계") or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        산출 = rec.get("산출") if isinstance(rec.get("산출"), dict) else {}
+        자동 = rec.get("자동산출") if isinstance(rec.get("자동산출"), list) else []
+        판정 = rec.get("마지막판정") if isinstance(rec.get("마지막판정"), dict) else {}
+        보호산출 = 판정.get("보호산출") if isinstance(판정.get("보호산출"), dict) else {}
+        if rel not in 산출 and rel not in 자동 and rel not in 보호산출:
+            continue
+        있음 = True
+        if rel in 보호산출 or (판정.get("상태") == "보호" and rel in 산출) or rec.get("상태") == "보호":
+            보호 = True
+        입 = (rec.get("입력") or {}).get(가정키) if isinstance(rec.get("입력"), dict) else None
+        if not 입 or 지문:
+            continue
+        if rel in 산출 and 산출[rel] and 산출[rel] == 지금sha:
+            지문, 단계 = 입, 단
+        elif rel in 자동 and isinstance(rec.get("끝"), str):
+            try:
+                끝 = datetime.datetime.fromisoformat(rec["끝"]).timestamp()
+            except ValueError:
+                continue
+            if os.path.getmtime(경로) <= 끝 + 2:
+                지문, 단계 = 입, 단
+    return 지문, 단계, 보호, 있음
+
+
+def _진행판지문같나(입, 지):
+    """진행판 가정 입력 지문(「값:h」 · 「값:h|검토:h2」 · 「전체:h」 · 파일 해시)이 지금 가정과 같나. 낸다: True · False · None(모름)."""
+    if not isinstance(입, str):
+        return None
+    if 입.startswith("값:"):
+        몸, _, 검 = 입[2:].partition("|검토:")
+        if 지["값"] is None:
+            return None
+        return 몸 == 지["값"] and (not 검 or 검 == 지["검토"])
+    if 입.startswith("전체:"):
+        return None if 지["전체"] is None else 입[3:] == 지["전체"]
+    return 입 == 지["파일"]
+
+
+def _자기지문같나(j, 지):
+    """산출 안 `가정해시` 가 지금 가정의 어느 꼴과 같나(도구마다 꼴이 다르다: 파일 · 전체 · 정렬 직렬 · 앞자리). 같으면 True, 아니면 None(모름)."""
+    h = j.get("가정해시")
+    if not isinstance(h, str) or len(h) < 12:
+        return None
+    for v in (지["파일"], 지["전체"], 지["값"], 지["정렬"]):
+        if v and v[:len(h)] == h:
+            return True
+    return None
+
+
 def 신선도검사(가정, 가정경로, 신):
     if not 가정경로:
         return {"건너뜀": "가정 경로 없음"}
@@ -243,9 +330,24 @@ def 신선도검사(가정, 가정경로, 신):
         기준일 = datetime.date.fromisoformat(("%s" % ((가정.get("메타") or {}).get("평가기준일") or ""))[:10])
     except ValueError:
         pass
-    낡음, 사후, 본 = [], [], 0
+    지 = _가정지문들(가정, 가정경로)
+    폴더 = os.path.dirname(os.path.abspath(가정경로))
+    진행판, 가정키 = None, os.path.relpath(os.path.abspath(가정경로), 폴더).replace("\\", "/")
+    try:
+        진행판 = json.load(io.open(os.path.join(폴더, "진행판.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        진행판 = None
+    옛기억 = {}
+    try:
+        옛 = json.load(io.open(os.path.join(raw, "닫힘검사.json"), encoding="utf-8"))
+        옛기억 = ((옛.get("신선도") or {}).get("기억") or {}).get("파일") or {}
+    except (OSError, ValueError, AttributeError):
+        옛기억 = {}
+    새기억 = {}
+    낡음, 사후, 본, 근거 = [], [], 0, {}
     for p in sorted(glob.glob(os.path.join(raw, "*.json"))):
-        if os.path.basename(p) == "닫힘검사.json":
+        이름 = os.path.basename(p)
+        if 이름 == "닫힘검사.json":
             continue
         try:
             j = json.load(io.open(p, encoding="utf-8"))
@@ -257,8 +359,31 @@ def 신선도검사(가정, 가정경로, 신):
         if not 날:
             continue
         본 += 1
-        if os.path.getmtime(p) < os.path.getmtime(가정경로) - 60:
-            낡음.append(os.path.basename(p))
+        시각낡음 = os.path.getmtime(p) < os.path.getmtime(가정경로) - 60
+        지금sha = _파일sha(p)
+        판정 = None                                  # True 낡음 · False 새것 · None 아직 모름
+        if isinstance(j.get(신호파일.값해시키), str) and 지["값"]:
+            판정, 근거[이름] = j[신호파일.값해시키] != 지["값"], "가정값해시"
+        입, 단계, 보호, 있음 = _진행판지문(진행판, 가정키, 이름, p, 지금sha) if 진행판 else (None, None, False, False)
+        if 판정 is None and 입:
+            같 = _진행판지문같나(입, 지)
+            if 같 is not None:
+                판정, 근거[이름] = (not 같), "진행판:%s" % 단계
+        if 판정 is None and _자기지문같나(j, 지):
+            판정, 근거[이름] = False, "가정해시"
+        if 판정 is None and 진행판 and (보호 or not 있음):
+            # 회차실행이 다시 짓지 않는 산출. 시각은 가정을 같은 내용으로 다시 써도 낡아 보인다. 이 도구가 지난번에 적은 가정 값 해시와 견준다
+            k = 옛기억.get(이름) if isinstance(옛기억.get(이름), dict) else None
+            if k and k.get("sha") == 지금sha and k.get("가정값해시"):
+                판정, 근거[이름] = (시각낡음 and k["가정값해시"] != 지["값"]), "기억"
+                새기억[이름] = k if 판정 else {"sha": 지금sha, "가정값해시": 지["값"]}
+            else:
+                판정, 근거[이름] = 시각낡음, "시각(첫 기억)"
+                새기억[이름] = {"sha": 지금sha, "가정값해시": 지["값"]}
+        if 판정 is None:
+            판정, 근거[이름] = 시각낡음, "시각"
+        if 판정:
+            낡음.append(이름)
         조 = j.get("조회일") if isinstance(j.get("조회일"), str) else None       # 사후 정보는 바깥 자료를 조회한 날로만 본다(도구가 만든 날이 아니다)
         if 조 and 기준일:
             try:
@@ -266,12 +391,13 @@ def 신선도검사(가정, 가정경로, 신):
             except ValueError:
                 continue
             if d > 기준일 + datetime.timedelta(days=신선도일수):
-                사후.append("%s(%s)" % (os.path.basename(p), d.isoformat()))
+                사후.append("%s(%s)" % (이름, d.isoformat()))
     if 낡음:
         신("가정 뒤에 안 돌린 도구", "_raw", len(낡음), 0, "가정 파일이 이 재료보다 새것이다 — %s. 가정이 바뀐 뒤 다시 돌리지 않았다(엔진 값을 읽는 도구면 낡은 신호다)" % " · ".join(낡음[:8]), "참고")
     if 사후:
         신("평가기준일 뒤 자료", "_raw", len(사후), 신선도일수, "평가기준일 %s 보다 %d일 넘게 뒤에 조회한 재료 — %s. 기준일 뒤 정보(사후 정보)가 가정에 섞이지 않았는지 본다" % (기준일, 신선도일수, " · ".join(사후[:6])), "참고")
-    return {"본파일": 본, "낡음": 낡음, "사후": 사후}
+    return {"본파일": 본, "낡음": 낡음, "사후": 사후, "근거": 근거,
+            "기억": {"뜻": "회차실행이 다시 짓지 않는 산출(보호 · 지은 단계 없음)의 내용 해시와 그때 새것으로 본 가정 값 해시. 다음 닫힘검사가 견준다", "파일": 새기억}}
 
 
 # ────────────────────────────────────────────────────────────── 조립
