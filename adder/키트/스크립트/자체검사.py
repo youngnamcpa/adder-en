@@ -5860,6 +5860,15 @@ def 운전자본검사(가정, 라벨):
         q0 = next((q for q in _물 if "%s" % q["번호"] == "%d" % r), {})
         _대상.append({"번호": r, "이름": q0.get("이름") or "", "기본": q0.get("기본") or (_조.get("소비처") or {}).get("%d" % r) or _읽힘.get(r) or ""})
     _옛짚 = []
+
+    def _칸상태(r, 적):
+        # 고침 34회(판정 20회차 N20-1). 분류 칸 상태는 넘긴몫과 같은 길(엔진 칸 · 붓기 차례)로 적는다. 빈 소비처가 원천근거 넷째 칸 글을 가린 행을 「비어」 로 적지 않는다
+        try:
+            import 넘긴몫 as _넘                             # noqa: PLC0415
+            말 = _넘.분류칸상태말(가정, "%d" % r)
+            return (", " + 말) if 말 else ""
+        except Exception:                                   # noqa: BLE001
+            return ", 분류 칸 글이 분류 이름과 정확히 같지 않음(넘긴몫 분류칸글)" if 적 else ", 소비처 칸 비어 스캐폴드 기본"
     for q in _대상:
         r = int(q["번호"])
         x = p.H(r)[p.기준일]
@@ -5868,11 +5877,12 @@ def 운전자본검사(가정, 라벨):
         정 = 적 if 적 in _분류이름 else ""
         if not isinstance(x, (int, float)) or x == 0 or (정 and 정 != (q.get("기본") or "")) or ("%d" % r) in _사유번:
             continue
-        L = 적 or _읽힘.get(r, "")
+        # 고침 34회(판정 20회차 코웨이). 갈래는 분류 이름으로 적는다(칸 원글 「운전자본(차입금)」 을 갈래 이름처럼 쓰지 않는다)
+        L = next((w for w in sorted(_분류이름, key=len, reverse=True) if 적.startswith(w)), "") or _읽힘.get(r, "")
         쪽 = ("주주가치에 더해짐" if L.startswith(("비영업자산", "현금성")) else "주주가치에서 빠짐" if L.startswith(("이자부부채", "부채성차감"))
               else "%s 갈래로 읽힘" % L if L else "어느 계산 시트도 읽지 않음")
         _미.append("13번 %d %s %s(기본 %s, %s%s)" % (r, q.get("이름") or "", _금액(x), q.get("기본") or "없음", 쪽,
-                                               "" if 정 else (", 분류 칸 글이 분류 이름과 정확히 같지 않음(넘긴몫 분류칸글)" if 적 else ", 소비처 칸 비어 스캐폴드 기본")))
+                                               "" if 정 else _칸상태(r, 적)))
         if r in _옛행:
             _옛짚.append(r)
     if _미:
