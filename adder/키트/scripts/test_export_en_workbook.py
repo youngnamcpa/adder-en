@@ -624,6 +624,114 @@ class US4ToolTextTests(unittest.TestCase):
         self.assertTrue(en.startswith("Line 579"), en)
 
 
+class US4FollowUpTextTests(unittest.TestCase):
+    """Text the later US fix-4 tools write: a closing mark with no source, cover share count sources, 424B offering
+    reasons, the [Default] label of an unsearched 0, income statement revenue lines, renamed segment members and a
+    close taken from the last trading day before the valuation date."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 사이자본거래 as S  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.S, cls.F = S, F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def open_cell(self, line, reasons):
+        return "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길(line, "C"), reasons.strip()[:300])
+
+    def test_closing_mark_needs_a_source(self):
+        en = self.tr(self.open_cell("131", "확인 불가: 8-K 원문을 읽지 못했다(글 없음)"))
+        self.assertIn("A mark with no source does not close the line", en)
+        self.assertFalse(self.S.사람닫음({"원천": {"133": {"C": 0.0}}, "원천근거": {"133": ["x", "", "Human confirmed: ", None]}},
+                                      "133", "C"))
+
+    def test_cover_share_count_sources(self):
+        why = ("확인 불가: XBRL 에 정기 배당 이력(분기 5 번, 끝 2026-08-31)이 있는데 (F, T] 배당 선언을 8-K · 정기보고서에서 찾지 못했다"
+               "(보도자료로만 낼 수 있다). 사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다. 추정(참고, 값으로 넣지 않음): "
+               "직전 분기 주당 1.42 USD(CommonStockDividendsPerShareDeclared · 2026-09-30 분기) · 표지 주식수 908,000,000주"
+               "(2026-10-17 · 정기보고서 인라인 표지 txn-20260930.htm(제출 2026-10-24))")
+        en = _tr_reasons(self, why)
+        self.assertIn("cover share count 908,000,000 shares (2026-10-17, inline cover of periodic report txn-20260930.htm "
+                      "(filed 2026-10-24))", en)
+        why = ("확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다. 근거: "
+               "표지 주식수가 재무기준일 발행주식수보다 적다(389,200,000, 2026-10-17 대 391,000,000, 2026-09-30): "
+               "표지는 companyfacts us-gaap CommonStockSharesOutstanding(0000097476-26-000071, 재무상태표 발행주식수). "
+               "사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 매입 표로 132 · 135 를 적는다(직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)")
+        en = _tr_reasons(self, why)
+        self.assertIn("; cover from companyfacts us-gaap CommonStockSharesOutstanding (0000097476-26-000071, balance sheet "
+                      "shares outstanding)", en)
+        en = _tr_reasons(self, "확인 불가: 표지 주식수 못 읽음. 주당 0.25 달러는 읽었으나 companyfacts dei · 정기보고서 인라인 표지 · "
+                               "us-gaap 발행주식수에서 쓸 만한 주식수를 못 찾아 총액을 못 셈(사람이 기준일 주식수로 133 을 적는다)")
+        self.assertTrue(en.startswith("Unverifiable: no cover share count. 0.25 USD per share was read"), en)
+
+    def test_offering_document_reasons(self):
+        en = _tr_reasons(self, "0001193125-26-434821 확인 불가: 424B5 공모 서류 원문을 읽지 못했다(받아 둔 원문 없음(오프라인 · 연락처 없음)). "
+                               "지분 공모인지 사채 공모인지 사람이 보고 131 · 134 를 적는다 / 0001193125-26-434900 확인 불가: 424B2 공모 서류 "
+                               "원문을 읽지 못했다(문턱 공모받기최대 10 건을 넘어 받지 않았다). 지분 공모인지 사채 공모인지 사람이 보고 131 · 134 를 적는다")
+        self.assertIn("the 424B5 offering document could not be read (no saved original (offline or no contact))", en)
+        self.assertIn("over the limit of 10 in `사이자본거래문턱.공모받기최대`", en)
+        en = _tr_reasons(self, "확인 불가: 424B5 공모 서류 첫 장이 지분 · 전환 공모 꼴이다(납입이 (F, T] 면 131 · 134 에 닿는다): "
+                               "「offering of 10,000,000 shares of our common stock」")
+        self.assertIn('reads as an equity or convertible offering', en)
+        self.assertIn('"offering of 10,000,000 shares of our common stock"', en)
+        en = _tr_reasons(self, "확인 불가: 424B3 공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다")
+        self.assertIn("does not show whether it is an equity or a debt offering", en)
+        with open(os.path.join(E.KIT_SCRIPTS, "사이자본거래.py"), encoding="utf-8") as f:
+            src = f.read()
+        for part in ("공모 서류 원문을 읽지 못했다(%s). 지분 공모인지 사채 공모인지 사람이 보고 131 · 134 를 적는다",
+                     "공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다",
+                     "받아 둔 원문 없음(오프라인 · 연락처 없음)", "문턱 공모받기최대 %d 건을 넘어 받지 않았다"):
+            self.assertIn(part, src)                     # the kit still writes this text
+
+    def test_unsearched_zero_is_a_default(self):
+        en = self.tr("[기본값] 자기주식 취득 현금 \u2014 (F, T] 2026-09-30 ~ 2026-12-04 금액 찾지 않음 · 사이자본거래.py · 공시채움.py")
+        self.assertTrue(en.startswith("[Default] "), en)
+        self.assertIn("2026-09-30 to 2026-12-04, amounts not searched", en)
+        why = next(iter(E.NOT_SEARCHED_EN))
+        en = self.tr("도구 채움 · 찾지 않음: %s. 규칙의 기본 0(사람이 회사 발표 · 다음 10-Q 로 확인하면 근거 첫 칸 딱지를 바꾼다)" % why)
+        self.assertTrue(en.startswith("Auto-populated; not searched: "), en)
+        self.assertIn("The rule's default 0", en)
+        with open(os.path.join(E.KIT_SCRIPTS, "공시채움.py"), encoding="utf-8") as f:
+            self.assertIn("규칙의 기본 0(사람이 회사 발표 · 다음 10-Q 로 확인하면 근거 첫 칸 딱지를 바꾼다)", f.read())
+
+    def test_revenue_lines_and_renamed_members(self):
+        en = self.tr("[공시] 10-K 0000909832-25-000077(FY2025A) XBRL 손익 매출 줄 사실 us-gaap:RevenueFromContractWithCustomer"
+                     "ExcludingAssessedTax · 매출줄 = cost:MembershipMember(Membership fees): 공시채움.py")
+        self.assertIn("XBRL income statement revenue line facts", en)
+        self.assertIn("revenue lines = cost:MembershipMember(Membership fees)", en)
+        en = self.tr("도구 채움 · 감사(연차 보고서) · 매출줄 검산 FY2024A 매출줄 합 = 총매출(sec_부문 매출줄) · "
+                     "FY2025A 매출줄 합 = 총매출(sec_부문 매출줄)")
+        self.assertIn("revenue line check FY2024A revenue lines sum = total revenue (revenue lines from sec_부문.py); FY2025A", en)
+        en = self.tr("[공시] 10-K 0000097476-26-000010(FY2025A) XBRL 부문 차원 사실 us-gaap:Revenues · 부문 = "
+                     "txn:EmbeddedProcessingMember: 공시채움.py · 이름만 바뀐 같은 부문의 공시 멤버 이름 txn:OtherSegmentMember · "
+                     "txn:OtherMember(부문매출.json 이음)")
+        self.assertIn("; filed member names of the same renamed segment: txn:OtherSegmentMember, txn:OtherMember", en)
+
+    def test_close_from_the_last_trading_day_before(self):
+        en = self.tr("[관측] 평가기준일 2026-12-05 앞 마지막 거래일 2026-12-04 종가(시세 파일에 평가기준일 행 없음) 294.63"
+                     "(레터_주가.csv 2026-12-04 종가와 같음) · 회차실행.py --종가")
+        self.assertTrue(en.startswith("[Observed] Closing price on 2026-12-04, the last trading day before the valuation "
+                                      "date 2026-12-05"), en)
+        en = self.tr("도구 채움 · --종가 인자를 13번 99 C 열에 옮김. 평가기준일이 거래일이면 그 날 종가로 바꾼다")
+        self.assertIn("replace it with that day's close", en)
+
+
+def _tr_reasons(case, reasons):
+    """Reasons of an open between-dates line, translated on their own (the reason part of the open-line cell)."""
+    en = E._tr_captx_reasons(reasons)
+    case.assertIsNotNone(en, reasons)
+    case.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+    return en
+
+
 class TemplateCurrencyTests(unittest.TestCase):
     """The English edition's assumption templates start in US dollars (the engine reads 메타.표시통화 · 금액단위 · 환산배율)."""
 
