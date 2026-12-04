@@ -1,0 +1,16 @@
+{
+ "_설명": "사이자본거래.py 미국(SEC) 경로의 판단값. 값을 바꾸려면 이 파일만 고친다. 파일이 없거나 키의 꼴이 틀리면 그 키는 도구 안 기본값으로 돌아간다. 회사 · 업종 이름은 없다",
+ "사건꼴": {"값": [["배당", "dividend|distribution\\s+of\\s+\\$"], ["자기주식취득", "repurchas|buy\\s?back|tender\\s+offer"], ["주식분할", "stock\\s+split|share\\s+split|reverse\\s+split|split[\\s\\-]+adjusted|\\b(?:a|one[\\s\\-]time|special)\\s+stock\\s+dividend|stock\\s+dividend\\s+of\\s+(?:one|\\d)"], ["증자", "public\\s+offering|private\\s+placement|issued\\s+and\\s+sold|issuance\\s+of\\s+(?:\\S+\\s+){0,4}(?:common\\s+)?(?:shares|stock)|sold\\s+(?:\\S+\\s+){0,3}shares"], ["전환", "convert(?:ed|sion)\\s+(?:\\S+\\s+){0,6}(?:into|to)\\s+(?:\\S+\\s+){0,3}(?:shares|common)"]], "뜻": "미국 8-K · 정기보고서 문장에서 사건 꼴을 알아보는 [종류, 정규식] 목록. 문장이 (F, T] 를 가리키는데 금액을 못 세우면 그 종류로 확인 불가를 남긴다", "근거": "배당 · 매입 · 분할 · 발행 · 전환을 금액 없이 지나가면 13번이 조용히 0 이 된다(us1 Fastenal). 주식분할 꼴은 우선주 · 보통주 현금배당 문구(「Preferred Stock dividend」 · 「common stock dividend」)를 잡지 않게 좁혔다(adder80 ORCL · GOOGL 오탐)"},
+ "매입한도꼴": {"값": "remaining\\s+authori|remain(?:ed|s)?\\s+available|may\\s+yet\\s+be\\s+purchased|yet\\s+to\\s+be\\s+purchased", "뜻": "같은 문장에 이 꼴이 있으면 자기주식취득 꼴로 세지 않는다", "근거": "남은 매입 권한 서술은 실행이 아니다(10-Q Part II Item 2 각주 · adder80 FAST)"},
+ "빚꼴": {"값": "\\b(?:notes?|debentures?|bonds?|debt|term\\s+loan|commercial\\s+paper)\\b", "뜻": "매입 · 발행 꼴 문장에 이 꼴이 있고 지분꼴이 없으면 사채 거래로 보고 세지 않는다", "근거": "사채 매입 · 사채 공모 오탐(adder80 AVGO · MSFT)"},
+ "지분꼴": {"값": "\\bcommon\\s+stock\\b|\\bordinary\\s+shares\\b|\\bshares\\s+of\\b|\\bshare\\s+repurchase|\\bstock\\s+repurchase|\\bequity\\s+offering", "뜻": "빚꼴이 있어도 이 꼴이 있으면 지분 거래로 센다", "근거": "사채와 주식이 한 문장에 함께 나오는 서술을 놓치지 않으려고"},
+ "뒤꼴": {"값": "subsequent\\s+to\\s+(?:the\\s+)?(?:end\\s+of\\s+)?(?:the\\s+)?(?:quarter|period|fiscal|year|balance\\s+sheet)|after\\s+(?:the\\s+)?(?:quarter|period)[\\s\\-]+end", "뜻": "날짜가 없어도 문장이 (F, T] 를 가리킨다고 보는 꼴", "근거": "「subsequent to quarter end」 류 후속사건 서술"},
+ "예측진술꼴": {"값": "forward[\\s\\-]looking", "뜻": "이 꼴이 있는 문장은 사건 서술로 보지 않는다", "근거": "예측 진술 머리글이 배당 · 매입 낱말을 늘어놓는다(adder80 LRCX)"},
+ "문장최소글자": {"값": 20, "뜻": "이보다 짧은 문장은 훑지 않는다", "근거": "제목 조각 · 표 칸"},
+ "문장최대글자": {"값": 450, "뜻": "이보다 긴 문장은 표 덩어리로 보고 훑지 않는다", "근거": "마침표 없는 현금흐름표 · 자본변동표 덩어리 오탐(adder80 AAPL · AVGO). 실제 사건 문장은 대개 300자 안"},
+ "후속사건최대글자": {"값": 3000, "뜻": "후속사건 주석을 제목 뒤 이 글자까지만 읽는다(다음 주석 · ITEM 머리가 먼저 오면 거기까지)", "근거": "주석 하나의 길이. 다음 절로 넘치지 않게"},
+ "결산주차여유일": {"값": 7, "뜻": "재무기준일 F 앞 이 날수 안에 기간이 끝나는 10-Q · 10-K 도 F 분기 보고서로 보고, 그 기간끝까지는 분기 안 서술로 본다", "근거": "52/53주 결산 회사의 분기말이 달력 월말과 며칠 어긋난다(adder80 AVGO F 7/31 · 분기말 8/2)"},
+ "표지주식수최대경과일": {"값": 400, "뜻": "dei 표지 주식수의 기준일이 F 보다 이 날수 넘게 오래면 배당 총액(주당 × 표지 주식수)을 세지 않고 확인 불가로 둔다", "근거": "여러 종류 주식 회사는 dei 값이 옛것만 남는다(adder80 V 2010-01-27). 연차 표지 주기 1년 + 여유"},
+ "같은배당날짜": {"값": ["지급일", "기준일", "결정일"], "뜻": "8-K 와 10-Q 의 배당 사건은 주당이 같고 이 날짜들 가운데 하나라도 같으면 하나로 묶는다", "근거": "한 배당이 보도자료와 10-Q 에 같이 나온다. 한쪽이 기록일을 못 읽어도 묶이게 셋 중 하나(adder80 AVGO 이중 계상)"},
+ "첨부꼴": {"값": "ex[\\w\\-]{0,5}99", "뜻": "8-K 첨부 파일 이름이 이 꼴이면 받는다(대소문자 무시)", "근거": "「ex_99…htm」 꼴을 놓쳤다(us1 Fastenal). IR묶음.py 와 같은 꼴"}
+}

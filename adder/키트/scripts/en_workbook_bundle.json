@@ -94,7 +94,8 @@
   "지속형": "Persistent",
   "발산형": "Diverging",
   "임의보행": "Random walk",
-  "회전일수": "Turnover days"
+  "회전일수": "Turnover days",
+  "영업자산(사용권)": "Operating asset (right-of-use)"
  },
  "wildcards": {
   "*제외*": "*exclud*",
@@ -589,7 +590,7 @@
   "세로 축 값 4": "Vertical axis value 4",
   "세로 축 값 5": "Vertical axis value 5",
   "RONIC × 영구성장률": "RONIC × perpetual growth rate",
-  "신규 투자수익률 (ROIC)": "Return on new invested capital (ROIC)",
+  "신규 투자수익률 (ROIC)": "Return on new invested capital (RONIC)",
   "격자 1": "Grid 1",
   "선언 없음(민감도.격자)": "Not declared (sensitivity.grid)",
   "격자 2": "Grid 2",
@@ -1781,7 +1782,11 @@
   "회전일수": "Turnover days",
   "경로 증가율": "Path: growth rate",
   "산정방식 매출액비율 · 인원경로 증가율": "Method: % of revenue; headcount path: growth rate",
-  "산정방식 인원 · 인원경로 증가율": "Method: headcount x pay; headcount path: growth rate"
+  "산정방식 인원 · 인원경로 증가율": "Method: headcount x pay; headcount path: growth rate",
+  "영구기간 영업이익률 아래 끝": "Terminal operating margin, 2 steps down",
+  "영구기간 영업이익률 아래 중간": "Terminal operating margin, 1 step down",
+  "영구기간 영업이익률 위 중간": "Terminal operating margin, 1 step up",
+  "영구기간 영업이익률 위 끝": "Terminal operating margin, 2 steps up"
  },
  "fx_literals": {
   " | 평가기준일 ": " | Valuation date ",
@@ -1834,18 +1839,6 @@
    "찾기": "&\"~\"&",
    "바꾸기": "&\" to \"&"
   }
- },
- "universal_cell_labels": {
-  "5. COGS_working!B10": "Cost of revenue before its depreciation share",
-  "5. COGS_working!B12": "Depreciation and amortization allocated to cost of revenue",
-  "6. SG&A_working!B12": "Depreciation and amortization allocated to operating expenses",
-  "8. CAPEX_working!B32": "V. Capital expenditure (CAPEX; terminal column is maintenance investment only; terminal reinvestment is in 2. DCF row 24)",
-  "14. 민감도!B16": "Terminal operating margin, 2 steps down (lowest reported margin)",
-  "14. 민감도!B17": "Terminal operating margin, 1 step down",
-  "14. 민감도!B18": "Terminal operating margin (applied)",
-  "14. 민감도!B19": "Terminal operating margin, 1 step up",
-  "14. 민감도!B20": "Terminal operating margin, 2 steps up",
-  "14. 민감도!B53": "Return on new invested capital (RONIC)"
  },
  "section_titles": {
   "건설중인자산": "Construction in progress",
@@ -2054,5 +2047,11 @@
    "14. 민감도!C36",
    "16. Narrative와 숫자!C24:E24"
   ]
+ },
+ "search_literals": {
+  "줄 없음": "line not found",
+  "계정 없음": "account not found",
+  "해당 계정 없음": "matching account not found",
+  "해당 줄 없음": "matching line not found"
  }
 }

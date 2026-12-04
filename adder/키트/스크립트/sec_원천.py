@@ -19,7 +19,7 @@
     python 스크립트/sec_원천.py --기준일 2026-06-30
     python 스크립트/sec_원천.py --기준일 2026-06-30 --결산월 12 --반기
 
-산출: `_raw/원천_조립.json` — `{"원천": {행: [D,E,F]}, "태그": …, "못찾음": […]}`
+산출: `_raw/원천_조립.json`: `{"원천": {행: [D,E,F…]}, "태그": …, "못찾음": […], "미배분": […]}`(열 수는 `--해수`)
 """
 from __future__ import annotations
 
@@ -211,7 +211,7 @@ def 통화감지(facts):
 
 행이름 = {
     7: "현금및현금성자산", 8: "단기금융상품", 9: "단기투자자산", 10: "매출채권",
-    11: "재고자산", 13: "기타금융자산(유동)", 14: "기타수취채권(유동)",
+    11: "재고자산", 12: "당기법인세자산", 13: "기타금융자산(유동)", 14: "기타수취채권(유동)",
     15: "기타유동자산", 17: "유형자산", 18: "무형자산", 19: "사용권자산",
     20: "관계기업투자", 21: "투자부동산", 24: "영업권", 26: "이연법인세자산", 27: "FVOCI 금융자산",
     28: "FVPL 금융자산", 29: "기타금융자산(비유동)", 30: "기타수취채권(비유동)", 31: "기타비유동자산",
@@ -263,16 +263,53 @@ _빈자리대체 = {
 #   (줄, 같은 줄의 태그 이름들) — 줄은 13번 행이다. 26 · 49 이연법인세 · 41 · 51 법인세 · 36 미지급(급여) · 43 · 53 선수수익 · 29 장기투자
 # 뜻이 자산 · 부채 어느 쪽인지 분명하지 않은 태그(DeferredTaxAssetsLiabilitiesNet · TaxesPayable…)와 파생상품 · 매각예정은
 # 넣지 않는다 — 자산과 부채를 같이 봐야 하는 판단이다.
+#   선급 · 미수 세금(2026-12-04 미국시험 1회 FAST): `PrepaidTaxes`(Prepaid income taxes 18.8M · 20.1M · 9.3M)가 유동자산 표면 줄인데 매핑이 없어
+#   유동자산 소계가 그만큼 모자랐고 워크북 대차(I-01)가 틀어졌다. 다른 회사는 같은 태그를 「Prepaid expenses and other current assets」 의
+#   주석 내역으로 내므로 무조건 더하지 않고 이 소계 대조로만 넣는다. 법인세는 12(당기법인세자산), 부가세 등 다른 세금 미수는 14 · 30.
 소계후보 = {
-    "유동부채": ((36, ("EmployeeRelatedLiabilitiesCurrent", "AccruedSalariesCurrent")),
+    "유동자산": ((12, ("IncomeTaxesReceivable", "IncomeTaxReceivable")),
+              (12, ("PrepaidTaxes",)),
+              (14, ("ValueAddedTaxReceivableCurrent",))),
+    "유동부채":((36, ("EmployeeRelatedLiabilitiesCurrent", "AccruedSalariesCurrent")),
               (41, ("AccruedIncomeTaxesCurrent",)),
               (43, ("DeferredRevenueCurrent",))),
     "비유동부채": ((51, ("AccruedIncomeTaxesNoncurrent",)),
                (49, ("DeferredIncomeTaxLiabilitiesNet",)),
                (53, ("ContractWithCustomerLiabilityNoncurrent", "DeferredRevenueNoncurrent"))),
     "비유동자산": ((26, ("DeferredIncomeTaxAssetsNet",)),
-               (29, ("LongTermInvestments",))),
+               (29, ("LongTermInvestments",)),
+               (30, ("IncomeTaxesReceivableNoncurrent",)),
+               (30, ("ValueAddedTaxReceivableNoncurrent",))),
 }
+# **소계 대조로도 못 닫은 차이는 이름을 댄다**(미배분): 그 날짜에 값이 있는데 어느 행에도 쓰이지 않은 잔액 태그 가운데 금액이 차이와 같은 것.
+# 값을 옮기지 않고 `소계대조` 의 「미배분」 과 주의 글에 적는다. 아래 태그는 소계 · 합계 · 주석 내역이라 후보에서 뺀다
+# 목록 값은 `sec_원천문턱.json` 에 둔다({값, 뜻, 근거}). 파일이나 칸이 없으면 아래 기본값으로 돈다
+_기본문턱 = {
+    "미배분제외": ("Assets", "AssetsCurrent", "AssetsNoncurrent", "NoncurrentAssets", "Liabilities", "LiabilitiesCurrent",
+              "LiabilitiesNoncurrent", "LiabilitiesAndStockholdersEquity", "StockholdersEquity",
+              "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"),
+    "미배분제외말": ("Accumulated", "Gross", "Allowance", "PaymentsDue", "DeferredTaxAssets", "DeferredTaxLiabilities",
+               "UnrecognizedTaxBenefits", "Undiscounted", "NotYetRecognized", "UndistributedEarnings", "ResidualValue",
+               "CashCashEquivalentsRestrictedCash", "OperatingLeaseLiability", "FinanceLeaseLiability"),
+    "분할의심띠": (0.6, 1.6),
+}
+
+
+def _문턱(키):
+    """`sec_원천문턱.json` 의 「키」.값: 파일이 없거나 칸이 없거나 꼴이 틀리면 `_기본문턱` 값."""
+    try:
+        d = json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sec_원천문턱.json"), encoding="utf-8"))
+        v = (d.get(키) or {}).get("값")
+        if isinstance(v, list) and v and len(v) == len(_기본문턱[키]) if 키 == "분할의심띠" else isinstance(v, list) and v:
+            return tuple(v)
+    except Exception:                                        # noqa: BLE001: 없으면 기본값
+        pass
+    return _기본문턱[키]
+
+
+_미배분제외 = _문턱("미배분제외")
+_미배분제외말 = _문턱("미배분제외말")
+_분할띠 = _문턱("분할의심띠")
 # 표면 묶음 줄이 품는 몫 — `LongTermInvestments`(Equity and other investments)는 지분법 · 지분증권 · 채무증권을 한 줄로 낸다.
 # 그 안의 몫이 20 · 27 · 28 · 29 로 이미 잡혀 있을 수 있어, **그 행들의 부분집합을 뺀 나머지**를 29 에 더하는 꼴까지 맞대 본다
 # (품은 행의 값은 그대로 두어 지분법 몫이 20 에 남는다).
@@ -314,7 +351,10 @@ def _고르기(us, 후보, 뽑기, 통화="USD"):
 
 
 def 조립(cf, 기준일들, 흐름기간들):
-    """`기준일들` 은 잔액의 세 날짜, `흐름기간들` 은 (시작, 끝) 셋."""
+    """`기준일들` 은 잔액 날짜들, `흐름기간들` 은 같은 수의 (시작, 끝). 열 수는 `_직전` 이 정한다(기본 셋 · `--해수` 로 늘린다).
+    열 이름 D · E · F … 는 워크북 13번의 실적 열 차례다."""
+    n = len(기준일들)
+    열글 = "DEFGHIJKLMNOP"
     us = (cf.get("facts") or {}).get("us-gaap") or {}
     ifrs = (cf.get("facts") or {}).get("ifrs-full") or {}
     통화 = 통화감지(cf.get("facts") or {})
@@ -396,7 +436,7 @@ def 조립(cf, 기준일들, 흐름기간들):
                     (흐름표, [흐름뽑기(*p) for p in 흐름기간들])):
         for 행, (합산, 후보) in sorted(표.items()):
             셋, 태그들 = [], set()
-            for i in range(3):
+            for i in range(n):
                 if 합산:
                     v, t = _고르기(us, 후보, 뽑기들[i], 통화)
                 else:
@@ -414,7 +454,7 @@ def 조립(cf, 기준일들, 흐름기간들):
 
     for 행, 후보 in sorted(주식표.items()):
         셋, 태그들 = [], set()
-        for i in range(3):
+        for i in range(n):
             v, t = None, []
             for one in 후보:
                 v, t = _고르기(us, (one,), 잔액뽑기(기준일들[i]))
@@ -427,6 +467,16 @@ def 조립(cf, 기준일들, 흐름기간들):
         if all(x is None for x in 셋):
             못찾음.append(행)
 
+    # 옛 열의 주식수가 분할 · 병합 전 값일 수 있다(2026-12-04 FAST: 2025 2:1 분할. 열을 늘리면 FY2023 95 가 분할 전 571,982,367 로 잡힌다).
+    #   값은 그대로 두고 알린다: 이웃 열과 두 배 가까이 벌어지면 분할 의심
+    for 행 in sorted(주식표):
+        벌 = 원천.get(str(행)) or []
+        튐 = [i for i in range(1, len(벌)) if 벌[i - 1] and 벌[i] and not (_분할띠[0] <= 벌[i] / 벌[i - 1] <= _분할띠[1])]
+        if 튐:
+            주의.append("**%d행 %s: %s열이 앞 열과 %.2f배로 벌어졌습니다(주식 분할 · 병합 의심).** 옛 열은 분할 전 공시 값일 수 있습니다. "
+                       "주당 비교에 쓰려면 분할 비율로 맞추십시오(값은 고치지 않았습니다)"
+                       % (행, 행이름.get(행, ""), "·".join(열글[i] for i in 튐), 벌[튐[0]] / 벌[튐[0] - 1]))
+
     # ── 20-F 폴백 — us-gaap 에서 못 찾은 행을 ifrs-full 로 다시 찾는다 ──────
     if ifrs:
         for 뭉치, 뽑기들 in ((IFRS잔액표, [잔액뽑기(d) for d in 기준일들]),
@@ -435,7 +485,7 @@ def 조립(cf, 기준일들, 흐름기간들):
                 if 행 not in 못찾음:
                     continue
                 셋, 태그들 = [], set()
-                for i in range(3):
+                for i in range(n):
                     if 합산:
                         v, t = _고르기(ifrs, 후보, 뽑기들[i], 통화)
                     else:
@@ -453,13 +503,13 @@ def 조립(cf, 기준일들, 흐름기간들):
 
     # ── **없으면 산술로 구한다.** 지어내는 것이 아니라 재무제표의 셈이다 ──────
     def _값(행, i):
-        벌 = 원천.get(str(행)) or [None, None, None]
+        벌 = 원천.get(str(행)) or [None] * n
         return 벌[i] if i < len(벌) else None
 
     def _채우기(행, 만들기, 어떻게):
-        벌 = 원천.get(str(행)) or [None, None, None]
+        벌 = 원천.get(str(행)) or [None] * n
         바뀜 = False
-        for i in range(3):
+        for i in range(n):
             if 벌[i] is None:
                 v = 만들기(i)
                 if v is not None:
@@ -485,7 +535,7 @@ def 조립(cf, 기준일들, 흐름기간들):
     _구조조정 = ("RestructuringCharges", "RestructuringCosts",
               "RestructuringCostsAndAssetImpairmentCharges")
     판관보정 = []
-    for i in range(3):
+    for i in range(n):
         매, 원, 영 = _값(62, i), _값(63, i), _값(66, i)
         if None in (매, 원, 영) or not 매:
             continue
@@ -508,7 +558,7 @@ def 조립(cf, 기준일들, 흐름기간들):
                 새, 어떻게 = 판 + rc, "합산 + %s(잔여와 일치)" % rct[0]
         if 새 is not None:
             판관보정.append((i, 판, 새, 어떻게))
-            벌 = 원천.get("65") or [None, None, None]
+            벌 = 원천.get("65") or [None] * n
             벌[i] = 새
             원천["65"] = 벌
             if 65 in 못찾음:
@@ -517,14 +567,14 @@ def 조립(cf, 기준일들, 흐름기간들):
             주의.append("**65행 판관비 %s열이 잔여(매출 − 매출원가 − 영업이익)와 %s 벌어졌습니다**"
                        "(매출의 %.2f%%). 총영업비용 태그로도 구조조정비로도 안 닫힙니다 — "
                        "10-K/10-Q 손익의 영업비용 줄을 원문으로 세십시오"
-                       % ("DEF"[i], format(int((판 or 0) - 잔여), ","),
+                       % (열글[i], format(int((판 or 0) - 잔여), ","),
                           abs((판 or 0) - 잔여) / abs(매) * 100))
     if 판관보정:
         태그["65"] = sorted(set(태그.get("65") or [])) + sorted({"보정: %s" % x[3] for x in 판관보정})
         주의.append("**65행 판관비를 잔여에 맞춰 바꿨습니다** — %s. 합산 계열(SG&A·R&D·S&M·G&A)이 "
                    "구조조정비 같은 별도 영업비용 줄을 빠뜨려 스캐폴드 66(=64−65)이 과대해지는 자리입니다"
                    "(실측 CRM: Restructuring 461/586/174)"
-                   % " · ".join("%s열 %s→%s(%s)" % ("DEF"[i], format(int(a or 0), ","),
+                   % " · ".join("%s열 %s 에서 %s(%s)" % (열글[i], format(int(a or 0), ","),
                                                      format(int(b), ","), c)
                                 for i, a, b, c in 판관보정))
 
@@ -541,26 +591,26 @@ def 조립(cf, 기준일들, 흐름기간들):
         후보77 = 흐름표[77][1]
         값표 = {}
         for t in 후보77:
-            값표[t] = [_고르기(us, (t,), 흐름뽑기(*흐름기간들[i]), 통화)[0] for i in range(3)]
+            값표[t] = [_고르기(us, (t,), 흐름뽑기(*흐름기간들[i]), 통화)[0] for i in range(n)]
         가진수 = {t: sum(1 for v in 값표[t] if v is not None) for t in 후보77}
         if any(가진수.values()):
-            기준 = sorted(후보77, key=lambda t: (-(가진수[t] == 3), -가진수[t],
+            기준 = sorted(후보77, key=lambda t: (-(가진수[t] == n), -가진수[t],
                                               후보77.index(t)))[0]
             셋 = list(값표[기준])
             쓴 = [기준]
-            for i in range(3):
+            for i in range(n):
                 if 셋[i] is not None:
                     continue
                 for t in 후보77:
                     if t == 기준 or 값표[t][i] is None:
                         continue
-                    겹 = [j for j in range(3) if 셋[j] is not None and 값표[t][j] is not None]
+                    겹 = [j for j in range(n) if 셋[j] is not None and 값표[t][j] is not None]
                     if 겹 and all(abs(값표[t][j] - 셋[j]) <= abs(셋[j]) * 0.005 for j in 겹):
                         셋[i] = 값표[t][i]
                         쓴.append(t)
                         break
             옛태그 = sorted(태그.get("77") or [])
-            옛값 = list(원천.get("77") or [None, None, None])
+            옛값 = list(원천.get("77") or [None] * n)
             원천["77"] = 셋
             태그["77"] = sorted(set(쓴))
             if 옛값 != 셋:
@@ -574,7 +624,7 @@ def 조립(cf, 기준일들, 흐름기간들):
             if any(v is None for v in 셋):
                 주의.append("**77행 상각 %s열이 비었습니다** — 기준 태그 `%s` 가 그 기간에 없고, 같은 범위라고 "
                            "확인되는 다른 태그도 없습니다. 원문 현금흐름표로 채우십시오(범위가 다른 태그로 "
-                           "메우지 않습니다)" % ("·".join("DEF"[i] for i in range(3) if 셋[i] is None), 기준))
+                           "메우지 않습니다)" % ("·".join(열글[i] for i in range(n) if 셋[i] is None), 기준))
             if 77 in 못찾음 and any(v is not None for v in 셋):
                 못찾음.remove(77)
             # 77 이 상각 합계 꼴이고 78(무형자산상각)이 따로 잡혔으면 77 에서 78 을 뺀다 — 엔진은 실적 상각을 77 + 78 로 더하므로
@@ -582,11 +632,11 @@ def 조립(cf, 기준일들, 흐름기간들):
             #   78 이 77 보다 작은 열에서만 뺀다(78 ≥ 77 이면 두 태그의 범위가 달라 합계 − 부분이 아니다 — 그대로 두고 적는다)
             합계꼴 = ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                     "DepreciationAmortizationAndAccretionNet")
-            칠팔 = list(원천.get("78") or [None, None, None])
+            칠팔 = list(원천.get("78") or [None] * n)
             if 기준 in 합계꼴 and any(v is not None for v in 칠팔):
                 뺀값 = list(원천["77"])
                 뺀열, 못뺀열 = [], []
-                for i in range(3):
+                for i in range(n):
                     if 뺀값[i] is None or 칠팔[i] is None:
                         continue
                     if 0 <= 칠팔[i] < 뺀값[i]:
@@ -598,14 +648,14 @@ def 조립(cf, 기준일들, 흐름기간들):
                     주의.append("**77행에서 78행(무형자산상각)을 뺐습니다** — 기준 태그 `%s` 는 현금흐름표 상각 합계라 78 을 담고 있습니다. "
                                "엔진이 77 + 78 로 더하므로 그대로 두면 무형상각이 두 번 실립니다. 77 = 합계 − 78: %s(%s열)"
                                % (기준, " / ".join("—" if v is None else format(int(v), ",") for v in 뺀값),
-                                  "·".join("DEF"[i] for i in 뺀열)))
+                                  "·".join(열글[i] for i in 뺀열)))
                     원천["77"] = 뺀값
                 if 못뺀열:
                     주의.append("**77행(`%s`)과 78행의 범위를 확인하십시오** — %s열은 78 이 77 이상이라 합계 − 부분으로 보지 않고 그대로 두었습니다"
-                               % (기준, "·".join("DEF"[i] for i in 못뺀열)))
+                               % (기준, "·".join(열글[i] for i in 못뺀열)))
             if 기준 in ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                       "DepreciationAmortizationAndAccretionNet") and \
-                    all(v is None for v in (원천.get("78") or [None] * 3)):
+                    all(v is None for v in (원천.get("78") or [None] * n)):
                 주의.append("**77행이 `%s`(현금흐름표 상각 합계일 수 있다)이고 78행(무형자산상각)이 비었습니다** — "
                            "77 에 인수무형 상각이 들어 있을 수 있습니다. 손익 각주·무형자산 주석의 상각액으로 "
                            "떼어 78 에 두십시오(실측 CRM: 3,477 − 인수무형 1,651 = 1,826)" % 기준)
@@ -639,7 +689,7 @@ def 조립(cf, 기준일들, 흐름기간들):
         이자, _ = _고르기(us, ("InterestExpense",), 흐름뽑기(*흐름기간들[i]), 통화)
         후 = 매 - 총 + (이자 or 0.0)
         return 후 if -1.0 <= 후 / 매 <= 1.0 else None
-    if any(v is None for v in (원천.get("66") or [None] * 3)):
+    if any(v is None for v in (원천.get("66") or [None] * n)):
         _채우기(66, _영업2, "매출 − 총비용(CostsAndExpenses) + 이자(폴백 2단)")
 
     # 부채총계 = 자산총계 − 자본총계(비지배 포함). `Liabilities` 를 안 내는 회사가 있다.
@@ -705,7 +755,7 @@ def 조립(cf, 기준일들, 흐름기간들):
         # 19행에서 금융리스를 뺀다 — 지어내는 것이 아니라 겹침을 없애는 것이다
         if "FinanceLeaseRightOfUseAsset" in (태그.get("19") or []):
             셋, _ = [], None
-            for i in range(3):
+            for i in range(n):
                 v, _t = _고르기(us, ("OperatingLeaseRightOfUseAsset",),
                               잔액뽑기(기준일들[i]))
                 셋.append(v)
@@ -771,11 +821,11 @@ def 조립(cf, 기준일들, 흐름기간들):
         if len({tuple(_행별(s)) for s in 풀이}) > 1:
             주의.append("**%s열 %s — 표면 줄 후보 조합 %d개가 차이 %s 을(를) 똑같이 닫아 넣지 않았습니다** — %s. "
                        "어느 것이 표면 줄인지 원문 재무상태표로 가리십시오"
-                       % ("DEF"[i], 이름, len(풀이), format(int(소계 - 합), ","),
+                       % (열글[i], 이름, len(풀이), format(int(소계 - 합), ","),
                           " / ".join(" + ".join("%d행 %s" % (g[0], g[1]) for g in s) for s in 풀이[:4])))
             return 합
         for 행, t, 뺄, 차 in 풀이[0]:
-            벌 = 원천.get(str(행)) or [None, None, None]
+            벌 = 원천.get(str(행)) or [None] * n
             벌[i] = (벌[i] or 0.0) + 차
             원천[str(행)] = 벌
             이름표 = t + "".join(" − %s행" % r for r in 뺄)
@@ -786,8 +836,31 @@ def 조립(cf, 기준일들, 흐름기간들):
             합 += 차
         return 합
 
+    def _미배분(i, 소계, 행들, 차):
+        """못 닫은 차이의 이름: 그 날 값이 있고 어느 행에도 안 쓰인 잔액 태그 가운데 금액이 차이와 같은 것(빠진 표면 줄).
+        차이가 음수면 그 소계의 행에 쓰인 태그 가운데 금액이 차이와 같은 것(두 번 센 줄 의심). 값은 옮기지 않는다."""
+        쓴태그 = {t for v in 태그.values() for t in (v or [])}
+        뽑 = 잔액뽑기(기준일들[i])
+        낸 = []
+        if 차 > 0:
+            for t in sorted(us):
+                if t in 쓴태그 or t in _미배분제외 or any(w in t for w in _미배분제외말):
+                    continue
+                v = _고르기(us, (t,), 뽑, 통화)[0]
+                if v and _맞나(차, v):
+                    낸.append({"태그": t, "금액": v, "뜻": "빠진 표면 줄 후보"})
+        else:
+            for r in 행들:
+                for t in (태그.get(str(r)) or []):
+                    if t not in us:
+                        continue
+                    v = _고르기(us, (t,), 뽑, 통화)[0]
+                    if v and _맞나(-차, v):
+                        낸.append({"태그": t, "금액": v, "행": r, "뜻": "두 번 센 줄 의심"})
+        return 낸[:6]
+
     소계대조, 소계보정 = [], []
-    for i in range(3):
+    for i in range(n):
         자산, 유동자산 = _값(33, i), _잔("AssetsCurrent", i)
         부채, 유동부채 = _값(55, i), _잔("LiabilitiesCurrent", i)
         비유동자산 = _잔("AssetsNoncurrent", i)
@@ -831,7 +904,7 @@ def 조립(cf, 기준일들, 흐름기간들):
                                     자리 = r
                                     break
                         if 자리 is not None:
-                            벌 = 원천.get(str(자리)) or [None, None, None]
+                            벌 = 원천.get(str(자리)) or [None] * n
                             벌[i] = (벌[i] or 0.0) + (금액 if 방향 == "더함" else -금액)
                             원천[str(자리)] = 벌
                             태그[str(자리)] = sorted(set(태그.get(str(자리)) or []) |
@@ -842,12 +915,15 @@ def 조립(cf, 기준일들, 흐름기간들):
                             합 = 새합
             if not _맞나(소계, 합) and 이름 in 소계후보:
                 합 = _표면줄닫기(이름, i, 소계, 합, 소계보정)
-            소계대조.append({"열": "DEF"[i], "소계": 이름, "공시": 소계, "행합": 합, "차": 소계 - 합,
-                         "결과": "일치" if _맞나(소계, 합) else "불일치"})
+            줄 = {"열": 열글[i], "소계": 이름, "공시": 소계, "행합": 합, "차": 소계 - 합,
+                 "결과": "일치" if _맞나(소계, 합) else "불일치"}
+            if not _맞나(소계, 합):
+                줄["미배분"] = _미배분(i, 소계, 행들, 소계 - 합)
+            소계대조.append(줄)
     # ── **법인세 부호** — 71 − 72 = 계속영업이익 (2026-10-16, S1 리뷰 — dart_원천 과 같은 줄) ─────────
     # 미국 표에는 73(순이익) 행이 없어 계속영업이익(없으면 순이익) 태그와 맞댄다. 71 의 표준 태그가 지분법손익 앞
     # 소계라 그 몫이 끼면 어긋날 수 있다 — 지분법손익을 더해 맞으면 일치로 본다. 「71 + 72 가 맞을 때」만 부호 반전으로 알린다.
-    for i in range(3):
+    for i in range(n):
         세전, 세 = _값(71, i), _값(72, i)
         if None in (세전, 세):
             continue
@@ -864,7 +940,7 @@ def 조립(cf, 기준일들, 흐름기간들):
         허용 = max(1.0, abs(세전) * 0.002)
         맞음 = any(abs(세전 - 세 + x - 순) <= 허용 for x in (0.0, 지분))
         반전 = (not 맞음) and abs(세) >= 1 and any(abs(세전 + 세 + x - 순) <= 허용 for x in (0.0, 지분))
-        소계대조.append({"열": "DEF"[i], "소계": "법인세차감전 − 법인세비용 = %s" % 순태그, "공시": 순,
+        소계대조.append({"열": 열글[i], "소계": "법인세차감전 − 법인세비용 = %s" % 순태그, "공시": 순,
                      "행합": 세전 - 세, "차": 순 - (세전 - 세),
                      "결과": "일치" if 맞음 else ("부호 반전 의심" if 반전 else "불일치")})
         if 반전:
@@ -872,14 +948,14 @@ def 조립(cf, 기준일들, 흐름기간들):
                 "**%s열 법인세비용(72)의 부호 반전 의심 — 71 − 72 가 %s(%s)와 어긋나고 71 + 72 가 맞습니다.** "
                 "IncomeTaxExpenseBenefit 의 부호가 거꾸로 태깅된 자리일 수 있습니다 — 10-K 의 법인세 주석(effective rate "
                 "reconciliation)으로 부호를 확인하고 근거 칸에 적으십시오(스캐폴드 73 = 71 − 72)"
-                % ("DEF"[i], 순태그, format(int(순), ",")))
+                % (열글[i], 순태그, format(int(순), ",")))
     if 소계보정:
         주의.append(
             "**소계 대조로 %d칸을 고쳤습니다** — %s. 공시 소계와 행 합의 차이가 그 금액 하나로 정확히 닫힐 때만 "
             "움직였습니다(금융리스는 표면 묶음 줄에서 빼고 39·47 리스 행에 남김 · 자본화 계약원가는 15·31 에 더함 · "
             "급여 · 법인세 · 선수수익 · 이연법인세 · 장기투자 표면 줄은 그 조합이 차이를 정확히 닫을 때만 36 · 41 · 43 · 51 · 49 · 53 · 26 · 29 에 더함). "
             "**어느 줄에 들어 있는지는 원문 주석으로 확인하십시오**(실측 CRM: 10-K 주석6)"
-            % (len(소계보정), " · ".join("%s열 %d행 %s %s %s" % ("DEF"[i], 자리, "+" if 방 == "더함" else "−",
+            % (len(소계보정), " · ".join("%s열 %d행 %s %s %s" % (열글[i], 자리, "+" if 방 == "더함" else "−",
                                                            format(int(금), ","), t)
                                         for i, _n, 자리, 방, t, 금 in 소계보정)))
     # 법인세 줄의 단순 불일치(지분법 · 중단영업 · 비지배 몫)는 13번 행 문제가 아니라 소계 어긋남에 세지 않는다 — 부호 반전만 따로 알린다
@@ -888,8 +964,19 @@ def 조립(cf, 기준일들, 흐름기간들):
         주의.append(
             "**소계와 행 합이 %d곳 어긋납니다** — %s. 13번 행에 매핑 안 된 표면 줄이 있거나 두 번 센 줄이 "
             "있습니다. **비슷한 값으로 메우지 않습니다** — `tags_us_gaap.txt` 와 원문 재무상태표로 가리십시오"
-            % (len(어긋난), " · ".join("%s열 %s 차 %s" % (x["열"], x["소계"], format(int(x["차"]), ","))
+            % (len(어긋난), " · ".join("%s열 %s 차 %s%s" % (x["열"], x["소계"], format(int(x["차"]), ","),
+                                                         "(미배분 %s)" % ", ".join("`%s` %s%s" % (m["태그"], format(int(m["금액"]), ","),
+                                                                                              " %d행" % m["행"] if m.get("행") else "")
+                                                                                 for m in x["미배분"])
+                                                         if x.get("미배분") else "")
                                       for x in 어긋난[:6])))
+    # 미배분(2026-12-04): 못 닫은 소계 차이와 같은 금액의 태그. 행에 넣지 않았다. 어느 줄인지 원문으로 정한 뒤 행을 고친다
+    미배분 = [{"열": x["열"], "소계": x["소계"], "차": x["차"], **m} for x in 어긋난 for m in (x.get("미배분") or [])]
+    if any(x.get("미배분") == [] for x in 어긋난):
+        주의.append("**못 닫은 소계 차이 가운데 같은 금액의 태그도 없는 곳이 있습니다**: %s. 여러 줄의 합이거나 회사 확장 태그(companyfacts 에 "
+                   "없음)이거나, 차이가 원문 표시 단위 한 자리면 원문 자체의 반올림입니다. 원문 재무상태표로 줄을 세십시오"
+                   % " · ".join("%s열 %s 차 %s" % (x["열"], x["소계"], format(int(x["차"]), ","))
+                                for x in 어긋난 if x.get("미배분") == []))
 
     # ── **자본총계의 뜻** ───────────────────────────────────────────
     if 원천.get("56") and any(x is not None for x in 원천["56"]):
@@ -941,8 +1028,8 @@ def 조립(cf, 기준일들, 흐름기간들):
     # ── 태그 끊김 감지 — 열0·1은 있는데 최신 열만 빈 잔액 행(실측: T 45행 →
     # 부채 134.6B 누락으로 순현금 착시 · CVX 7·45행). 값을 메우지 않고 알린다.
     for 행 in (7, 37, 38, 45, 46, 55, 56):
-        벌 = 원천.get(str(행)) or [None, None, None]
-        if 벌[0] is not None and 벌[1] is not None and 벌[2] is None:
+        벌 = 원천.get(str(행)) or [None] * n
+        if n >= 3 and 벌[-3] is not None and 벌[-2] is not None and 벌[-1] is None:
             주의.append(
                 "**%d행 %s — 최신 열만 비었습니다(태그 끊김 의심).** 회사가 태그를 "
                 "갈아탄 자리일 수 있습니다(실측: T 의 장기부채가 "
@@ -952,13 +1039,13 @@ def 조립(cf, 기준일들, 흐름기간들):
     # ── 상각 태그 병존 경고 — 채택값의 2배가 넘는 다른 후보가 있으면 알린다
     # (실측: MCD 가 DepreciationDepletionAndAmortization 457 을 채택했는데 전체는
     #  DepreciationAndAmortization 2,199 — 상각이 1/5 로 잡힐 뻔).
-    _상77 = 원천.get("77") or [None, None, None]
-    _채택77 = _상77[1]                     # 연간 열끼리 비교(반기와 섞으면 오발)
+    _상77 = 원천.get("77") or [None] * n
+    _채택77 = _상77[n - 2]                 # 연간 열끼리 비교(반기와 섞으면 오발): 기준일 앞 열
     if _채택77:
         for _t in ("DepreciationDepletionAndAmortization",
                    "DepreciationAmortizationAndAccretionNet",
                    "DepreciationAndAmortization", "Depreciation"):
-            _v, _ = _고르기(us, (_t,), 흐름뽑기(*흐름기간들[1]), 통화)
+            _v, _ = _고르기(us, (_t,), 흐름뽑기(*흐름기간들[n - 2]), 통화)
             if _v and _채택77 and _v > _채택77 * 2:
                 주의.append(
                     "**77행 상각 — 채택값(%s)의 2배가 넘는 다른 태그가 있습니다** "
@@ -978,7 +1065,7 @@ def 조립(cf, 기준일들, 흐름기간들):
             "못찾은이름": {str(r): 행이름.get(r, "?") for r in 못찾음},
             "빈필수": 빈필수,
             "빈필수이름": {str(r): 행이름.get(r, "?") for r in 빈필수},
-            "주의": 주의, "통화": 통화, "소계대조": 소계대조,
+            "주의": 주의, "통화": 통화, "소계대조": 소계대조, "미배분": 미배분,
             "잔액일": 기준일들, "흐름기간": 흐름기간들}
 
 
@@ -1037,10 +1124,16 @@ def _결산일평가(기준일, 결산월, 근접=10):
     return _기간축().결산일평가(기준일, 결산월, 근접)
 
 
-def _직전(기준일, 결산월, 반기):
-    """실적 3열의 날짜를 만든다 — 직전 두 사업연도 + 기준일까지의 누계 기간.
+def _직전(기준일, 결산월, 반기, 해수=None):
+    """실적 열의 날짜를 만든다: 직전 사업연도들 + 기준일까지의 누계 기간.
 
-    **재무기준일이 회계연도 말이면 결산일 평가 꼴**(2026-11-05 U-01) — 반기 · 잔여 열이 없고 실적 세 열이 모두 연간이다:
+    **열 수**(2026-12-04 미국시험 1회: `--해수` 를 무시하고 회계연도 2개만 줘서 템플릿 기본 실적연도수 3 의 FY2023A 열이 비었다).
+    `해수` 는 가정 `기간.실적연도수`(기간 축의 FY실적 열 수)다. 분기 말이면 FY 열 `해수` 개 + 누계 열 하나, 회계연도 말이면 FY 열
+    `해수` 개(마지막이 기준일)다: 기간 축의 실적 열과 같은 수다. 비우면 종전 그대로(분기 말 FY 둘 + 누계 · 회계연도 말 FY 셋).
+    셋째 해부터의 잔액은 companyfacts 에 실린 그 전 해 10-K 의 값이다(10-K 재무상태표는 두 해, 손익은 세 해를 싣는다: 잔액뽑기는 같은 날
+    값 가운데 늦게 접수된 것을 쓰므로 다음 해 10-K 의 전기 비교값이 있으면 그것이다).
+
+    **재무기준일이 회계연도 말이면 결산일 평가 꼴**(2026-11-05 U-01): 반기 · 잔여 열이 없고 실적 열이 모두 연간이다:
     잔액 [FY−2 · FY−1 · 기준일] · 흐름 [FY−2 · FY−1 · FY 연간]. 옛 판은 이때도 [FY−1 · FY · 기준일] 로 세워 셋째 흐름 기간이
     (FY 말 다음 날 ~ FY 말) 빈 기간이 되고 잔액 열이 겹쳤다(FY 가 두 번 · FY−2 빠짐). 회계연도 말은 ±10일로 본다 —
     52/53주 회계연도의 끝날(예: 9월 결산의 9-26 · 12월 결산의 다음 해 1-2)도 결산일이다.
@@ -1050,18 +1143,17 @@ def _직전(기준일, 결산월, 반기):
     말일 = {1: 31, 3: 31, 5: 31, 7: 31, 8: 31, 10: 31, 12: 31,
            4: 30, 6: 30, 9: 30, 11: 30, 2: 28}[결산월]
     FY = lambda y: "%04d-%02d-%02d" % (y, 결산월, 말일)
+    시 = lambda y: (datetime.date(y, 결산월, 말일) + datetime.timedelta(days=1)).isoformat()
     결 = _결산일평가(기준일, 결산월)
     if 결 is not None:
-        시0 = lambda y: (datetime.date(y, 결산월, 말일) + datetime.timedelta(days=1)).isoformat()
-        return ([FY(결 - 2), FY(결 - 1), 기준일],
-                [(시0(결 - 3), FY(결 - 2)), (시0(결 - 2), FY(결 - 1)), (시0(결 - 1), 기준일)])
-    잔액 = [FY(끝해 - 1), FY(끝해), 기준일]
-    시 = lambda y: (datetime.date(y, 결산월, 말일) +
-                   datetime.timedelta(days=1)).isoformat()
-    흐름 = [(시(끝해 - 2), FY(끝해 - 1)), (시(끝해 - 1), FY(끝해)),
-          (시(끝해), 기준일)]
-    if not 반기:
-        흐름[2] = (시(끝해), 기준일)
+        k = max(2, int(해수)) if 해수 else 3                       # FY 열 수(마지막이 기준일)
+        해들 = list(range(결 - k + 1, 결))
+        return ([FY(y) for y in 해들] + [기준일],
+                [(시(y - 1), FY(y)) for y in 해들] + [(시(결 - 1), 기준일)])
+    k = max(2, int(해수)) if 해수 else 2                           # FY 열 수(그 뒤에 누계 열 하나)
+    해들 = list(range(끝해 - k + 1, 끝해 + 1))
+    잔액 = [FY(y) for y in 해들] + [기준일]
+    흐름 = [(시(y - 1), FY(y)) for y in 해들] + [(시(끝해), 기준일)]
     return 잔액, 흐름
 
 
@@ -1076,6 +1168,9 @@ def main():
                     help="비우면 companyfacts 에서 감지한다")
     ap.add_argument("--반기", action="store_true",
                     help="셋째 열이 기준일까지의 누계 기간이면(기본 동작)")
+    ap.add_argument("--해수", type=int, default=None,
+                    help="실적 회계연도 열의 수(가정 기간.실적연도수 · 2~5). 비우면 --가정 의 기간.실적연도수, 그것도 없으면 종전 꼴"
+                         "(분기 말 FY 둘 + 누계 · 회계연도 말 FY 셋). 셋째 해부터의 재무상태는 그 전 해 10-K 값(companyfacts)이다")
     ap.add_argument("--입력", default=os.path.join(RAW, "companyfacts.json"))
     ap.add_argument("--출력", default=os.path.join(RAW, "원천_조립.json"),
                     help="산출 경로(기본: _raw/원천_조립.json)")
@@ -1107,10 +1202,16 @@ def main():
     어긋 = _기간축().결산월어긋남(a.기준일, 결산월)
     if 어긋:
         sys.exit("결산월 오류 — %s" % 어긋)
-    잔액일, 흐름기간 = _직전(a.기준일, 결산월, True)
+    해수 = a.해수
+    if not 해수 and a.가정 and os.path.exists(a.가정):
+        try:
+            해수 = int(((json.load(io.open(a.가정, encoding="utf-8")).get("기간") or {}).get("실적연도수")) or 0) or None
+        except Exception:                                    # noqa: BLE001: 못 읽으면 종전 꼴
+            해수 = None
+    잔액일, 흐름기간 = _직전(a.기준일, 결산월, True, 해수)
     결산일 = _결산일평가(a.기준일, 결산월) is not None
     if 결산일:
-        print("재무기준일 %s 이 회계연도 말입니다 — 결산일 평가 꼴(실적 세 열 연간 · 반기 · 잔여 열 없음)" % a.기준일)
+        print("재무기준일 %s 이 회계연도 말입니다: 결산일 평가 꼴(실적 %d열 연간 · 반기 · 잔여 열 없음)" % (a.기준일, len(잔액일)))
     out = 조립(cf, 잔액일, 흐름기간)
     out["결산일평가"] = 결산일
     # **기준일이 회사의 분기 종료일인가 — 태그 경보보다 먼저 본다** (2026-10-16, S1 리뷰).
@@ -1137,7 +1238,7 @@ def main():
     print()
     for 행 in sorted((int(k) for k in out["원천"]), key=int):
         셋 = out["원천"][str(행)]
-        print("%3d %-22s %16s %16s %16s  %s"
+        print(("%3d %-22s " + " ".join(["%16s"] * len(셋)) + "  %s")
               % (행, 행이름.get(행, ""),
                  *["{:,.0f}".format(v) if v is not None else "—" for v in 셋],
                  " · ".join(out["태그"][str(행)]) or "**못 찾음**"))
