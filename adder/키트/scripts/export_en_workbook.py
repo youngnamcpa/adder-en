@@ -1,12 +1,27 @@
 # -*- coding: utf-8 -*-
-"""Convert an ADDER DCF workbook (.xlsx) into a 100% American English 17-sheet workbook (v1.2.1)."""
+"""Convert an ADDER DCF workbook (.xlsx) into an American English workbook, then check the result.
+
+The check (`self_check`) runs after every export and its verdict is the exit code (0 pass, 1 fail, 2 could not
+recalculate):
+  * Korean left in text or formula cells that the kit wrote (must be 0). Cells that carry the author's own
+    Korean text from the assumptions file, unfilled template guidance, or titles quoted from a Korean filing are
+    listed by address instead.
+  * Korean in sheet names, defined names, comments, data validation and custom properties (must be 0).
+  * Hyperlinks, formulas and defined names that name a sheet the workbook does not have (must be 0).
+  * Both workbooks recalculated (LibreOffice, or Excel on Windows): every number, boolean, error and blank must
+    match, 15. Checks included.
+Formula string constants and the text cells they read are translated together (`Translator`), so `LEFT(x,n)`
+lengths, `LEFT(x,{n1,n2})={"a","b"}` arrays and `SEARCH("text",…)` keep working."""
 from __future__ import annotations
 import argparse
 import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 import openpyxl
 
@@ -14,8 +29,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLE_PATH = os.path.join(HERE, "en_workbook_bundle.json")
 
 KO_RE = re.compile(r"[가-힣「」『』]")
+# Kit file names and command flags are Korean identifiers in both editions (`스크립트/회차실행.py --종가`): they are
+# names a reader types, not prose. The self-check does not count them as Korean text.
+IDENT_RE = re.compile(r"(?:[\w가-힣./-]*[가-힣][\w가-힣./-]*\.(?:py|json|md|txt|xlsx)\b|스크립트/|--[가-힣][\w가-힣]*)")
 ROMAN_RE = re.compile(r"^([IVXLCDM]+)\.\s+(.+)$")
-LEFT_RE = re.compile(r'LEFT\(([^()]*(?:\([^()]*\)[^()]*)*),(\d+)\)(\s*(?:<>|=)\s*)"([^"]*)"')
 
 VAR_CODE_MAP = {
     "매출채권비율": "receivables days",
@@ -98,7 +115,7 @@ STRUCTURED_REGEXES = [
     (re.compile(r"^영구성장률 상한\(무위험이자율\s*([\d.]+%)\)\s*초과\s*[—:-]\s*지금 현금흐름이 정상 상태가 아니다$"),
      r"Exceeds terminal growth cap (Rf \1): current cash flow is not steady-state"),
     (re.compile(r"^(.+?)\s*[·;]\s*결합 몫\s*([\d.]+%)$"),
-     lambda m: f"{m.group(1).replace('영구기간 ROIC(2)', 'Terminal ROIC (RONIC)').replace('영구기간 ROIC', 'Terminal ROIC').strip()}; joint share {m.group(2)}"),
+     lambda m: f"{_TR(m.group(1).replace('영구기간 ROIC(2)', 'Terminal ROIC (RONIC)').replace('영구기간 ROIC', 'Terminal ROIC').strip())}; joint share {m.group(2)}"),
     (re.compile(r"^(\d+)판\(실패\s*(\d+)\)\s*[·;]\s*주효과 R²\s*([\d.]+%)\s*[·;]\s*상호작용\s*[·;]\s*비선형 몫\s*([\d.]+%)$"),
      r"\1 runs (\2 failed); main-effect R² \3; interaction & nonlinear share \4"),
     (re.compile(r"^기준 주당가치\s*(-?[\d,.]+)\s*[—:-]\s*판 가운데\s*(\d+%)\s*자리\s*[·;]\s*종가\s*(-?[\d,.]+)\s*[—:-]\s*(\d+%)\s*자리$"),
@@ -237,6 +254,98 @@ STRUCTURED_REGEXES = [
      r"Not verifiable: no functional D&A allocation footnote; D&A stripped pro rata to functional cost (\1 share \2)"),
     (re.compile(r"^확인 불가\s*[—:-]\s*직원 수\s*(\d+)해.*$"),
      r"Not verifiable: only \1 yr(s) of headcount disclosures; range derived from historical median revenue growth x headcount elasticity [0, 1]"),
+]
+
+
+GRADE_EN = {"추정": "estimated", "유추": "inferred", "실측": "measured", "명문": "explicit"}
+NWC_EXTRA = {"재고회전기준": "inventory turnover basis:", "매입채무회전기준": "payables turnover basis:",
+             "기타 사용": "other: used", "기타 미사용": "other: not used"}
+
+
+def _tr_extra(x: str) -> str:
+    x = x.strip()
+    for ko, en in NWC_EXTRA.items():
+        if x.startswith(ko):
+            rest = x[len(ko):].strip()
+            return (en + (" " + _TR(rest) if rest else "")).strip()
+    return _TR(x)
+
+
+def _TR(x: str) -> str:
+    """translate_text with the bundle, for regex callbacks (set by convert_workbook)."""
+    return translate_text(x, _CURRENT_B) if _CURRENT_B else x
+
+
+_CURRENT_B: dict = {}
+
+STRUCTURED_REGEXES += [
+    # Sheet 14
+    (re.compile(r"^가감 %p:\s*(.+)$"), r"Shift (pp): \1"),
+    (re.compile(r"^비관\s+(\S+)\s*~\s*낙관\s+(\S+?)\((A-\d+)\)$"), r"Bear \1 to Bull \2 (\3)"),
+    (re.compile(r"^판단 칸\((.+?)\s*[·;]\s*근거\s*(추정|유추|실측|명문)\)$"),
+     lambda m: f"Judgment cell ({NODE_KEY_MAP.get(m.group(1), _TR(m.group(1)))}; evidence {GRADE_EN[m.group(2)]})"),
+    (re.compile(r"^(.+?)\(뒤의 시나리오 손잡이\((.+)\)가 이 손잡이가 민 줄\s*(\d+)\s*을 보간 값으로 덮어쓴다\(분포를 움직이지 않는다\)\.\s*결합에서 뺐다,\s*홀로\s*([\d.]+%)\)$"),
+     lambda m: (f"{_TR(m.group(1))} (a later scenario driver ({_TR(m.group(2))}) overwrites line {m.group(3)} that this "
+                f"driver moves with interpolated values, so the distribution does not move; left out of the joint run, alone {m.group(4)})")),
+    # Sheet 17 judgment / tool basis strings
+    (re.compile(r"^\[판단\]\s*매출구분판정에 이 구분의 대응(?:\([^)]*\))?이 없다,\s*가정 구조를 옮겼다(?:\(.*\))?$"),
+     r"[Judgment] The segment revenue verdict has no entry for this segment; model structure carried over"),
+    (re.compile(r"^\[도구\]\s*가정 구조,\s*영구가치 규칙\s*[·;]\s*안정성장 넷\(([^)]*)\)이 값을 본다$"),
+     r"[Tool] Model structure: terminal value rule; four stable-growth checks (\1) read the value"),
+    (re.compile(r"^확인 불가,\s*종업원급여 총액 미공시,.*$"),
+     r"Not verifiable: total employee compensation not disclosed; look for evidence in the 10-K Human Capital section, the proxy (DEF 14A) CEO pay ratio median employee pay, and peer pay levels"),
+    (re.compile(r"^(?:유형 몫 상각|가정 원천|\d[\d,.]*\(감가상각).*?÷\s*\(?기초.*?[.—,]\s*(FY\S+\s+[\d.]+%)\s*[,—]\s*156\s*은 관측 상각률을 넣는다.*$"),
+     r"Observed PP&E depreciation ÷ opening net PP&E (\1); A-156 uses observed depreciation rate"),
+    (re.compile(r"^실적 범위\s*(A-\d+)((?:\s*[·;]\s*.+)*)$"),
+     lambda m: "Reported range " + m.group(1) + "".join("; " + _tr_extra(x) for x in re.split(r"\s*[·;]\s*", m.group(2)) if x.strip())),
+    (re.compile(r"^(A-\d+)\s*안\((.+)\)$"), lambda m: f"Within {m.group(1)} ({_tr_extra(m.group(2))})"),
+    # Sheet 13 notes that kit tools write into the assumptions file (공시채움.py, 사이자본거래.py, 회차실행.py)
+    (re.compile(r"^\[공시\]\s*(.+?):\s*\(F, T\] 공시 목록\s*(\S+)\s*~\s*(\S+)\s*[·;]\s*(.+)$"),
+     lambda m: f"[Filing] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: (F, T] filings {m.group(2)} to {m.group(3)}; "
+               + "; ".join(x.strip() for x in re.split(r"\s*[·;]\s*", m.group(4)))),
+    (re.compile(r"^\[공시\]\s*손익계산서 매출액\(13번\s*(\d+)\)\s*[·;]\s*(.+)$"),
+     r"[Filing] Income statement revenue (sheet 13 line \1); \2"),
+    (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\(시세 파일 대조 없음\(조회처\s*[·;]\s*조회일을 근거 첫 칸에 더한다\)\)\s*[·;]\s*(.+)$"),
+     r"[Observed] Closing price on the valuation date \1 (not matched to a price file; add the source and the date to the first evidence cell); \2"),
+    (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\((.+?)\)\s*[·;]\s*(.+)$"),
+     lambda m: f"[Observed] Closing price on the valuation date {m.group(1)} ({_TR(m.group(2))}); {m.group(3)}"),
+    (re.compile(r"^도구 채움\s*[·;]\s*\(F, T\] 공시 목록에 해당 사건 없음$"),
+     r"Auto-populated; no matching event in the (F, T] filings"),
+    (re.compile(r"^도구 채움\s*[·;]\s*(--\S+) 인자를 13번\s*(\d+)\s*(\S+) 열에 옮김$"),
+     r"Auto-populated; \1 argument copied to sheet 13 line \2, column \3"),
+    (re.compile(r"^도구 채움\s*[·;]\s*매출 구분이 상위 하나\((.+)\)라 구분 1 매출 = 손익 매출\(합류 .매출이 한 줄.\)$"),
+     r"Auto-populated; one top-level segment (\1), so segment 1 revenue = income statement revenue (merge verdict: single revenue line)"),
+    (re.compile(r"^도구 채움\s*[·;]\s*(.+)$"), lambda m: "Auto-populated; " + _TR(m.group(1))),
+    # Korean-company paths (KOFIA yields, DART share counts) and joint-sensitivity notes
+    (re.compile(r"^\[공시\]\s*금융투자협회 국고채\s*(\d+)(?:년|해)\s*\(([^)]*\.py)\)\s*([\d.]+%)$"),
+     r"[Filing] KOFIA \1-yr Korea Treasury Bond yield (\2) \3"),
+    (re.compile(r"^\[공시\]\s*금융투자협회 시가평가수익률 무보증 공모\s*(\S+)\s*(\d+)(?:년|해)\s*([\d.]+%)\(([^)]*\.py)\)\.\s*회사채 신용등급\s*(\S+?)(\(.*\))?$"),
+     lambda m: f"[Filing] KOFIA mark-to-market yield, unsecured public bonds rated {m.group(1)}, {m.group(2)}-yr {m.group(3)} ({m.group(4)}). Corporate bond rating {m.group(5)}" + (f" {m.group(6)}" if m.group(6) else "")),
+    (re.compile(r"^\[공시\]\s*(발행주식총수|자기주식수)\((보통주|우선주)\)\s*([\d,]+)\((.+)\)\s*[·;]\s*(\S+\.py)$"),
+     lambda m: f"[Filing] {'Total shares issued' if m.group(1) == '발행주식총수' else 'Treasury shares'} ({'common' if m.group(2) == '보통주' else 'preferred'}) {m.group(3)} ({m.group(4)}); {m.group(5)}"),
+    (re.compile(r"^도구 채움\s*[·;]\s*주식의 총수 현황 표\s*[·;]\s*단위 주\(환산배율로 나누지 않음\)$"),
+     r"Auto-populated; share count table; unit: shares (not divided by the conversion factor)"),
+    (re.compile(r"^(A-\d+)\s*\((B\d+) 축\s*「(.+)」\)\s*[·;]\s*결합 몫\s*([\d.]+%)\s*\((.+?)\s*함께\)$"),
+     lambda m: f'{m.group(1)} (axis {m.group(2)} "{m.group(3)}"); joint share {m.group(4)} (moved together: {", ".join(re.split(r"[ ·;]+", m.group(5).strip()))})'),
+    (re.compile(r"^(-?[\d.]+%)\s*~\s*(-?[\d.]+%)\s*\(적용 값 밖\)$"), r"\1 to \2 (applied value outside)"),
+    (re.compile(r"^(\S+)\s*이연법인세자산\s*([\d,.]+)\s*÷\s*납부 평균\s*([\d,.]+)\s*=\s*([\d.]+)(?:년|해)\(±(\d+%)\).*$", re.S),
+     r"\1 deferred tax assets \2 ÷ avg. cash tax paid \3 = \4 yrs (±\5): DTA depletion pace for tax convergence"),
+    (re.compile(r"^(\d+)번\s*(\d+(?:\s*[·;]\s*\d+)*)\((.+)\)$"),
+     lambda m: "Sheet %s lines %s (%s)" % (m.group(1), ", ".join(re.split(r"\s*[·;]\s*", m.group(2))), _TR(m.group(3)))),
+]
+
+INTERIM_ITEMS = {
+    "배당 지급 현금": "Dividends paid in cash",
+    "자기주식 취득 현금": "Cash paid for share repurchases",
+    "주식 발행 · 전환 · 행사 · 자기주식 처분 유입 현금": "Cash received from share issues, conversions, exercises and treasury share sales",
+    "주식수 감소(자기주식 취득)": "Decrease in shares (repurchases)",
+    "주식수 증가(발행 · 전환 · 행사 · 자기주식 처분)": "Increase in shares (issues, conversions, exercises, treasury share sales)",
+}
+
+# The kit's generated text dropped the em-dash separator (`A — B` became `A, B`); accept both in the patterns above.
+STRUCTURED_REGEXES = [
+    (re.compile(rx.pattern.replace(r"\s*[—:-]\s*", r"\s*(?:[—:-]|,)\s*"), rx.flags), rep)
+    for rx, rep in STRUCTURED_REGEXES
 ]
 
 
@@ -404,6 +513,11 @@ DYNAMIC_SUBS = [
     ("구조.한시적현금흐름", "structure.temp_cf"),
     ("구조.영구가치", "structure.terminal"),
     ("라인[]", "lines[]"),
+    ("(미분리)", "(combined)"),
+    (".성과급", ".bonus"),
+    ("판매량산정 능력", "volume method: capacity"),
+    ("판매단가 증가율", "unit price growth rate"),
+    ("기타 순운전자본", "other NWC"),
     (" 꼴", " form"),
     ("해당 없음", "N/A"),
     ("보정 없음", "uncalibrated"),
@@ -475,44 +589,99 @@ DYNAMIC_SUBS = [
 ]
 
 
-def _kit_labels(bundle: dict) -> dict:
-    """Whole-cell English labels that the kit's generator ships in `templates/en/` (`시트라벨.json` 글 and the
-    0. Summary frame in `요약시트.json`). Used only after the bundle's own maps, so bundle translations win.
-    Labels that formulas compare against (식글 · 식글그대로) and engine enum values are left out, except the
-    display-only "why off" reasons of 15. Checks."""
+def _kit_tables(bundle: dict) -> tuple:
+    """Whole-cell English labels and label rules that the kit's generator ships in `templates/en/`.
+
+    labels  {Korean text: English text} from `시트라벨.json` (글, which includes 식글), the 붓기 block (글, 고정말, 단위)
+            and the 0. Summary frame of `요약시트.json`. Used only after the bundle's own maps, so bundle translations win.
+            Formula string constants are translated with the same table (see `Translator.const`), so a label that a
+            formula compares against changes on both sides together.
+    rules   {번호이름, 머리꼴, 꼬리꼴}: the generator's own rules for numbered names and shared heads/tails
+            (`생성기/배치_납품.라벨옮기기`)."""
     tdir = os.path.join(os.path.dirname(HERE), "templates")
-    out: dict = {}
+    labels: dict = {}
+    rules = {"번호이름": {}, "머리꼴": [], "꼬리꼴": []}
     try:
         with io.open(os.path.join(tdir, "en", "시트라벨.json"), encoding="utf-8") as f:
             lab = json.load(f)
-        skip = set(lab.get("식글") or {}) | set(lab.get("식글그대로") or {})
-        out.update({k: v for k, v in (lab.get("글") or {}).items() if k not in skip})
-        # 15. Checks "why off" reasons (`꺼짐: …`) are display-only formula results; no formula compares against them
-        out.update({k: v for k, v in (lab.get("식글") or {}).items() if k.startswith("꺼짐")})
+        labels.update(lab.get("글") or {})
+        labels.update(lab.get("식글") or {})
+        pour = lab.get("붓기") or {}
+        for key in ("글", "고정말", "단위"):
+            for k, v in (pour.get(key) or {}).items():
+                labels.setdefault(k, v)
+        rules["번호이름"] = dict(lab.get("번호이름") or {})
+        rules["머리꼴"] = [list(x) for x in (lab.get("머리꼴") or [])] + [list(x) for x in (pour.get("머리꼴") or [])]
+        rules["꼬리꼴"] = [list(x) for x in (lab.get("꼬리꼴") or [])] + [list(x) for x in (pour.get("꼬리꼴") or [])]
     except (OSError, ValueError):
         pass
     try:
         with io.open(os.path.join(tdir, "ko", "요약시트.json"), encoding="utf-8") as f:
-            ko = json.load(f).get("틀") or {}
+            ko_doc = json.load(f)
         with io.open(os.path.join(tdir, "en", "요약시트.json"), encoding="utf-8") as f:
-            en = json.load(f).get("틀") or {}
+            en_doc = json.load(f)
+        ko, en = ko_doc.get("틀") or {}, en_doc.get("틀") or {}
         for rid, cols in ko.items():
             for col, txt in (cols or {}).items():
                 tr = (en.get(rid) or {}).get(col)
                 if isinstance(txt, str) and isinstance(tr, str) and txt != tr:
-                    out.setdefault(txt, tr)
+                    labels.setdefault(txt, tr)
+        for k, v in (ko_doc.get("글") or {}).items():
+            tr = (en_doc.get("글") or {}).get(k)
+            if isinstance(v, str) and isinstance(tr, str):
+                labels.setdefault(v, tr)
     except (OSError, ValueError):
         pass
-    for k in list(out):
-        if k in bundle.get("values", {}) or not KO_RE.search(k):
-            del out[k]
-    return out
+    for k in list(labels):
+        if k in bundle.get("values", {}) or not KO_RE.search(k) or not isinstance(labels[k], str) or KO_RE.search(labels[k]):
+            del labels[k]
+    return labels, rules
+
+
+def _label_rules(rules: dict, s: str, tr):
+    """The generator's rules (번호이름 · 머리꼴 · 꼬리꼴). `tr` translates the remainder. None if no rule fits."""
+    for ko, en in (rules.get("번호이름") or {}).items():
+        m = re.match(r"^%s (\d+)$" % re.escape(ko), s)
+        if m:
+            return "%s %s" % (en, m.group(1))
+    for ko, en in rules.get("머리꼴") or ():
+        if s.startswith(ko) and len(s) > len(ko):
+            return en + tr(s[len(ko):])
+    for ko, en in sorted(rules.get("꼬리꼴") or (), key=lambda x: -len(x[0])):
+        if s.endswith(ko) and len(s) > len(ko):
+            return tr(s[: -len(ko)]) + en
+    return None
+
+
+def _norm_key(s: str) -> str:
+    """A label with punctuation and joiners taken out. The kit rewrites separators between releases
+    (`A — B` to `A, B`, `X → Y` to `X에서 Y까지`); the words stay. Used only when no exact entry fits."""
+    s = re.sub(r"에서\s*(\S+?)까지", r"\1", s)
+    return re.sub(r"[^0-9A-Za-z가-힣%]+", "", s)
+
+
+def _norm_index(*maps) -> dict:
+    """{normalized Korean label: English} over the given maps, keeping only keys that normalize uniquely."""
+    seen: dict = {}
+    for m in maps:
+        for k, v in m.items():
+            if not isinstance(k, str) or not isinstance(v, str) or not KO_RE.search(k):
+                continue
+            n = _norm_key(k)
+            if len(n) < 4:
+                continue
+            if n in seen and seen[n] != v:
+                seen[n] = None
+            else:
+                seen.setdefault(n, v)
+    return {k: v for k, v in seen.items() if v is not None}
 
 
 def load_bundle():
     with io.open(BUNDLE_PATH, encoding="utf-8") as f:
         B = json.load(f)
-    B["kit_labels"] = _kit_labels(B)
+    B["kit_labels"], B["kit_rules"] = _kit_tables(B)
+    B["norm_index"] = _norm_index(B["cells"], B["kit_labels"])
     return B
 
 
@@ -549,10 +718,25 @@ def translate_text(s: str, B: dict) -> str:
         return B["cells"][s]
     if s in B.get("kit_labels", {}):
         return B["kit_labels"][s]
+    if s in B["sheets"]:
+        return B["sheets"][s]
+    if s in B.get("summary_pairs", {}):
+        return B["summary_pairs"][s]
 
     m = ROMAN_RE.match(s)
     if m and m.group(2) in B["section_titles"]:
         return f"{m.group(1)}. {B['section_titles'][m.group(2)]}"
+    if m:
+        rest = translate_text(m.group(2), B)
+        if not KO_RE.search(rest):
+            return f"{m.group(1)}. {rest}"
+
+    ruled = _label_rules(B.get("kit_rules") or {}, s, lambda x: translate_text(x, B))
+    if ruled is not None and not KO_RE.search(ruled):
+        return ruled
+    hit = B.get("norm_index", {}).get(_norm_key(s))
+    if hit is not None:
+        return hit
 
     # Sheet 17 `원가줄N · <Name>` or `<NodeKey> · <Name>` compositional pattern
     m_cl = re.match(r"^원가줄(\d+)\s*[·;]\s*(.+)$", s)
@@ -615,33 +799,268 @@ def replace_sheet_refs(formula: str, sheets_map: dict) -> str:
     return formula
 
 
-def translate_formula(f: str, where: str | None, B: dict, lit_map: dict) -> str:
-    if where and where in B["fx_cells"]:
-        patch = B["fx_cells"][where]
-        if patch["찾기"] in f:
-            f = f.replace(patch["찾기"], patch["바꾸기"])
-    f = replace_sheet_refs(f, B["sheets"])
+STR_RE = re.compile(r'"((?:[^"]|"")*)"')
+REF_RE = re.compile(r"(?:'((?:[^']|'')+)'!)?\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?(?![\w(])")
+SHEET_REF_RE = re.compile(r"'((?:[^']|'')+)'!")
+CMP_RE = re.compile(r'\s*(<>|=)\s*("(?:[^"]|"")*"|\{(?:"(?:[^"]|"")*"\s*[,;]?\s*)+\})')
+SEARCH_FUNCS = ("SEARCH", "FIND", "SEARCHB", "FINDB")
+DV_MESSAGES = {"입력 오류": "Input error", "목록에서 고르십시오: ": "Choose from the list: "}
+CUSTOM_PROP_NAMES = {
+    "DCF_좌표지도_지문": "DCF_coordinate_map_fingerprint",
+    "DCF_부은_워크북": "DCF_filled_workbook",
+}
 
-    def left_fix(m):
-        expr, _n, op, lit = m.group(1), m.group(2), m.group(3), m.group(4)
-        if KO_RE.search(lit) and lit in lit_map:
-            en = lit_map[lit]
-            return f'LEFT({expr},{len(en)}){op}"{en}"'
-        return m.group(0)
 
-    f = LEFT_RE.sub(left_fix, f)
+def _string_mask(f: str) -> list:
+    """True for every character inside a string constant (quotes included)."""
+    mask = [False] * len(f)
+    inq = False
+    i = 0
+    while i < len(f):
+        ch = f[i]
+        if inq:
+            mask[i] = True
+            if ch == '"':
+                if i + 1 < len(f) and f[i + 1] == '"':
+                    mask[i + 1] = True
+                    i += 2
+                    continue
+                inq = False
+        elif ch == '"':
+            inq = True
+            mask[i] = True
+        i += 1
+    return mask
 
-    def lit_sub(m):
-        s = m.group(1)
+
+def _call_args(f: str, mask: list, open_idx: int):
+    """Top-level argument spans of the call whose '(' is at open_idx -> ([(start, end)], close_idx) or (None, None)."""
+    depth = 0
+    a0 = open_idx + 1
+    args = []
+    for i in range(open_idx + 1, len(f)):
+        if mask[i]:
+            continue
+        ch = f[i]
+        if ch in "({":
+            depth += 1
+        elif ch in ")}":
+            if depth == 0 and ch == ")":
+                args.append((a0, i))
+                return args, i
+            depth -= 1
+        elif ch == "," and depth == 0:
+            args.append((a0, i))
+            a0 = i + 1
+    return None, None
+
+
+def _calls(f: str, mask: list, names) -> list:
+    """(name, open_idx) for every call of a function in `names` outside string constants."""
+    out = []
+    for m in re.finditer(r"(?<![A-Za-z0-9_.])(%s)\(" % "|".join(names), f):
+        if not mask[m.start()]:
+            out.append((m.group(1), m.end() - 1))
+    return out
+
+
+def _unq(lit: str) -> str:
+    return lit[1:-1].replace('""', '"')
+
+
+def _q(s: str) -> str:
+    return '"' + s.replace('"', '""') + '"'
+
+
+def _ref_cells(expr: str, own_sheet: str, limit: int = 20000) -> set:
+    """(sheet, coordinate) of every cell an expression refers to (Korean sheet names, as in the source workbook)."""
+    from openpyxl.utils import column_index_from_string, get_column_letter
+    out = set()
+    mask = _string_mask(expr)
+    for m in REF_RE.finditer(expr):
+        if mask[m.start()]:
+            continue
+        sheet = m.group(1).replace("''", "'") if m.group(1) else own_sheet
+        c1, r1 = column_index_from_string(m.group(2)), int(m.group(3))
+        c2, r2 = (column_index_from_string(m.group(4)), int(m.group(5))) if m.group(4) else (c1, r1)
+        if (abs(c2 - c1) + 1) * (abs(r2 - r1) + 1) > limit:
+            continue
+        for c in range(min(c1, c2), max(c1, c2) + 1):
+            for r in range(min(r1, r2), max(r1, r2) + 1):
+                out.add((sheet, f"{get_column_letter(c)}{r}"))
+    return out
+
+
+class Translator:
+    """One translation for every Korean string, shared by text cells and formula string constants.
+
+    A formula that compares a cell against a string constant (`=D35="제외"`, `LEFT(J10,6)="명시적 제외"`,
+    `SEARCH("줄 없음",G10:G18)`) keeps working only if the constant and the cell text change together.
+    `scan()` reads every formula first and records those constants and the cells they read; `cell()` then
+    translates a text cell so that it still equals / starts with / contains the translated constant."""
+
+    def __init__(self, B: dict, author: "AuthorText | None" = None):
+        self.B = B
+        self.author = author
+        self.lit_map = dict(B["values"])
+        self.lit_map.update(B["wildcards"])
+        self.lit_map.update(B["fx_literals"])
+        self.search_map = dict(B.get("search_literals") or {})
+        self.consts: set = set()
+        self.left_at: dict = {}     # (sheet, coord) -> {Korean prefix literal}
+        self.search_at: dict = {}   # (sheet, coord) -> {Korean substring literal}
+        self.notes: list = []
+
+    def const(self, s: str) -> str:
         if not KO_RE.search(s):
-            return m.group(0)
-        if s in lit_map:
-            en = lit_map[s].replace('"', '""')
-            return f'"{en}"'
-        en_dyn = translate_text(s, B).replace('"', '""')
-        return f'"{en_dyn}"'
+            return s
+        if s in self.lit_map:
+            return self.lit_map[s]
+        if s in self.search_map:
+            return self.search_map[s]
+        if s in self.B.get("kit_labels", {}):
+            return self.B["kit_labels"][s]
+        return translate_text(s, self.B)
 
-    return re.sub(r'"((?:[^"]|"")*)"', lit_sub, f)
+    # ── pass 1 ──────────────────────────────────────────────────────────────
+    def scan(self, f: str, own_sheet: str) -> None:
+        if not isinstance(f, str) or not f.startswith("="):
+            return
+        for m in STR_RE.finditer(f):
+            lit = m.group(1).replace('""', '"')
+            if KO_RE.search(lit):
+                self.consts.add(lit)
+        mask = _string_mask(f)
+        for name, op in _calls(f, mask, ("LEFT",)):
+            args, close = _call_args(f, mask, op)
+            if not args or len(args) != 2:
+                continue
+            cm = CMP_RE.match(f, close + 1)
+            if not cm:
+                continue
+            lits = [_unq(x.group(0)) for x in STR_RE.finditer(cm.group(2))]
+            lits = [x for x in lits if KO_RE.search(x)]
+            if lits:
+                for cell in _ref_cells(f[args[0][0]:args[0][1]], own_sheet):
+                    self.left_at.setdefault(cell, set()).update(lits)
+        for name, op in _calls(f, mask, SEARCH_FUNCS):
+            args, close = _call_args(f, mask, op)
+            if not args or len(args) < 2:
+                continue
+            needle = f[args[0][0]:args[0][1]].strip()
+            if not (needle.startswith('"') and needle.endswith('"')):
+                continue
+            lit = _unq(needle)
+            if KO_RE.search(lit):
+                for cell in _ref_cells(f[args[1][0]:args[1][1]], own_sheet):
+                    self.search_at.setdefault(cell, set()).add(lit)
+
+    # ── text cells ──────────────────────────────────────────────────────────
+    def cell(self, sheet: str, coord: str, v: str) -> str:
+        if v in self.consts:
+            return self.const(v)
+        if self.author is not None and self.author.only(v):
+            return v            # the author's own words: a partial word-swap would only garble them
+        out = self._protected(v)
+        for lit in sorted(self.left_at.get((sheet, coord), ()), key=len, reverse=True):
+            if v.startswith(lit):
+                en = self.const(lit)
+                if not out.startswith(en):
+                    rest = v[len(lit):]
+                    rest_en = translate_text(rest.strip(), self.B) if rest.strip() else ""
+                    out = en + ((" " if rest[:1] in "( " else " ") + rest_en if rest_en else "")
+                break
+        for lit in sorted(self.search_at.get((sheet, coord), ()), key=len, reverse=True):
+            en = self.const(lit)
+            had, has = lit.lower() in v.lower(), en.lower() in out.lower()
+            if had and not has:
+                out2 = translate_text(v.replace(lit, en), self.B)
+                out = out2 if en.lower() in out2.lower() else f"{out}; {en}"
+            elif has and not had:
+                self.notes.append(f"{sheet}!{coord}: English text contains the formula's search text {en!r} that the Korean text did not")
+        return out
+
+    def _protected(self, v: str) -> str:
+        """translate_text, with the author's English counterparts put in first (summary manuscript) and the
+        author's other Korean strings (segment and cost-line names) held out of the word-swap."""
+        pairs = self.B.get("summary_pairs") or {}
+        w = v
+        for k in sorted((k for k in pairs if len(k) >= 8 and k in w), key=len, reverse=True):
+            w = w.replace(k, pairs[k])
+        if w != v and not KO_RE.search(w):
+            return w
+        plain = translate_text(w, self.B) if KO_RE.search(w) else w
+        if not KO_RE.search(plain) or self.author is None:
+            return plain
+        held = []
+        for t in self.author.strings:
+            if t in w:
+                w = w.replace(t, "\uE000%d\uE001" % len(held))
+                held.append(t)
+        if not held:
+            return plain
+        out = translate_text(w, self.B) if KO_RE.search(w) else w
+        for i, t in enumerate(held):
+            out = out.replace("\uE000%d\uE001" % i, t)
+        return out if self._kit_korean(out) <= self._kit_korean(plain) else plain
+
+    def _kit_korean(self, text: str) -> int:
+        """Korean characters left once the author's strings, quoted source titles and kit identifiers are taken out."""
+        for t in self.author.strings if self.author is not None else ():
+            if t in text:
+                text = text.replace(t, " ")
+        return len(KO_RE.findall(IDENT_RE.sub("", QUOTE_RE.sub("", text))))
+
+    # ── formulas ────────────────────────────────────────────────────────────
+    def formula(self, f: str, where: str | None = None) -> str:
+        B = self.B
+        if where and where in B["fx_cells"]:
+            patch = B["fx_cells"][where]
+            if patch["찾기"] in f:
+                f = f.replace(patch["찾기"], patch["바꾸기"])
+        f = replace_sheet_refs(f, B["sheets"])
+        f = self._fix_left(f)
+
+        def lit_sub(m):
+            s = m.group(1).replace('""', '"')
+            if not KO_RE.search(s):
+                return m.group(0)
+            return _q(self.const(s))
+
+        return STR_RE.sub(lit_sub, f)
+
+    def _fix_left(self, f: str) -> str:
+        """`LEFT(x,n)="글"` and `LEFT(x,{n1,n2})={"글1","글2"}`: translate the constants and set n to their new lengths."""
+        mask = _string_mask(f)
+        edits = []
+        for name, op in _calls(f, mask, ("LEFT",)):
+            args, close = _call_args(f, mask, op)
+            if not args or len(args) != 2:
+                continue
+            cm = CMP_RE.match(f, close + 1)
+            if not cm:
+                continue
+            lits = [_unq(x.group(0)) for x in STR_RE.finditer(cm.group(2))]
+            if not any(KO_RE.search(x) for x in lits):
+                continue
+            en = [self.const(x) for x in lits]
+            n_raw = f[args[1][0]:args[1][1]].strip()
+            if cm.group(2).startswith("{"):
+                n_new = "{" + ",".join(str(len(x)) for x in en) + "}"
+                rhs = "{" + ",".join(_q(x) for x in en) + "}"
+            else:
+                n_new = str(len(en[0]))
+                rhs = _q(en[0])
+            if re.fullmatch(r'LEN\("(?:[^"]|"")*"\)', n_raw) and not cm.group(2).startswith("{"):
+                continue            # LEFT(x,LEN("글"))="글": both constants are translated alike below
+            if not (re.fullmatch(r"\d+", n_raw) or re.fullmatch(r"\{\s*\d+(\s*[,;]\s*\d+)*\s*\}", n_raw)):
+                self.notes.append(f"LEFT length is not a number ({n_raw[:30]}); left as is")
+                continue
+            edits.append((args[1][0], args[1][1], n_new))
+            edits.append((cm.start(2), cm.end(2), rhs))
+        for a, b, txt in sorted(edits, reverse=True):
+            f = f[:a] + txt + f[b:]
+        return f
 
 
 def scrub_openpyxl_props(wb):
@@ -696,117 +1115,621 @@ def recalc_with_excel(xlsx_path: str) -> bool:
         pythoncom.CoUninitialize()
 
 
-def convert_workbook(src_path: str, dst_path: str, recalc: bool = True) -> dict:
-    B = load_bundle()
-    lit_map = dict(B["values"])
-    lit_map.update(B["wildcards"])
-    lit_map.update(B["fx_literals"])
+KIT_SCRIPTS = os.path.join(os.path.dirname(HERE), "스크립트")
+SKIP_ASSUMPTION_PREFIX = ("가정_예시", "가정_템플릿", "가정_스키마")
 
-    wb = openpyxl.load_workbook(src_path)
-    n_cells = 0
-    n_formulas = 0
 
-    for ws in wb.worksheets:
-        orig_sheet = ws.title
+def _read_json(p):
+    try:
+        with io.open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _kit_root(src_path: str):
+    """The working folder of the run (the one holding `_raw/`): the workbook's folder or its parent (`짓기/`)."""
+    d = os.path.dirname(os.path.abspath(src_path))
+    for cand in (d, os.path.dirname(d)):
+        if os.path.isdir(os.path.join(cand, "_raw")):
+            return cand
+    return None
+
+
+def _assumption_hashes(doc) -> set:
+    if KIT_SCRIPTS not in sys.path:
+        sys.path.insert(0, KIT_SCRIPTS)
+    try:
+        import 가정해시  # noqa: PLC0415
+        return {가정해시.전체(doc), 가정해시.값(doc)}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def find_assumptions(root: str | None, want_hash: str | None = None):
+    """The assumptions file of this run: the one whose hash the Korean summary record carries, else the path
+    the last workbook close wrote, else the only `가정*.json` in the folder. None if it cannot be told."""
+    if not root:
+        return None
+    cands = sorted(
+        os.path.join(root, n) for n in os.listdir(root)
+        if n.endswith(".json") and n.startswith("가정") and not n.startswith(SKIP_ASSUMPTION_PREFIX))
+    if want_hash:
+        for c in cands:
+            doc = _read_json(c)
+            if doc is not None and want_hash in _assumption_hashes(doc):
+                return c
+    close = _read_json(os.path.join(root, "짓기", "워크북마감.json")) or {}
+    p = ((close.get("가정") or {}).get("경로")) if isinstance(close, dict) else None
+    if p and os.path.isfile(p) and os.path.abspath(os.path.dirname(p)) == os.path.abspath(root):
+        return p
+    return cands[0] if len(cands) == 1 else None
+
+
+def _build_en_summary(assumptions: str, root: str):
+    """English summary record built by the kit's own `요약글.py --언어 en` into a temporary file (the run's
+    `_raw/` is not touched). Lines that need an English manuscript (`_raw/요약원고.en.json`) stay out."""
+    script = os.path.join(KIT_SCRIPTS, "요약글.py")
+    if not os.path.isfile(script):
+        return None, "요약글.py not found"
+    tmp = tempfile.mkdtemp(prefix="adder_en_summary_")
+    out = os.path.join(tmp, "요약글.en.json")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    try:
+        r = subprocess.run([sys.executable, "-X", "utf8", script, assumptions, "--언어", "en", "--낼", out],
+                           cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=600, env=env)
+        doc = _read_json(out)
+        if doc is None:
+            return None, "요약글.py --언어 en wrote nothing (exit %s): %s" % (r.returncode, (r.stdout + r.stderr).strip()[-300:])
+        return doc, None
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, "요약글.py --언어 en failed: %s" % e
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summary_en: str | None = None):
+    """{Korean 0. Summary text: English text}, paired line by line (section id, line id) between the Korean
+    summary record the workbook was poured from (`_raw/요약글.json`) and an English record of the same
+    assumptions: `summary_en`, else `_raw/요약글.en.json` when its assumptions hash matches, else one built
+    now with `요약글.py --언어 en`. Returns (pairs, assumptions path, note)."""
+    root = _kit_root(src_path)
+    ko = _read_json(os.path.join(root, "_raw", "요약글.json")) if root else None
+    if not isinstance(ko, dict):
+        return {}, assumptions, "no Korean summary record (_raw/요약글.json) next to the workbook"
+    want = ko.get("가정해시")
+    assumptions = assumptions or find_assumptions(root, want)
+    en, note = None, None
+    if summary_en:
+        en = _read_json(summary_en)
+        note = None if isinstance(en, dict) else "cannot read %s" % summary_en
+    if en is None:
+        disk = _read_json(os.path.join(root, "_raw", "요약글.en.json"))
+        if isinstance(disk, dict) and disk.get("가정해시") == want:
+            en = disk
+    if en is None and assumptions:
+        en, note = _build_en_summary(assumptions, root)
+    if not isinstance(en, dict):
+        return {}, assumptions, note or "no English summary record and no assumptions file to build one"
+    sett = _read_json(os.path.join(KIT_SCRIPTS, "요약시트설정.json")) or {}
+    words_ko = ((_read_json(os.path.join(os.path.dirname(HERE), "templates", "ko", "요약시트.json")) or {}).get("글") or {})
+    words_en = ((_read_json(os.path.join(os.path.dirname(HERE), "templates", "en", "요약시트.json")) or {}).get("글") or {})
+    pairs = {}
+
+    def put(k, e):
+        if isinstance(k, str) and isinstance(e, str) and KO_RE.search(k) and k.strip() and e.strip() and not KO_RE.search(e):
+            pairs.setdefault(k.strip(), e.strip())
+
+    put((ko.get("머리") or {}).get("안내"), (en.get("머리") or {}).get("안내"))
+    en_secs = {g.get("id"): g for g in en.get("구획") or [] if isinstance(g, dict)}
+    for g in ko.get("구획") or []:
+        if not isinstance(g, dict):
+            continue
+        cfg = (sett.get("구획") or {}).get(g.get("id")) or {}
+        en_lines = {d.get("id"): d for d in (en_secs.get(g.get("id")) or {}).get("줄") or [] if isinstance(d, dict)}
+        for d in g.get("줄") or []:
+            if not isinstance(d, dict):
+                continue
+            e = en_lines.get(d.get("id")) or {}
+            val = lambda dd, kk: ("%s" % dd.get(kk)).strip() if dd.get(kk) not in (None, "") else ""  # noqa: E731
+            for key in ("글", "머리", "이름", "지금"):
+                k_txt, e_txt = val(d, key), val(e, key)
+                if k_txt and not e_txt and not KO_RE.search(k_txt):
+                    e_txt = k_txt
+                put(k_txt, e_txt)
+            if val(d, "이름"):              # scenario rows: `<head> · <name>` (붓기 이름잇기)
+                head = d["id"]
+                head_en = B["values"].get(head, head)
+                joint = cfg.get("이름잇기", " · ")
+                e_name = val(e, "이름") or ("" if KO_RE.search(val(d, "이름")) else val(d, "이름"))
+                if e_name:
+                    put(head + joint + val(d, "이름"), head_en + joint + e_name)
+            pre = cfg.get("앞문단") or {}
+            if pre and val(d, "글"):        # signal rows: `지금: …` paragraph, then `바뀌면: <글>`
+                ko_parts = ["%s%s" % (words_ko.get(nm) or "", val(d, k)) for k, nm in pre.items() if val(d, k)]
+                en_parts = ["%s%s" % (words_en.get(nm) or "", val(e, k)) for k, nm in pre.items() if val(e, k)]
+                lead = cfg.get("글앞말") or ""
+                if ko_parts and len(en_parts) == len(ko_parts) and val(e, "글"):
+                    put("\n".join(ko_parts + [(words_ko.get(lead) or "") + val(d, "글")]),
+                        "\n".join(en_parts + [(words_en.get(lead) or "") + val(e, "글")]))
+    _manuscript_pairs(root, put)
+    return pairs, assumptions, note
+
+
+def _manuscript_pairs(root: str | None, put) -> None:
+    """The author's manuscripts `_raw/요약원고.ko.json` and `_raw/요약원고.en.json` (same keys): each Korean string
+    and its English counterpart at the same place. 16. Narrative_and_numbers and 0. Summary carry these texts."""
+    if not root:
+        return
+    ko = _read_json(os.path.join(root, "_raw", "요약원고.ko.json"))
+    en = _read_json(os.path.join(root, "_raw", "요약원고.en.json"))
+
+    def walk(a, b):
+        if isinstance(a, dict) and isinstance(b, dict):
+            for k, v in a.items():
+                if k in b:
+                    walk(v, b[k])
+        elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+            for x, y in zip(a, b):
+                walk(x, y)
+        elif isinstance(a, str) and isinstance(b, str):
+            put(a, b)
+    walk(ko, en)
+
+
+# ── self-check ──────────────────────────────────────────────────────────────
+def _korean_strings(doc) -> set:
+    out = set()
+
+    def walk(x):
+        if isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+        elif isinstance(x, str) and KO_RE.search(x):
+            out.add(x.strip())
+    walk(doc)
+    return out
+
+
+def _template_texts() -> set:
+    """Korean strings in the kit's own assumption templates and examples (guidance the author is meant to replace)."""
+    root = os.path.dirname(HERE)
+    out = set()
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return out
+    for n in names:
+        if n.endswith(".json") and n.startswith(("가정_템플릿", "가정_예시")):
+            out |= _korean_strings(_read_json(os.path.join(root, n)))
+    return out
+
+
+AUTHOR_MIN = 4                # shorter assumptions strings (`기준`, `능력`) are too common to tell the author's words apart
+TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+")
+QUOTE_RE = re.compile(r'"[^"]*"|「[^」]*」|『[^』]*』')
+
+
+def _kit_vocabulary(B: dict) -> list:
+    """Every Korean key the export's own tables know (bundle maps, kit labels, phrase and code tables)."""
+    out = []
+    for key in ("values", "units", "cells", "fx_literals", "section_titles", "kit_labels", "search_literals"):
+        out += [k for k in (B.get(key) or {}) if isinstance(k, str)]
+    for pair in list(B.get("suffix_rules") or []) + list(B.get("prefix_rules") or []):
+        out.append(pair[0])
+    out += [k for k, _ in DYNAMIC_SUBS] + list(NODE_KEY_MAP) + list(VAR_CODE_MAP)
+    return out
+
+
+class AuthorText:
+    """Korean text the author wrote in the assumptions file (scenario stories, evidence notes, names), which the
+    export cannot translate. Left out: strings a kit tool wrote there (`도구 채움 …`, `… · 공시채움.py`), strings the
+    kit's tables translate in full (enum values such as `매출액비율`), and strings shorter than AUTHOR_MIN.
+    Strings also found in the kit's own assumption templates are template guidance the author left in place."""
+
+    def __init__(self, path: str | None, B: dict | None, extra=()):
+        doc = _read_json(path) if path else None
+        self.templates = _template_texts()
+        self.all = _korean_strings(doc)
+        for p in extra:                       # the author's Korean summary manuscript (`_raw/요약원고.ko.json`)
+            self.all |= _korean_strings(_read_json(p))
+        self.exact = set()
+        for t in self.all:
+            if TOOL_TEXT_RE.search(t):
+                continue
+            if B is not None and not KO_RE.search(translate_text(t, B)):
+                continue
+            self.exact.add(t)
+        # kit vocabulary (enum values such as `물가연동`, labels such as `신용스프레드`) is translated, not held out
+        vocab = "\n".join(_kit_vocabulary(B)) if B is not None else ""
+        self.strings = sorted((t for t in self.exact if len(t) >= AUTHOR_MIN and t not in vocab and t not in self.templates),
+                              key=len, reverse=True)
+
+    def only(self, text: str) -> bool:
+        """Every Korean character in `text` belongs to the author's strings (file names and flags aside)."""
+        if not isinstance(text, str) or not KO_RE.search(text):
+            return False
+        if text.strip() in self.exact:
+            return True
+        rest, hit = text, False
+        for t in self.strings:
+            if t in rest:
+                rest, hit = rest.replace(t, " "), True
+        return hit and not KO_RE.search(IDENT_RE.sub("", rest))
+
+    def kind(self, orig, en: str):
+        """'template', 'author', 'quote' or None for a cell whose English text still has Korean."""
+        o = orig.strip() if isinstance(orig, str) else ""
+        if o and o in self.templates and o in self.all:
+            return "template"
+        if self.only(o) or self.only(en):
+            return "author"
+        if not KO_RE.search(IDENT_RE.sub("", QUOTE_RE.sub("", en))):
+            return "quote"
+        return None
+
+
+def _recalc_copy(path: str, tmp: str, tag: str):
+    """A recalculated copy of the workbook -> (path or None, engine or reason)."""
+    import shutil as _sh
+    plain = os.path.join(tmp, f"{tag}.xlsx")
+    wb = openpyxl.load_workbook(path)
+    wb.save(plain)                      # openpyxl drops cached values: every formula is computed afresh
+    if KIT_SCRIPTS not in sys.path:
+        sys.path.insert(0, KIT_SCRIPTS)
+    try:
+        import 리브레재계산 as lo  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        lo = None
+    if lo is not None and lo.찾기():
+        try:
+            out, lotmp = lo.재계산(plain)
+            dst = os.path.join(tmp, f"{tag}.recalc.xlsx")
+            _sh.copy(out, dst)
+            _sh.rmtree(lotmp, ignore_errors=True)
+            return dst, "LibreOffice"
+        except Exception as e:  # noqa: BLE001
+            return None, "LibreOffice failed: %s" % e
+    if recalc_with_excel(plain):
+        return plain, "Excel"
+    return None, "no recalculation engine (LibreOffice or Excel) on this machine"
+
+
+def _cell_state(v):
+    if isinstance(v, bool):
+        return ("b", v)
+    if isinstance(v, (int, float)):
+        return ("n", float(v))
+    if isinstance(v, str) and (v.startswith("#") and v.rstrip("!?0/").upper() in (
+            "#REF", "#NAME", "#VALUE", "#DIV", "#N/A", "#NUM", "#NULL") or v.startswith("Err:")):
+        return ("e", v)
+    if v is None or v == "":
+        return ("0", None)
+    return ("t", None)
+
+
+def _compare_recalc(ko_path: str, en_path: str, limit: int = 40) -> dict:
+    """Cell-by-cell parity of the computed values: numbers, booleans, errors, blanks. Text may differ (language)."""
+    a = openpyxl.load_workbook(ko_path, data_only=True)
+    b = openpyxl.load_workbook(en_path, data_only=True)
+    diffs, n = [], 0
+    checks = None
+    for idx, (wa, wb_) in enumerate(zip(a.worksheets, b.worksheets)):
+        if wb_.title.startswith("15."):
+            checks = wb_.title
+        for row in wa.iter_rows():
+            for c in row:
+                x, y = _cell_state(c.value), _cell_state(wb_[c.coordinate].value)
+                same = x == y
+                if x[0] == "n" and y[0] == "n":
+                    same = abs(x[1] - y[1]) <= 1e-9 * max(1.0, abs(x[1]), abs(y[1]))
+                elif {x[0], y[0]} <= {"t", "0"}:
+                    same = True
+                if not same:
+                    n += 1
+                    if len(diffs) < limit:
+                        diffs.append(f"'{wb_.title}'!{c.coordinate}: Korean {c.value!r} / English {wb_[c.coordinate].value!r}")
+    in_checks = sum(1 for d in diffs if checks and d.startswith(f"'{checks}'!"))
+    return {"cells_differing": n, "shown": diffs, "checks_sheet_cells_differing_shown": in_checks}
+
+
+def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check: bool = True, notes=()) -> dict:
+    """What the user receives, checked after the export:
+    korean_cells    text or formula cells with Korean characters that are not the author's own words (must be 0)
+    kept_author     cells kept in Korean because they carry text the author wrote in the assumptions file (listed)
+    kept_template_guidance  cells that still carry the Korean guidance of the kit's assumption template (listed)
+    kept_quoted_source      cells whose only Korean is quoted from a Korean source document (「…」, a filing title)
+    korean_other    Korean in sheet names, defined names, comments, data validation, custom properties
+    broken_links    hyperlinks, formulas or defined names that name a sheet the workbook does not have
+    recalc          both workbooks recalculated; every computed number, boolean, error and blank must match
+                    (15. Checks included)"""
+    wb = openpyxl.load_workbook(dst_path)
+    src = openpyxl.load_workbook(src_copy)
+    names = set(wb.sheetnames)
+    ko_cells, kept, kept_tpl, kept_quote, other, broken = [], [], [], [], [], []
+    for idx, ws in enumerate(wb.worksheets):
+        sws = src.worksheets[idx] if idx < len(src.worksheets) else None
+        if KO_RE.search(ws.title):
+            other.append(f"sheet name {ws.title!r}")
         for row in ws.iter_rows():
             for c in row:
                 v = c.value
-                if not isinstance(v, str):
+                addr = f"'{ws.title}'!{c.coordinate}"
+                if isinstance(v, str):
+                    if KO_RE.search(IDENT_RE.sub("", v)):
+                        orig = sws[c.coordinate].value if sws is not None else None
+                        kind = None if v.startswith("=") else author.kind(orig, v)
+                        if kind == "template":
+                            kept_tpl.append(addr)
+                        elif kind == "author":
+                            kept.append(addr)
+                        elif kind == "quote":
+                            kept_quote.append(addr)
+                        else:
+                            ko_cells.append(f"{addr}: {v[:90]!r}")
+                    if v.startswith("="):
+                        for m in SHEET_REF_RE.finditer(v):
+                            sh = m.group(1).replace("''", "'")
+                            if sh not in names:
+                                broken.append(f"{addr}: formula refers to missing sheet {sh!r}")
+                if c.hyperlink is not None:
+                    for attr in ("location", "target"):
+                        loc = getattr(c.hyperlink, attr, None) or ""
+                        if attr == "target" and not loc.startswith("#"):
+                            continue
+                        loc = loc.lstrip("#")
+                        if "!" in loc:
+                            sh = loc.split("!")[0].strip("'").replace("''", "'")
+                            if sh not in names:
+                                broken.append(f"{addr}: hyperlink to missing sheet {sh!r}")
+                if c.comment is not None and KO_RE.search(c.comment.text or ""):
+                    other.append(f"{addr}: comment")
+        for dv in (ws.data_validations.dataValidation if ws.data_validations else ()):
+            for attr in ("formula1", "formula2", "prompt", "error", "promptTitle", "errorTitle"):
+                if KO_RE.search(str(getattr(dv, attr, None) or "")):
+                    other.append(f"'{ws.title}'!{dv.sqref}: data validation {attr}")
+    for name, dn in (wb.defined_names.items() if hasattr(wb.defined_names, "items") else []):
+        text = getattr(dn, "attr_text", "") or ""
+        if KO_RE.search(name) or KO_RE.search(text):
+            other.append(f"defined name {name!r}")
+        for m in SHEET_REF_RE.finditer(text):
+            if m.group(1).replace("''", "'") not in names:
+                broken.append(f"defined name {name!r} refers to missing sheet {m.group(1)!r}")
+    try:
+        for p in wb.custom_doc_props.props:
+            if KO_RE.search(p.name or "") or KO_RE.search(str(p.value or "")):
+                other.append(f"custom property {p.name!r}")
+    except AttributeError:
+        pass
+    res = {"korean_cells": ko_cells, "kept_author": kept, "kept_template_guidance": kept_tpl, "kept_quoted_source": kept_quote,
+           "korean_other": other, "broken_links": broken,
+           "notes": list(notes)}
+    if recalc_check:
+        tmp = tempfile.mkdtemp(prefix="adder_en_check_")
+        try:
+            k, how_k = _recalc_copy(src_copy, tmp, "ko")
+            e, how_e = _recalc_copy(dst_path, tmp, "en") if k else (None, how_k)
+            if k and e:
+                cmp_ = _compare_recalc(k, e)
+                res["recalc"] = dict(cmp_, status="same" if cmp_["cells_differing"] == 0 else "different", engine=how_k)
+            else:
+                res["recalc"] = {"status": "skipped", "reason": how_e if k else how_k}
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    else:
+        res["recalc"] = {"status": "skipped", "reason": "not requested"}
+    res["ok"] = not (ko_cells or other or broken) and res["recalc"].get("status") == "same"
+    return res
+
+
+def format_check(res: dict, limit: int = 25) -> list:
+    L = []
+    rc = res.get("recalc") or {}
+    L.append("Self-check: %s" % ("PASS" if res.get("ok") else "FAIL"))
+    L.append("  Korean cells left: %d" % len(res["korean_cells"]))
+    L += ["    " + x for x in res["korean_cells"][:limit]]
+    if len(res["korean_cells"]) > limit:
+        L.append("    ... %d more" % (len(res["korean_cells"]) - limit))
+    if res["kept_author"]:
+        L.append("  Kept in Korean (text the author wrote in the assumptions file): %d cells" % len(res["kept_author"]))
+        L.append("    " + ", ".join(res["kept_author"][:limit]) + (" ..." if len(res["kept_author"]) > limit else ""))
+    if res.get("kept_template_guidance"):
+        g = res["kept_template_guidance"]
+        L.append("  Kept in Korean (assumption-template guidance the author left in place): %d cells" % len(g))
+        L.append("    " + ", ".join(g[:limit]) + (" ..." if len(g) > limit else ""))
+    if res.get("kept_quoted_source"):
+        g = res["kept_quoted_source"]
+        L.append("  Kept in Korean (quoted from a Korean source document): %d cells" % len(g))
+        L.append("    " + ", ".join(g[:limit]) + (" ..." if len(g) > limit else ""))
+    L.append("  Korean elsewhere (names, comments, validation, properties): %d" % len(res["korean_other"]))
+    L += ["    " + x for x in res["korean_other"][:limit]]
+    L.append("  Broken links: %d" % len(res["broken_links"]))
+    L += ["    " + x for x in res["broken_links"][:limit]]
+    if rc.get("status") == "skipped":
+        L.append("  Recalculation parity: not checked (%s)" % rc.get("reason"))
+    else:
+        L.append("  Recalculation parity (%s): %s, %d cells differ" % (rc.get("engine"), rc.get("status"), rc.get("cells_differing", 0)))
+        L += ["    " + x for x in rc.get("shown", [])[:limit]]
+    for n in res.get("notes") or ():
+        L.append("  Note: " + n)
+    return L
+
+
+def _dv_message(val: str, T: "Translator") -> str:
+    """Data validation title and message: `입력 오류` and `목록에서 고르십시오: 가, 나` (items as the list translates them)."""
+    for ko, en in DV_MESSAGES.items():
+        if val == ko:
+            return en
+        if val.startswith(ko) and ko.endswith(": "):
+            return en + ", ".join(T.const(x.strip()) for x in val[len(ko):].split(","))
+    return translate_text(val, T.B)
+
+
+# ── conversion ──────────────────────────────────────────────────────────────
+def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: bool = True,
+                     assumptions: str | None = None, summary_en: str | None = None) -> dict:
+    B = load_bundle()
+    assumptions = os.path.abspath(assumptions) if assumptions else None
+    summary_en = os.path.abspath(summary_en) if summary_en else None
+    tmp = tempfile.mkdtemp(prefix="adder_en_src_")
+    src_copy = os.path.join(tmp, "source_ko.xlsx")
+    shutil.copy2(src_path, src_copy)          # src and dst may be the same file (workbook close converts in place)
+    try:
+        B["summary_pairs"], assumptions, summary_note = summary_pairs(src_path, B, assumptions, summary_en)
+        global _CURRENT_B
+        _CURRENT_B = B
+        root = _kit_root(src_path)
+        author = AuthorText(assumptions, B, [os.path.join(root, "_raw", "요약원고.ko.json")] if root else ())
+        T = Translator(B, author)
+        wb = openpyxl.load_workbook(src_copy)
+
+        # pass 1: every formula, conditional format and validation formula, so text cells and constants move together
+        for ws in wb.worksheets:
+            for row in ws.iter_rows():
+                for c in row:
+                    if isinstance(c.value, str) and c.value.startswith("="):
+                        T.scan(c.value, ws.title)
+            for cf in ws.conditional_formatting:
+                for rule in cf.rules:
+                    for x in rule.formula or ():
+                        T.scan("=" + x, ws.title)
+            if ws.data_validations and ws.data_validations.dataValidation:
+                for dv in ws.data_validations.dataValidation:
+                    for attr in ("formula1", "formula2"):
+                        fval = getattr(dv, attr, None)
+                        if isinstance(fval, str) and not fval.startswith('"'):
+                            T.scan("=" + fval.lstrip("="), ws.title)
+
+        n_cells = n_formulas = 0
+        for ws in wb.worksheets:
+            orig_sheet = ws.title
+            for row in ws.iter_rows():
+                for c in row:
+                    v = c.value
+                    if isinstance(v, str):
+                        if v.startswith("="):
+                            nv = T.formula(v, f"{orig_sheet}!{c.coordinate}")
+                            if nv != v:
+                                c.value = nv
+                                n_formulas += 1
+                        elif KO_RE.search(v):
+                            nv = T.cell(orig_sheet, c.coordinate, v)
+                            if nv != v:
+                                c.value = nv
+                                n_cells += 1
+                    if c.hyperlink is not None:
+                        hl = c.hyperlink
+                        for attr in ("location", "target", "display", "tooltip"):
+                            val = getattr(hl, attr, None)
+                            if isinstance(val, str):
+                                new = replace_sheet_refs(val, B["sheets"])
+                                if attr in ("display", "tooltip") and KO_RE.search(new):
+                                    new = translate_text(new, B)
+                                if new != val:
+                                    setattr(hl, attr, new)
+                    if c.comment is not None and KO_RE.search(c.comment.text or ""):
+                        c.comment.text = translate_text(c.comment.text, B)
+
+            for cf in ws.conditional_formatting:
+                for rule in cf.rules:
+                    if rule.formula:
+                        rule.formula = [T.formula("=" + x)[1:] if (KO_RE.search(x) or "'" in x) else x for x in rule.formula]
+
+            if ws.data_validations and ws.data_validations.dataValidation:
+                for dv in ws.data_validations.dataValidation:
+                    for attr in ("formula1", "formula2"):
+                        fval = getattr(dv, attr, None)
+                        if not isinstance(fval, str):
+                            continue
+                        if fval.startswith('"') and fval.endswith('"'):
+                            items = fval[1:-1].split(",")
+                            setattr(dv, attr, '"' + ",".join(T.const(it.strip()) for it in items) + '"')
+                        elif KO_RE.search(fval) or "'" in fval:
+                            prefix = "=" if fval.startswith("=") else ""
+                            body = fval[1:] if prefix else fval
+                            setattr(dv, attr, prefix + T.formula("=" + body)[1:])
+                    for attr in ("prompt", "error", "promptTitle", "errorTitle"):
+                        val = getattr(dv, attr, None)
+                        if isinstance(val, str) and KO_RE.search(val):
+                            setattr(dv, attr, _dv_message(val, T))
+
+        s12 = wb["12. 가정_시나리오"] if "12. 가정_시나리오" in wb.sheetnames else None
+        curr = str(s12["D5"].value or "").upper() if s12 is not None else "USD"
+        if curr in ("USD", "달러", "$", ""):
+            fmt = B["cents_format"]["형식"]
+            for spec in B["cents_format"]["범위"]:
+                sh_ko, rng = spec.split("!")
+                if sh_ko in wb.sheetnames:
+                    cells_rng = wb[sh_ko][rng]
+                    if isinstance(cells_rng, tuple):
+                        for r_tup in cells_rng:
+                            for cell in (r_tup if isinstance(r_tup, tuple) else (r_tup,)):
+                                cell.number_format = fmt
+                    else:
+                        cells_rng.number_format = fmt
+
+        for ws in wb.worksheets:
+            if ws.title in B["sheets"]:
+                ws.title = B["sheets"][ws.title]
+
+        if wb.defined_names:
+            for dn in wb.defined_names.values():
+                if dn.attr_text and ("'" in dn.attr_text or KO_RE.search(dn.attr_text)):
+                    dn.attr_text = replace_sheet_refs(dn.attr_text, B["sheets"])
+
+        for ws in wb.worksheets:
+            for hdr_attr in ("oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter"):
+                hf = getattr(ws, hdr_attr, None)
+                if hf is None:
                     continue
-                coord_key = f"{orig_sheet}!{c.coordinate}"
-                if v.startswith("="):
-                    nv = translate_formula(v, coord_key, B, lit_map)
-                    if nv != v:
-                        c.value = nv
-                        n_formulas += 1
-                elif coord_key in B["universal_cell_labels"]:
-                    c.value = B["universal_cell_labels"][coord_key]
-                    n_cells += 1
-                elif KO_RE.search(v):
-                    nv = translate_text(v, B)
-                    if nv != v:
-                        c.value = nv
-                        n_cells += 1
+                for part in ("left", "center", "right"):
+                    sub = getattr(hf, part, None)
+                    if sub is not None and isinstance(sub.text, str) and KO_RE.search(sub.text):
+                        sub.text = translate_text(sub.text, B)
 
-        for cf in ws.conditional_formatting:
-            for rule in cf.rules:
-                if rule.formula:
-                    rule.formula = [
-                        translate_formula("=" + x, None, B, lit_map)[1:] if (KO_RE.search(x) or "'" in x) else x
-                        for x in rule.formula
-                    ]
+        try:
+            for p in wb.custom_doc_props.props:
+                if p.name in CUSTOM_PROP_NAMES:
+                    p.name = CUSTOM_PROP_NAMES[p.name]
+                if isinstance(p.value, str) and KO_RE.search(p.value):
+                    p.value = translate_text(p.value, B)
+        except AttributeError:
+            pass
 
-        if ws.data_validations and ws.data_validations.dataValidation:
-            for dv in ws.data_validations.dataValidation:
-                for attr in ("formula1", "formula2"):
-                    fval = getattr(dv, attr, None)
-                    if not isinstance(fval, str):
-                        continue
-                    if fval.startswith('"') and fval.endswith('"'):
-                        items = fval[1:-1].split(",")
-                        new_items = [B["values"].get(it.strip(), translate_text(it.strip(), B)) for it in items]
-                        setattr(dv, attr, '"' + ",".join(new_items) + '"')
-                    elif KO_RE.search(fval) or "'" in fval:
-                        prefix = "=" if fval.startswith("=") else ""
-                        body = fval[1:] if prefix else fval
-                        setattr(dv, attr, prefix + translate_formula("=" + body, None, B, lit_map)[1:])
+        scrub_openpyxl_props(wb)
+        os.makedirs(os.path.dirname(os.path.abspath(dst_path)) or ".", exist_ok=True)
+        wb.save(dst_path)
 
-    s12 = wb["12. 가정_시나리오"] if "12. 가정_시나리오" in wb.sheetnames else None
-    curr = str(s12["D5"].value or "").upper() if s12 is not None else "USD"
-    if curr in ("USD", "달러", "$", ""):
-        fmt = B["cents_format"]["형식"]
-        for spec in B["cents_format"]["범위"]:
-            sh_ko, rng = spec.split("!")
-            if sh_ko in wb.sheetnames:
-                ws_t = wb[sh_ko]
-                cells_rng = ws_t[rng]
-                if isinstance(cells_rng, tuple):
-                    for r_tup in cells_rng:
-                        for cell in (r_tup if isinstance(r_tup, tuple) else (r_tup,)):
-                            cell.number_format = fmt
-                else:
-                    cells_rng.number_format = fmt
+        recalced = recalc_with_excel(dst_path) if recalc else False
 
-    for ws in wb.worksheets:
-        if ws.title in B["sheets"]:
-            ws.title = B["sheets"][ws.title]
-
-    if wb.defined_names:
-        for dn in wb.defined_names.values():
-            if dn.attr_text and ("'" in dn.attr_text or KO_RE.search(dn.attr_text)):
-                dn.attr_text = replace_sheet_refs(dn.attr_text, B["sheets"])
-
-    for ws in wb.worksheets:
-        for hdr_attr in ("oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter"):
-            hf = getattr(ws, hdr_attr, None)
-            if hf is None:
-                continue
-            for part in ("left", "center", "right"):
-                sub = getattr(hf, part, None)
-                if sub is not None and isinstance(sub.text, str) and KO_RE.search(sub.text):
-                    sub.text = translate_text(sub.text, B)
-
-    scrub_openpyxl_props(wb)
-    os.makedirs(os.path.dirname(os.path.abspath(dst_path)) or ".", exist_ok=True)
-    wb.save(dst_path)
-
-    recalced = False
-    if recalc:
-        recalced = recalc_with_excel(dst_path)
-
-    wb_chk = openpyxl.load_workbook(dst_path, data_only=False)
-    rem_ko = 0
-    for ws in wb_chk.worksheets:
-        for row in ws.iter_rows():
-            for c in row:
-                if isinstance(c.value, str) and KO_RE.search(c.value):
-                    rem_ko += 1
+        notes = list(T.notes)
+        if summary_note:
+            notes.append("0. Summary: " + summary_note)
+        if check:
+            res = self_check(src_copy, dst_path, author, recalc_check=True, notes=notes)
+        else:
+            res = None
+        rem_ko = 0
+        for ws in openpyxl.load_workbook(dst_path).worksheets:
+            for row in ws.iter_rows():
+                for c in row:
+                    if isinstance(c.value, str) and KO_RE.search(c.value):
+                        rem_ko += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
     return {
         "translated_cells": n_cells,
         "translated_formulas": n_formulas,
         "excel_recalculated": recalced,
         "remaining_korean_cells": rem_ko,
+        "self_check": res,
+        "self_check_ok": None if res is None else res["ok"],
+        "assumptions": assumptions,
         "output": os.path.abspath(dst_path),
     }
 
@@ -816,20 +1739,36 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    ap = argparse.ArgumentParser(description="Convert an ADDER DCF workbook into 100% American English.")
-    ap.add_argument("src", help="Input .xlsx workbook")
+    ap = argparse.ArgumentParser(description="Convert an ADDER DCF workbook into American English and check the result.")
+    ap.add_argument("src", help="Input .xlsx workbook (the Korean workbook, e.g. 짓기/_internal_ko.xlsx)")
     ap.add_argument("dst", nargs="?", default=None, help="Output .xlsx workbook (defaults to overwriting src)")
-    ap.add_argument("--no-recalc", action="store_true", help="Skip Excel COM recalculation")
+    ap.add_argument("--no-recalc", action="store_true", help="Skip Excel COM recalculation of the output (Windows)")
+    ap.add_argument("--no-check", action="store_true", help="Skip the self-check (exit code then says nothing about the output)")
+    ap.add_argument("--assumptions", default=None, help="Assumptions file of the run (found next to the workbook if omitted)")
+    ap.add_argument("--summary-en", default=None, help="English summary record (요약글.en.json) to use for 0. Summary")
+    ap.add_argument("--json", default=None, help="Write the self-check result to this JSON file")
     args = ap.parse_args(argv)
 
     dst = args.dst or args.src
-    info = convert_workbook(args.src, dst, recalc=not args.no_recalc)
+    info = convert_workbook(args.src, dst, recalc=not args.no_recalc, check=not args.no_check,
+                            assumptions=args.assumptions, summary_en=args.summary_en)
     print(
         f"English workbook ready: {info['output']} "
         f"(cells: {info['translated_cells']}, formulas: {info['translated_formulas']}, "
         f"recalc: {info['excel_recalculated']}, remaining Korean cells: {info['remaining_korean_cells']})"
     )
-    return 0
+    res = info["self_check"]
+    if res is None:
+        return 0
+    print("\n".join(format_check(res)))
+    if args.json:
+        with io.open(args.json, "w", encoding="utf-8") as f:
+            json.dump(res, f, ensure_ascii=False, indent=1)
+    if res["ok"]:
+        return 0
+    if not (res["korean_cells"] or res["korean_other"] or res["broken_links"]) and res["recalc"].get("status") == "skipped":
+        return 2        # nothing wrong found, but the recalculation parity could not be checked
+    return 1
 
 
 if __name__ == "__main__":
