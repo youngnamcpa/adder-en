@@ -783,6 +783,8 @@
   "세액공제율 (CAPEX 대비)": "Tax credit rate as a share of CAPEX",
   "[판단] 세액공제율 줄 미사용 — 196 실효세율 안": "[Judgment] Tax credit rate row not used: credits are already inside the effective rate (A-196)",
   "이월결손금 법인세효과": "Tax effect of loss carryforwards",
+  "이월결손금 법인세효과(세액 행, 결손금처리 = 결손금금액일 때)": "Tax effect of loss carryforwards (tax row, when NOL treatment = NOL amount)",
+  "이월결손금 법인세효과(세액 행 — 결손금처리 = 결손금금액일 때)": "Tax effect of loss carryforwards (tax row, when NOL treatment = NOL amount)",
   "[공시] 쓸 이월결손금 없음(10-K 법인세 주석)": "[Filing] No usable loss carryforwards (10-K tax note)",
   "세액공제 한도율 (과세표준 대비)": "Tax credit limit as a share of taxable income",
   "[판단] 세액공제 한도 없음(1) — 공제 줄을 쓰지 않는다": "[Judgment] No tax credit limit (1): the credit row is not used",
@@ -1809,11 +1811,13 @@
   "가 영구기간 가정에서 나옴": " of operating value comes from terminal-period assumptions",
   "위 경로가 모두 성립할 때의 주당가치 ": "Value per share if every path above holds: ",
   "낙관 주당가치가 비관의 ": "Bull value per share is ",
-  "배": "x the bear value",
   " (주당 ": " (per share ",
   "년)": " years)",
   " (주당": " (per share"
  },
+ "fx_phrases": [
+  ["\"낙관 주당가치가 비관의 \"&(TEXT\\([^()]*\\))&\"배\"", "\"Bull value per share is \"&\\1&\"x the bear value\""]
+ ],
  "fx_cells": {
   "1. 주당가치!G48": {
    "찾기": "&'12. 가정_시나리오'!$G$13",
