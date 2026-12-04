@@ -663,6 +663,28 @@ def 종료판정(결과):
     return 통과
 
 
+def _지은지문(가정, 이름):
+    """닫힘검사 ⑦ 이 견줄 지은 때 가정 지문(고침 40회 D26-6). 못 내면 None(산출은 그대로 낸다)."""
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        return 닫힘검사.지은지문(가정, 이름) if isinstance(가정, dict) else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _지은지문적기(산출경로, 지문):
+    """지문이 있을 때만 적는다. 못 적으면 한 줄 알린다(닫힘검사는 이 산출을 기억 · 시각으로 본다)."""
+    if not 지문:
+        return
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        된 = 닫힘검사.지은지문적기(산출경로, 지문)
+    except Exception:                                    # noqa: BLE001
+        된 = None
+    if 된 is None:
+        print("  주의: 지은 때 가정 지문을 적지 못했다(닫힘검사는 이 산출을 기억 · 시각으로 본다)")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(allow_abbrev=False, description="감사받은 연간 해 수 · 경로 · 구조 블록 경계 · 참고 이력 → 「이력판정/1」")
     ap.add_argument("--raw", default=os.path.join(os.path.dirname(여기), "_raw"), help="받아 둔 원천 폴더(기본: 키트의 _raw)")
@@ -675,6 +697,13 @@ def main(argv=None):
     ap.add_argument("-o", "--출력", default=None, help="기본: <raw>/이력판정.json")
     a = ap.parse_args(argv)
     import 기준일인자 as _기인                                  # noqa: PLC0415 — 날짜 둘(2026-10-25)
+    지문 = None
+    if a.가정 and not a.기준일 and not a.평가기준일:            # 고침 40회 D26-6. 두 날짜를 가정에서 읽을 때만 지은 때 지문을 적는다
+        try:
+            with io.open(a.가정, encoding="utf-8") as f:
+                지문 = _지은지문(json.load(f), 산출파일)
+        except (OSError, ValueError):
+            지문 = None
     a.기준일 = _기인.풀기(a.기준일, a.가정, _기인.재무, 인자="--기준일")
     a.평가기준일 = _기인.풀기(a.평가기준일, a.가정, _기인.평가, 인자="--평가기준일")
     if not a.기준일:
@@ -695,6 +724,7 @@ def main(argv=None):
             print("입력 오류 — %s" % e)
             return 입력오류
     p = 저장(결, a.raw, a.출력)
+    _지은지문적기(p, 지문)
     g = 결["관문2"]
     print("이력판정 저장: %s" % p)
     print("  시장 %s · 해 수 %d · 경로 %s" % (결["시장"], 결["해수"], 결["경로"]))

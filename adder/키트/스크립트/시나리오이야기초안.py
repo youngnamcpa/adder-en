@@ -312,6 +312,24 @@ def 넣기(가정, 초안, 덮기=False):
     return 바꿈
 
 
+def _지은지문(가정, 이름):
+    """닫힘검사 ⑦ 이 견줄 지은 때 가정 지문(고침 40회 D26-6). 못 내면 None(산출은 그대로 낸다)."""
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        return 닫힘검사.지은지문(가정, 이름)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _지은지문적기(산출경로, 지문):
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        if 닫힘검사.지은지문적기(산출경로, 지문) is None:
+            print("  주의 지은 때 가정 지문을 적지 못했다(닫힘검사는 이 산출을 기억 · 시각으로 본다)")
+    except Exception:                                    # noqa: BLE001
+        print("  주의 지은 때 가정 지문을 적지 못했다(닫힘검사는 이 산출을 기억 · 시각으로 본다)")
+
+
 def main():
     ap = argparse.ArgumentParser(allow_abbrev=False, description="멈춤 답에서 시나리오이야기 driver · 딸린행 · 그대로 초안")
     ap.add_argument("가정")
@@ -331,10 +349,12 @@ def main():
         줄 = 축기록(멈춤, 멈춤경로, 가정)
         print("축기록: %s" % (("멈춤기록 답[] 에 한 줄 더함(%s · 대상 %s)" % (줄["옮김"], 줄["대상"])) if 줄
                              else "옮기지 않음(멈춤기록이 없거나 이미 축 답이 있거나 검토의견에 멈춤 축 답이 없다)"))
+    지문 = _지은지문(가정, "시나리오이야기_초안.json")      # 고침 40회 D26-6. 읽은 가정의 지문(짓기 전)
     초안 = 짓기(가정, a.가정, 전파=not a.전파없이)
     밖 = a.낼 or os.path.join(os.path.dirname(os.path.abspath(a.가정)), "_raw", "시나리오이야기_초안.json")
     os.makedirs(os.path.dirname(밖), exist_ok=True)
     io.open(밖, "w", encoding="utf-8").write(json.dumps(초안, ensure_ascii=False, indent=1))
+    _지은지문적기(밖, 지문)
     print("시나리오이야기 초안. %s" % 밖)
     for 쪽, v in 초안["쪽"].items():
         셈 = v["셈"]
@@ -355,6 +375,7 @@ def main():
         바꿈 = 넣기(가정, 초안, a.덮기)
         if 바꿈:
             io.open(a.가정, "w", encoding="utf-8").write(json.dumps(가정, ensure_ascii=False, indent=1))
+            _지은지문적기(밖, _지은지문(가정, "시나리오이야기_초안.json"))     # 이 도구가 초안대로 넣은 가정이 지은 때 값이다
         print("  넣기: %s" % (" · ".join(바꿈) if 바꿈 else ("바꾼 칸 없음(멈춤기록 없음 후보는 넣지 않는다. 멈춤 답으로 확정한 뒤 넣는다)"
                                                            if 초안.get("멈춤기록없음") else "바꾼 칸 없음(이미 적혀 있다. 바꾸려면 --덮기)")))
     return 통과 if any(v["driver"] for v in 초안["쪽"].values()) else 발견

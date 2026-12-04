@@ -29,6 +29,8 @@
      보고 그대로 둘 산출은 `--본것 <산출 이름>` 으로 적어 둔다(기억에 본 때 값을 더한다)
      고침 39회(판정 25회차 C25-7 · C25-9). 기억의 지은 때 값은 산출 파일이 가정 파일보다 뒤에 쓰였을 때만 지금 가정으로 배운다.
      가정이 산출보다 뒤면 옛 기억을 지킨다(60초 창 안에 가정을 바꿔도 덮이지 않는다). 지금 값이 지은 때 값이나 본 때 값과 같으면 줄이 없다
+     고침 40회(판정 26회차 D26-6). 돌기 밖 산출을 짓는 도구가 지을 때 읽은 가정 지문을 `_raw/닫힘검사_지은지문.json` 에 적는다(`지은지문적기`).
+     이 도구는 산출 내용 해시가 같은 지문을 기억보다 먼저 본다. 지문이 없는 옛 산출만 기억 · 시각으로 본다
 종료 코드 — 0 경보 없음 · 1 경보 있음 · 2 입력 오류. 회사 · 업종 이름이 코드에 없다.
 """
 from __future__ import annotations
@@ -256,7 +258,7 @@ def _파일sha(p):
 def _가정지문들(가정, 가정경로):
     """지금 가정의 지문 꼴들. 낸다: {"값": h, "전체": h, "파일": h, "검토": h}. 못 내는 칸은 None."""
     import hashlib                                   # noqa: PLC0415
-    낸 = {"값": None, "전체": None, "파일": _파일sha(가정경로), "검토": None, "정렬": None}
+    낸 = {"값": None, "전체": None, "파일": _파일sha(가정경로) if 가정경로 else None, "검토": None, "정렬": None}
     try:
         import 가정해시 as _가                       # noqa: PLC0415
         낸["값"], 낸["전체"] = _가.값(가정), _가.전체(가정)
@@ -420,6 +422,45 @@ def _읽는칸해시(가정, 지, 칸들):
     return 낸
 
 
+지은지문파일 = "닫힘검사_지은지문.json"
+
+
+def 지은지문(가정, 이름):
+    """돌기 밖 산출 `이름` 을 짓는 도구가 읽은 가정의 지문. 낸다: {"가정값해시", "읽는칸해시"}(읽는 칸은 판단값 `닫힘검사돌기밖산출`).
+    도구는 가정을 읽은 바로 뒤(고치기 전)에 부른다. 이 도구의 견줌(`_읽는칸해시` · 가정해시.값)과 같은 셈이다."""
+    지 = _가정지문들(가정, None)
+    설 = _돌기밖찾기(_돌기밖설정(), 이름)
+    키해 = _읽는칸해시(가정, 지, 설["읽는칸"]) if (설 and isinstance(설.get("읽는칸"), list)) else None
+    return {"가정값해시": 지["값"], "읽는칸해시": 키해}
+
+
+def 지은지문적기(산출경로, 지문):
+    """산출 곁 `_raw/닫힘검사_지은지문.json` 의 「파일」 에 {산출 이름: {sha, 가정값해시, 읽는칸해시, 지은때}} 를 적는다.
+    sha 는 지금 쓴 산출의 내용 해시다(산출이 뒤에 손으로 고쳐지면 지문을 쓰지 않는다). 낸다: 적은 경로 | None(못 적음)."""
+    try:
+        sha = _파일sha(산출경로)
+        if not (sha and isinstance(지문, dict) and 지문.get("가정값해시")):
+            return None
+        p = os.path.join(os.path.dirname(os.path.abspath(산출경로)), 지은지문파일)
+        try:
+            d = json.load(io.open(p, encoding="utf-8"))
+        except (OSError, ValueError):
+            d = None
+        if not isinstance(d, dict) or not isinstance(d.get("파일"), dict):
+            d = {"형식": "닫힘검사 지은지문 1", "뜻": "돌기 밖 산출을 지은 도구가 지을 때 읽은 가정 지문. 닫힘검사 ⑦ 이 기억보다 먼저 본다. "
+                 "sha 가 지금 산출과 같을 때만 쓴다", "파일": {}}
+        d["파일"][unicodedata.normalize("NFC", os.path.basename(산출경로))] = {
+            "sha": sha, "가정값해시": 지문.get("가정값해시"), "읽는칸해시": 지문.get("읽는칸해시"),
+            "지은때": datetime.datetime.now().isoformat(timespec="seconds")}
+        임 = p + ".tmp"
+        with io.open(임, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(임, p)
+        return p
+    except Exception:                                # noqa: BLE001
+        return None
+
+
 def _기억칸(sha, 지은, 본때):
     """돌기 밖 산출 기억 한 칸. 지은 때 값(가정값해시 · 읽는칸해시)을 모르면 None 으로 둔다. 본 때 값은 `--본것` 때만."""
     낸 = {"sha": sha, "가정값해시": (지은 or {}).get("가정값해시"), "읽는칸해시": (지은 or {}).get("읽는칸해시")}
@@ -484,13 +525,18 @@ def 신선도검사(가정, 가정경로, 신, 본것=()):
         옛기억 = ((옛.get("신선도") or {}).get("기억") or {}).get("파일") or {}
     except (OSError, ValueError, AttributeError):
         옛기억 = {}
+    try:                                             # 고침 40회 D26-6. 도구가 지을 때 적은 지문
+        지은들 = (json.load(io.open(os.path.join(raw, 지은지문파일), encoding="utf-8")) or {}).get("파일") or {}
+    except (OSError, ValueError, AttributeError):
+        지은들 = {}
+    지은들 = {unicodedata.normalize("NFC", k): v for k, v in 지은들.items() if isinstance(v, dict)} if isinstance(지은들, dict) else {}
     새기억 = {}
     낡음, 사후, 본, 근거, 뒤에지음 = [], [], 0, {}, []
     돌밖, 밖낡음 = _돌기밖설정(), {}                # 고침 38회 N24-4. 돌기 밖 산출의 읽는 칸 · 닫는 길
     본것 = {unicodedata.normalize("NFC", ("%s" % x).replace("\\", "/").split("/")[-1]) for x in 본것 or ()}
     for p in sorted(glob.glob(os.path.join(raw, "*.json"))):
         이름 = os.path.basename(p)
-        if 이름 == "닫힘검사.json":
+        if 이름 in ("닫힘검사.json", 지은지문파일):
             continue
         try:
             j = json.load(io.open(p, encoding="utf-8"))
@@ -514,7 +560,9 @@ def 신선도검사(가정, 가정경로, 신, 본것=()):
                 판정, 근거[이름] = (not 같), "진행판:%s" % 단계
         if 판정 is None and _자기지문같나(j, 지):
             판정, 근거[이름] = False, "가정해시"
-        if 판정 is None and 진행판 and (보호 or not 있음):
+        지문항 = 지은들.get(unicodedata.normalize("NFC", 이름))
+        지문항 = 지문항 if (지문항 and 지문항.get("sha") == 지금sha and 지문항.get("가정값해시")) else None
+        if 판정 is None and (지문항 or (진행판 and (보호 or not 있음))):
             # 회차실행이 다시 짓지 않는 산출. 시각은 가정을 같은 내용으로 다시 써도 낡아 보인다. 이 도구가 지난번에 적은 가정 값 해시와 견준다
             # 고침 38회(N24-4). 판단값에 그 도구가 읽는 가정 칸이 있으면 그 칸들의 값 해시로 견준다(안 읽는 칸이 바뀌면 줄이 없다)
             # 고침 39회(판정 25회차 C25-7 · C25-9). 기억의 「지은 때 값」 은 산출이 가정 파일보다 뒤에 쓰였을 때만 지금 가정으로 배운다
@@ -527,6 +575,9 @@ def 신선도검사(가정, 가정경로, 신, 본것=()):
             지금값 = {"가정값해시": 지["값"], "읽는칸해시": 키해}
             산출뒤 = os.path.getmtime(p) > os.path.getmtime(가정경로)   # 가정의 마지막 쓰기 뒤에 산출을 썼다
             지은 = 지금값 if 산출뒤 else ({"가정값해시": k.get("가정값해시"), "읽는칸해시": k.get("읽는칸해시")} if k else None)
+            if 지문항:
+                # 고침 40회 D26-6. 지은 도구가 적은 지문이 기억 · 시각보다 먼저다(산출을 다시 지은 뒤 닫힘검사 없이 가정을 바꿔도 지은 때 값을 안다)
+                지은, 산출뒤 = {"가정값해시": 지문항.get("가정값해시"), "읽는칸해시": 지문항.get("읽는칸해시")}, False
             본때 = k.get("본때") if (k and isinstance(k.get("본때"), dict)) else None
             if unicodedata.normalize("NFC", 이름) in 본것:
                 판정, 근거[이름] = False, "본것"            # 사람이 보고 그대로 둔다(`--본것`). 지은 때 값은 지킨다
@@ -540,16 +591,17 @@ def 신선도검사(가정, 가정경로, 신, 본것=()):
             else:
                 같, 바뀐, 이행 = _기억견줌(지은, 키해, 지)
                 본같 = _기억견줌(본때, 키해, 지)[0] if 본때 else None
+                머리 = "지은지문" if 지문항 else "기억"             # 지은 때 값을 도구가 적은 지문에서 얻었나 이 도구의 기억에서 얻었나
                 if 같 is None:
                     # 지은 때 값을 모른다(첫 기억 · 산출이 바뀐 뒤 가정이 더 뒤에 쓰임). 배우지 않고 시각으로만 본다
                     판정, 근거[이름] = (False, "기억(본 때 값)") if 본같 else (시각낡음, "시각(지은 때 값 모름)")
                     바뀐 = None
                 elif 같:
-                    판정, 근거[이름] = False, "기억(읽는 칸)" if 바뀐 is not None else "기억"
+                    판정, 근거[이름] = False, "%s(읽는 칸)" % 머리 if 바뀐 is not None else 머리
                 elif 본같:
                     판정, 근거[이름] = False, "기억(본 때 값)"
                 else:
-                    판정, 근거[이름] = True, "기억(읽는 칸)" if 바뀐 is not None else "기억"
+                    판정, 근거[이름] = True, "%s(읽는 칸)" % 머리 if 바뀐 is not None else 머리
                 새기억[이름] = _기억칸(지금sha, 이행 or 지은, 본때)
                 if 판정:
                     밖낡음[이름] = (설, 바뀐)

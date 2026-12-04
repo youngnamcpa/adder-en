@@ -191,6 +191,28 @@ def 쓰기(p, j, 앞경고=None, 가정경로=None, 앞안내=None, 기본경로
     return 0
 
 
+def _지은지문(가정, 이름):
+    """닫힘검사 ⑦ 이 견줄 지은 때 가정 지문(고침 40회 D26-6). 못 내면 None(산출은 그대로 낸다)."""
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        return 닫힘검사.지은지문(가정, 이름) if isinstance(가정, dict) else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _지은지문적기(산출경로, 지문):
+    """지문이 있을 때만 적는다. 못 적으면 한 줄 알린다(닫힘검사는 이 산출을 기억 · 시각으로 본다)."""
+    if not 지문:
+        return
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        된 = 닫힘검사.지은지문적기(산출경로, 지문)
+    except Exception:                                    # noqa: BLE001
+        된 = None
+    if 된 is None:
+        print("  주의: 지은 때 가정 지문을 적지 못했다(닫힘검사는 이 산출을 기억 · 시각으로 본다)")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(allow_abbrev=False, description="D 외부 제약 — 블록마다 넣고 검증을 통과해야 쓴다")
     ap.add_argument("-o", "--출력", default=os.path.join(os.path.dirname(여기), "_raw", "외부제약.json"))
@@ -220,6 +242,7 @@ def main(argv=None):
                     help="_raw/경쟁사제약.json 의 경쟁사_규제[] 에 한 줄(경쟁사 · 종류 · 내용 · 조문 · 출처 · 기준일 · 공표일 · 기준일뒤 · 닿는_칸)")
     ap.add_argument("--경쟁사없음", default=None, metavar="까닭", help="경쟁사에 걸리는 규제가 없다: 무엇을 봤나")
     a = ap.parse_args(argv)
+    명시날짜 = bool(a.평가기준일 or a.재무기준일)
     if a.가정:                                              # 2026-10-25 날짜 둘 — 날짜는 기준일.py 한 곳에서 푼다
         import 기준일 as _기                                  # noqa: PLC0415
         r = _기.기준일들(json.load(io.open(a.가정, encoding="utf-8-sig")))
@@ -357,7 +380,16 @@ def main(argv=None):
         j["사유"] = a.사유
     if a.상태:
         j["status"] = a.상태
-    return 쓰기(a.출력, j, 앞경고, 가정경로, 앞안내, 기본경로)
+    지문 = None
+    if a.가정 and 가정경로 and not 명시날짜:                  # 고침 40회 D26-6. 날짜와 원가 줄을 --가정 에서 읽을 때만 지은 때 지문을 적는다
+        try:
+            지문 = _지은지문(json.load(io.open(가정경로, encoding="utf-8-sig")), os.path.basename(a.출력))
+        except (OSError, ValueError):
+            지문 = None
+    rc = 쓰기(a.출력, j, 앞경고, 가정경로, 앞안내, 기본경로)
+    if rc == 0:
+        _지은지문적기(a.출력, 지문)
+    return rc
 
 
 경쟁사종류 = ("규제", "인허가", "수출통제", "철수", "보조금")

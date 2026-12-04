@@ -347,6 +347,28 @@ def 관측이관(가정곳, 판정):
     return 옮김
 
 
+def _지은지문(가정, 이름):
+    """닫힘검사 ⑦ 이 견줄 지은 때 가정 지문(고침 40회 D26-6). 못 내면 None(산출은 그대로 낸다)."""
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        return 닫힘검사.지은지문(가정, 이름) if isinstance(가정, dict) else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _지은지문적기(산출경로, 지문):
+    """지문이 있을 때만 적는다. 못 적으면 한 줄 알린다(닫힘검사는 이 산출을 기억 · 시각으로 본다)."""
+    if not 지문:
+        return
+    try:
+        import 닫힘검사                                  # noqa: PLC0415
+        된 = 닫힘검사.지은지문적기(산출경로, 지문)
+    except Exception:                                    # noqa: BLE001
+        된 = None
+    if 된 is None:
+        print("  주의: 지은 때 가정 지문을 적지 못했다(닫힘검사는 이 산출을 기억 · 시각으로 본다)")
+
+
 def main():
     ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--동인원천", default=os.path.join("_raw", "동인원천.json"))
@@ -368,6 +390,7 @@ def main():
         sys.stderr.write("A3(동인원천) · B1(웹조사) 산출물이 둘 다 없습니다 — %s · %s\n" % (a.동인원천, a.웹조사))
         return 입력오류
     가정 = _읽기(a.가정) if a.가정 else None
+    지문 = _지은지문(가정, os.path.basename(a.출력))         # 고침 40회 D26-6. --가정 으로 읽은 가정의 지문
     try:
         낸 = 초안(동, 웹, 가정, a.대응, 상태, 부문, a.부문층)
     except ValueError as e:
@@ -381,6 +404,7 @@ def main():
     with io.open(a.출력, "w", encoding="utf-8", newline="\n") as f:
         json.dump(낸, f, ensure_ascii=False, indent=1)
         f.write("\n")
+    _지은지문적기(a.출력, 지문)
     쓸 = [x for x in 낸["Q후보"] if x.get("쓸수있나")]
     print("매출 구분 판정 초안 — %s" % a.출력)
     print("  유형 %s · 공시 갈래 %s · 경제 갈래 %s" % (" · ".join(낸["유형"]) or "-", 낸["공시갈래수"], 낸["경제갈래수"]))

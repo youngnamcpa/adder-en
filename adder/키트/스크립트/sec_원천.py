@@ -324,6 +324,11 @@ _기본문턱 = {
                "CashCashEquivalentsRestrictedCash", "OperatingLeaseLiability", "FinanceLeaseLiability"),
     "분할의심띠": (0.6, 1.6),
     "주식수가중대조띠": (0.9, 1.1),
+    "자기주식금액태그": ("TreasuryStockValue", "TreasuryStockCommonValue"),
+    "기타자산물음행": (13, 29, 30, 31),
+    "기타자산물음몫": (0.01,),
+    "리스합계허용": (0.005,),
+    "상각태그전환배": (2.0,),
     "영업외대조허용": (0.002,),
     "유동차입대체태그": ("DebtCurrent", "LongTermNotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent"),
     "유동차입총액태그": ("DebtCurrent",),
@@ -338,7 +343,7 @@ _기본문턱 = {
 }
 
 
-_수문턱 = ("분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음")
+_수문턱 = ("분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음", "기타자산물음몫", "리스합계허용", "상각태그전환배")
 
 
 def _문턱(키):
@@ -360,6 +365,11 @@ _미배분제외 = _문턱("미배분제외")
 _미배분제외말 = _문턱("미배분제외말")
 _분할띠 = _문턱("분할의심띠")
 _가중띠 = _문턱("주식수가중대조띠")
+_자기주식금액태그 = tuple(t for t in _문턱("자기주식금액태그") if isinstance(t, str))
+_기타자산물음행 = tuple(int(r) for r in _문턱("기타자산물음행") if isinstance(r, int) and not isinstance(r, bool))
+_기타자산물음몫 = float(_문턱("기타자산물음몫")[0])
+_리스합계허용 = float(_문턱("리스합계허용")[0])
+_상각전환배 = float(_문턱("상각태그전환배")[0])
 _영업외허용 = _문턱("영업외대조허용")[0]
 _판관닫기 = tuple((t[0], t[1:]) for t in _문턱("판관잔여닫기태그") if isinstance(t, str) and t[:1] in "+-" and len(t) > 1)
 _판관닫기확장 = tuple((t[0], re.compile(t[1:])) for t in _문턱("판관잔여닫기확장꼴") if isinstance(t, str) and t[:1] in "+-" and len(t) > 1)
@@ -483,6 +493,47 @@ def 인스턴스흐름(폴더):
             if c.get("차원") or c.get("형식차원") or not c.get("시작") or not _부._돈단위(x.get("단위")):
                 continue
             낸.setdefault(x["개념"], []).append((c["시작"], c["끝"], float(x["값"]), 이름[:-4]))
+    return 낸
+
+
+_표시줄꼴 = re.compile(r"<(?:[\w.-]+:)?(\w*Lease\w*?)StatementOfFinancialPositionExtensible(?:List|Enumeration)\b([^>]*)>\s*([^<]*?)\s*<", re.S)
+_맥락꼴 = re.compile(r"<(?:[\w.-]+:)?context\b[^>]*\bid=\"([^\"]+)\"[^>]*>(.*?)</(?:[\w.-]+:)?context>", re.S)
+_맥락날꼴 = re.compile(r"<(?:[\w.-]+:)?(?:instant|endDate)>\s*(\d{4}-\d{2}-\d{2})")
+
+
+def 리스표시줄(폴더):
+    """`폴더`(보통 `_raw/xbrl`)의 정기 공시 인스턴스에서 **리스 잔액 태그가 재무상태표 어느 줄에 들어 있는지**(us-gaap
+    `…StatementOfFinancialPositionExtensibleList`): {리스 태그: {"줄": [줄 태그 이름], "날": [그 사실의 맥락 끝날], "접수": 접수번호}}.
+    같은 태그는 늦은 접수번호가 이긴다. 미국시험 5회(MCD · AZO, 4회 A2 리스 이중 셈): 리스 금액이 다른 표면 줄(기타부채 · 미지급비용 ·
+    유형자산 · 운용리스 줄) 안에 있으면 그 줄 태그와 리스 태그를 둘 다 더해 두 번 센다. 폴더가 없거나 못 읽으면 빈 것."""
+    낸 = {}
+    if not 폴더 or not os.path.isdir(폴더):
+        return 낸
+    for 이름 in sorted(os.listdir(폴더)):
+        if not 이름.lower().endswith(".xml") or 이름.lower().endswith("_lab.xml"):
+            continue
+        try:
+            글 = io.open(os.path.join(폴더, 이름), encoding="utf-8", errors="ignore").read()
+        except OSError:
+            continue
+        if "StatementOfFinancialPositionExtensible" not in 글:
+            continue
+        맥 = {}
+        for m in _맥락꼴.finditer(글):
+            d = _맥락날꼴.findall(m.group(2))
+            if d:
+                맥[m.group(1)] = d[-1]
+        새 = {}
+        for m in _표시줄꼴.finditer(글):
+            줄 = {u.split("#")[-1] for u in m.group(3).split() if "#" in u}
+            c = re.search(r'contextRef="([^"]+)"', m.group(2))
+            if 줄:
+                x = 새.setdefault(m.group(1), {"줄": set(), "날": set(), "접수": 이름[:-4]})
+                x["줄"] |= 줄
+                if c and 맥.get(c.group(1)):
+                    x["날"].add(맥[c.group(1)])
+        for k, x in 새.items():
+            낸[k] = {"줄": sorted(x["줄"]), "날": sorted(x["날"]), "접수": x["접수"]}
     return 낸
 
 
@@ -802,6 +853,21 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
         if any(가진수.values()):
             기준 = sorted(후보77, key=lambda t: (-(가진수[t] == n), -가진수[t],
                                               후보77.index(t)))[0]
+            # 미국시험 5회(MCD): 목록 앞의 DepreciationDepletionAndAmortization 이 부분 상각(457)이고 현금흐름표 전체는 DepreciationAndAmortization
+            #   (2,199)였다. 같은 열을 다 가진 다른 후보가 모든 열에서 기준의 `상각태그전환배` 배를 넘고 78(무형상각)이 비었으면 그 후보를 기준으로 삼는다
+            #   (78 이 차 있으면 큰 태그가 무형상각을 품어 두 번 셀 수 있어 바꾸지 않고 아래 2배 주의만 남는다)
+            if not any(v is not None for v in (원천.get("78") or [])):
+                for t in 후보77:
+                    if t == 기준 or 가진수[t] < 가진수[기준]:
+                        continue
+                    겹 = [i for i in range(n) if 값표[t][i] and 값표[기준][i]]
+                    if 겹 and len(겹) == 가진수[기준] and all(값표[t][i] > 값표[기준][i] * _상각전환배 for i in 겹):
+                        주의.append("**77행 상각 기준 태그를 `%s` 에서 `%s` 로 바꿨습니다**: 모든 열에서 %.0f배를 넘고(%s 대 %s) 78행이 비어 "
+                                   "앞 태그는 부분 상각(일부 자산 · 부문)으로 봅니다. 원문 현금흐름표 상각 줄과 맞는지 보십시오"
+                                   % (기준, t, _상각전환배, " / ".join(format(int(값표[기준][i]), ",") for i in 겹),
+                                      " / ".join(format(int(값표[t][i]), ",") for i in 겹)))
+                        기준 = t
+                        break
             셋 = list(값표[기준])
             쓴 = [기준]
             for i in range(n):
@@ -1015,6 +1081,47 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             주의.append("**97행 %s열 유통주식수 %s 가 같은 기간 가중평균 기본 주식수 %s 의 %.2f배입니다.** 클래스가 빠졌거나 두 번 셌거나, "
                        "기간 중 분할 · 대량 자사주 매입이 있었습니다. 10-Q 표지와 재무상태표로 확인하십시오(값은 고치지 않았습니다)"
                        % (열글[i], format(int(v), ","), format(int(b), ","), v / b))
+    # ── 96 자기주식수(2026-12-05 미국시험 5회 결함 2, AZO) ──────────────────────────────
+    #   자기주식 주식수 태그 없이 금액(TreasuryStockCommonValue)만 내는 회사가 있다. 빈 96 은 13번에서 0 으로 읽혀 유통 = 발행이 된다
+    #   (AZO 발행 16,619,000 대 유통 16,173,000, 주당 약 2.7%). 같은 날 재무상태표의 발행(95)과 유통(97 · CommonStockSharesOutstanding)이
+    #   함께 있으면 96 = 95 - 97 로 채운다. dei 표지 · 클래스 합 · 가중평균으로 채운 97 은 쓰지 않는다(날이나 뜻이 다르다)
+    _자채움 = []
+    for i in range(n):
+        if _값(96, i) is not None or _값(95, i) is None or _값(97, i) is None:
+            continue
+        f95, f97 = 주식출처["95"][i] or {}, 주식출처["97"][i] or {}
+        if not (f95.get("날") and f95.get("날") == f97.get("날") and "CommonStockSharesOutstanding" in ("%s" % f97.get("어떻게"))):
+            continue
+        if _값(97, i) > _값(95, i):
+            continue
+        벌96 = 원천.get("96") or [None] * n
+        벌96[i] = _값(95, i) - _값(97, i)
+        원천["96"] = 벌96
+        주식출처["96"][i] = {"날": f95.get("날"), "양식": f95.get("양식"), "접수일": f95.get("접수일"),
+                          "어떻게": "계산: 95 발행 - 97 유통(같은 날 재무상태표 us-gaap:CommonStockSharesIssued · CommonStockSharesOutstanding. 자기주식 주식수 태그 없음)"}
+        _자채움.append(i)
+    if _자채움:
+        태그["96"] = (태그.get("96") or []) + ["계산: CommonStockSharesIssued - CommonStockSharesOutstanding(같은 날)"]
+        if 96 in 못찾음:
+            못찾음.remove(96)
+        주의.append("**96행 자기주식수를 95 발행 - 97 유통으로 채웠습니다**(%s열). 자기주식 주식수 태그가 없어 같은 날 재무상태표의 "
+                   "발행 · 유통 주식수로 셈한 값입니다. 재무상태표 표지 글(issued · outstanding)과 맞는지 보십시오"
+                   % "·".join(열글[i] for i in _자채움))
+    # 그래도 기준일 열 96 이 비었는데 자기주식 금액이 0 이 아니면 유통주식수를 발행주식수로 쓰게 된다. 값은 지어내지 않고 물음을 세운다(13번 96 원천 칸)
+    자물음 = []
+    if _값(96, n - 1) is None:
+        자금 = None
+        for t in _자기주식금액태그:
+            자금, _t = _고르기(us, (t,), 잔액뽑기(기준일들[n - 1]), 통화)
+            if 자금:
+                break
+        if 자금:
+            자물음.append({"번호": 96, "종류": "원천", "이름": 행이름[96], "금액": 자금, "기본": None,
+                         "물음": "기준일 열 96(자기주식수)이 비었는데 자기주식 금액 %s(%s)이 있습니다. 비워 두면 13번이 96 을 0 으로 읽어 유통주식수 = 발행주식수가 "
+                                 "됩니다(주당가치 과소). 재무상태표 표지 글의 issued · outstanding 주식수로 96 을 채우고 근거를 적습니다"
+                                 % (format(int(자금), ","), t)})
+            주의.append("**96행 자기주식수가 기준일 열에서 비었는데 자기주식 금액 %s(%s)이 있습니다.** 유통주식수가 발행주식수로 읽힙니다. "
+                       "재무상태표 표지 글로 96 을 채우십시오(원천 물음으로 올렸습니다)" % (format(int(자금), ","), t))
 
     # ── **이자 순액만 있는 회사** (2026-12-04 미국시험 2회 결함 5, NKE) ──────────────────────
     #   손익 표면 줄이 「Interest expense (income), net」 하나라 이자비용 태그가 없다(InterestIncomeExpenseNonoperatingNet = 이자수익 − 이자비용).
@@ -1155,6 +1262,72 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             합 += 차
         return 합
 
+    # ── 리스 표시줄(2026-12-05 미국시험 5회 새 결함 3 · 4회 7번 A2 리스 이중 셈) ─────────────────────────────
+    #   39 · 47 · 19 는 운용 · 금융 리스 태그를 더한다. 그런데 회사는 리스 금액을 다른 표면 줄 안에 싣기도 한다(인스턴스의 표시줄 목록).
+    #   ① 금융리스가 운용리스 줄 안에 있다(MCD: 「Long-term lease liability」 14,147 = 운용 11,817 + 금융 2,329 를 OperatingLeaseLiabilityNoncurrent 로
+    #      태그). 표시줄 목록이 운용리스 줄을 가리키거나, 운용리스 만기표 현재가치(지급액 - 이자 몫)에 금융리스를 더한 값이 운용 태그 합과 맞으면
+    #      그 열의 운용 태그는 합계다. 금융 태그를 39 · 47 에 또 더하지 않고, 리스구분의 운용 몫은 합계 - 금융으로 적는다. 금융 몫을 모르는 열(10-Q)은 적어 둔다
+    #   ② 리스 금액이 다른 13번 행의 줄 안에 있다(AZO 금융리스부채: 미지급비용 · 기타비유동부채, 금융 사용권: 유형자산. TXN 운용리스: 기타부채 · 기타자산).
+    #      리스 행에 남기고 그 행에서 뺀다(리스 금액은 리스 행 한 곳에서만 센다). 분류 · 스위치는 바꾸지 않는다
+    리표 = 리스표시줄(xbrl폴더 if xbrl폴더 is not None else os.path.join(RAW, "xbrl"))
+    _리스행 = {"OperatingLeaseLiabilityCurrent": 39, "FinanceLeaseLiabilityCurrent": 39,
+             "OperatingLeaseLiabilityNoncurrent": 47, "FinanceLeaseLiabilityNoncurrent": 47,
+             "OperatingLeaseRightOfUseAsset": 19, "FinanceLeaseRightOfUseAsset": 19}
+    _운용줄 = {"OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent", "OperatingLeaseLiability"}
+    금융in운용 = sorted(t for t, v in 리표.items() if t.startswith("FinanceLease") and "Liabilit" in t and set(v["줄"]) & _운용줄)
+
+    def _증언(t, i):
+        """표시줄 사실이 그 열 날짜(±10일)를 맥락으로 가졌나. 표시는 그 공시가 보인 날에만 믿는다(옛 열 · 뒤 10-Q 에 넘겨 짚지 않는다)."""
+        return any(abs(_일수(d, 기준일들[i])) <= 10 for d in ((리표.get(t) or {}).get("날") or []))
+    합계열, 금융몫모름, 리스옮김 = [False] * n, [], []
+    for i in range(n):
+        o = [_잔(t, i) for t in ("OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent")]
+        f = [_잔(t, i) for t in ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent")]
+        ft = _잔("FinanceLeaseLiability", i) or (sum(f) if all(x is not None for x in f) else None)
+        if None in o:
+            continue
+        만기 = False
+        지급, 이자 = _잔("LesseeOperatingLeaseLiabilityPaymentsDue", i), _잔("LesseeOperatingLeaseLiabilityUndiscountedExcessAmount", i)
+        if ft and 지급 and 이자 is not None:
+            허 = max(1.0, abs(sum(o)) * _리스합계허용)
+            만기 = abs(sum(o) - (지급 - 이자) - ft) <= 허 and abs(sum(o) - (지급 - 이자)) > 허
+        if not ft:
+            # 금융 몫 태그가 없는 열(10-Q): 앞 열에서 운용 태그가 합계였으면 같은 표시가 이어진다고 보고 물음만 세운다(값은 그대로)
+            if any(합계열[:i]):
+                금융몫모름.append(i)
+            continue
+        if not (만기 or any(_증언(t, i) for t in 금융in운용)):
+            continue
+        합계열[i] = True
+        for t, L in (("FinanceLeaseLiabilityCurrent", 39), ("FinanceLeaseLiabilityNoncurrent", 47)):
+            v = _잔(t, i)
+            if v and t in (태그.get(str(L)) or []) and _값(L, i) is not None:
+                원천[str(L)][i] = _값(L, i) - v
+                리스옮김.append("%s열 %d 에서 %s %s 를 뺌(운용 태그가 금융을 품은 합계)" % (열글[i], L, t, format(int(v), ",")))
+    if any(합계열) or 금융몫모름:
+        주의.append("**리스: 운용리스 태그가 금융리스를 품은 합계입니다**(%s). 금융 태그를 39 · 47 에 또 더하지 않았습니다(%s열). %s"
+                   % ("표시줄 목록 %s" % " · ".join(금융in운용) if 금융in운용 else "운용리스 만기표 현재가치 + 금융리스 = 운용 태그 합",
+                      "·".join(열글[i] for i in range(n) if 합계열[i]) or "없음",
+                      ("금융 몫을 모르는 열 %s 은 39 · 47 에 금융리스가 섞인 채입니다(원천 물음)" % "·".join(열글[i] for i in 금융몫모름)) if 금융몫모름 else ""))
+    for t, L in sorted(_리스행.items()):
+        if t not in 리표 or t not in (태그.get(str(L)) or []):
+            continue
+        for X in 리표[t]["줄"]:
+            if X == t or X in _리스행 or X in _운용줄:
+                continue
+            R = next((r for r, ts in 태그.items() if r != str(L) and X in (ts or []) and r.isdigit()), None)
+            if R is None:
+                continue
+            for i in range(n):
+                if not _증언(t, i):
+                    continue
+                v, rv = _잔(t, i), _값(int(R), i)
+                if v and rv is not None and rv >= v:
+                    원천[R][i] = rv - v
+                    리스옮김.append("%s열 %s 에서 %s %s 를 뺌(표시줄 %s, 리스는 %d 에서 센다)" % (열글[i], R, t, format(int(v), ","), X, L))
+    if any("표시줄" in s for s in 리스옮김):
+        주의.append("**리스 금액이 다른 표면 줄 안에 있어 그 행에서 뺐습니다**(리스는 19 · 39 · 47 한 곳에서 센다): %s"
+                   % " / ".join(s for s in 리스옮김 if "표시줄" in s))
     def _미배분(i, 소계, 행들, 차):
         """못 닫은 차이의 이름: 그 날 값이 있고 어느 행에도 안 쓰인 잔액 태그 가운데 금액이 차이와 같은 것(빠진 표면 줄).
         차이가 음수면 그 소계의 행에 쓰인 태그 가운데 금액이 차이와 같은 것(두 번 센 줄 의심). 값은 옮기지 않는다."""
@@ -1388,6 +1561,26 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                     "**큰 쪽이 전체인지 원문으로 확인하십시오**(실측: MCD 457 vs 2,199)"
                     % (format(int(_채택77), ","), _t, format(int(_v), ",")))
                 break
+    # ── 기타 자산 행의 분류 물음(2026-12-05 미국시험 5회 새 결함 4, MCD) ─────────────────────────
+    #   스캐폴드 기본(13번 J)은 31 기타비유동자산 · 13 · 29 기타금융자산 · 30 기타수취채권을 비영업자산으로 둔다. 소비처를 적지 않으면 그 잔액이 주주가치에
+    #   더해진다(MCD 31 Other assets 6,356M, 주당 약 9달러). 미국 공시의 「Other assets」 에는 영업 성격(선급 · 보증금 · 자본화 비용 · 가맹 관련 채권)이 섞인다.
+    #   기준일 열 금액이 자산총계의 문턱(`sec_원천문턱.json` 기타자산물음몫) 이상이면 분류를 정하지 않고 소비처 물음을 세운다(분류는 사람 몫)
+    기타물음 = []
+    _자총 = _값(33, n - 1)
+    for r in _기타자산물음행:
+        v = _값(r, n - 1)
+        if not v or not _자총 or abs(v) < abs(_자총) * _기타자산물음몫:
+            continue
+        기타물음.append({"번호": r, "종류": "소비처", "이름": 행이름.get(r, ""), "금액": v, "기본": "비영업자산",
+                       "물음": "기준일 열 %s(자산총계의 %.1f%%, 태그 %s)이 스캐폴드 기본(비영업자산)대로 두면 주주가치에 더해집니다. 미국 공시의 기타 자산 줄에는 "
+                               "영업 성격(선급 · 보증금 · 자본화 비용 · 가맹 관련 채권 따위)이 섞입니다. 주석으로 내역을 보고 소비처(%s)를 정합니다. "
+                               "기본대로 두려면 그 까닭을 사유로 적습니다"
+                               % (format(int(v), ","), 100.0 * v / _자총, " · ".join(태그.get(str(r)) or []) or "?",
+                                  " · ".join(("비영업자산", "영업자산", "운전자본", "명시적 제외")))})
+    if 기타물음:
+        주의.append("**기타 자산 행 %s 이 자산총계의 %.1f%% 문턱을 넘습니다.** 스캐폴드 기본(비영업자산)대로 두면 주주가치에 더해집니다. "
+                   "소비처를 정하도록 물음을 올렸습니다" % (" · ".join("%d %s" % (q["번호"], format(int(q["금액"]), ",")) for q in 기타물음),
+                                                    100.0 * _기타자산물음몫))
     # 1.1.3(A5) — 리스 구분(운용 · 금융)을 잔액일마다 따로 적는다. 39 · 47 · 19 는 둘을 합친 행이라 US GAAP 운용리스(리스료가 영업비용에 남는다)를
     #   브리지에서 또 빼면 이중 차감이다 — `리스판정.py` 가 이 칸을 읽어 회계기준 · 리스 구분으로 판정하고 고친다(행 값은 여기서 바꾸지 않는다)
     리스구분 = {"회계기준": "US GAAP" if us else ("IFRS" if ifrs else None), "잔액일": list(기준일들)}
@@ -1396,6 +1589,27 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                  ("운용사용권", "OperatingLeaseRightOfUseAsset"), ("금융사용권", "FinanceLeaseRightOfUseAsset")):
         리스구분[칸] = [(_고르기(us, (t,), 잔액뽑기(기준일들[i]), 통화)[0] if us else None) for i in range(len(기준일들))]
     리스구분["태그"] = {k: 태그.get(k) for k in ("17", "19", "39", "47")}
+    # 미국시험 5회 새 결함 3: 운용 태그가 합계인 열은 운용 몫 = 합계 - 금융(리스판정이 「이미 갈라짐」 으로 잘못 읽지 않게). 표시줄 · 합계 열 · 금융 몫 모르는 열을 함께 적는다
+    for i in range(n):
+        if 합계열[i]:
+            for 운, 금 in (("운용부채유동", "금융부채유동"), ("운용부채비유동", "금융부채비유동")):
+                if 리스구분[운][i] is not None and 리스구분[금][i]:
+                    리스구분[운][i] = 리스구분[운][i] - 리스구분[금][i]
+    리스구분["합계열"] = 합계열
+    리스구분["금융몫모름"] = [기준일들[i] for i in 금융몫모름]
+    리스구분["표시줄"] = 리표
+    리스구분["옮김"] = 리스옮김
+    리스물음 = []
+    if (n - 1) in 금융몫모름:
+        앞 = next((i for i in range(n - 2, -1, -1) if 합계열[i]), None)
+        앞금 = (리스구분["금융부채유동"][앞] or 0.0) + (리스구분["금융부채비유동"][앞] or 0.0) if 앞 is not None else None
+        리스물음.append({"번호": None, "종류": "리스", "이름": "기준일 열 39 · 47 의 금융리스",
+                       "물음": "기준일 열 39 · 47 리스부채(%s · %s)는 운용리스 태그로 실렸지만 금융리스를 품은 합계입니다(%s). 이 열의 금융리스 금액은 태그가 없습니다%s. "
+                               "주석에서 기준일 금융리스 금액을 읽어 이자부부채 줄(38 · 45)로 옮길지 정합니다. 섞인 채로 리스 스위치(리스부채포함)를 「제외」 로 두면 "
+                               "금융리스도 순차입에서 빠집니다. 스위치 값과 39 · 47 · 19 소비처는 사람이 정합니다"
+                               % (format(int(_값(39, n - 1) or 0), ","), format(int(_값(47, n - 1) or 0), ","),
+                                  "표시줄 목록 %s" % " · ".join(금융in운용) if 금융in운용 else "운용리스 만기표 대조",
+                                  (", 직전 합계 열 %s 금융리스 %s" % (기준일들[앞], format(int(앞금), ","))) if 앞금 else "")})
     return {"원천": 원천, "태그": 태그, "못찾음": 못찾음, "리스구분": 리스구분,
             "못찾은이름": {str(r): 행이름.get(r, "?") for r in 못찾음},
             "빈필수": 빈필수,
@@ -1403,7 +1617,8 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             "주의": 주의, "통화": 통화, "소계대조": 소계대조, "미배분": 미배분,
             "잔액일": 기준일들, "흐름기간": 흐름기간들,
             "가중주식": 가중, "주식수출처": 주식출처,
-            "주식수클래스": {열글[i]: {m: v[0] for m, v in sorted(칸.items())} for i, 칸 in sorted(클쓴.items())}}
+            "주식수클래스": {열글[i]: {m: v[0] for m, v in sorted(칸.items())} for i, 칸 in sorted(클쓴.items())},
+            "물음": 자물음 + 기타물음 + 리스물음}
 
 
 def 회사분기말들(cf):
@@ -1583,6 +1798,10 @@ def main():
         print()
         for s in out["주의"]:
             print("  ※ %s" % s)
+    if out.get("물음"):
+        print()
+        for q in out["물음"]:
+            print("  ? 물음 %s %s: %s" % ("" if q.get("번호") is None else "13번 %s" % q["번호"], q.get("이름") or q.get("종류") or "", q.get("물음") or ""))
     if out["빈필수"]:
         print()
         print("  ★ **꼭 있어야 하는데 빈 행** — %s"
