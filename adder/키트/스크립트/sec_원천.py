@@ -92,6 +92,8 @@ RAW = os.path.join(ROOT, "_raw")
     36: (False, ("OtherAccountsPayableAndAccruedLiabilities",)),
     37: (False, ("ShortTermBorrowings", "OtherShortTermBorrowings",
                  "CommercialPaper")),
+    # 38 유동성장기부채: 대표 태그 하나. 그 열에 값이 없을 때 차례로 볼 대체 태그(DebtCurrent 등)는 `sec_원천문턱.json` 「유동차입대체태그」 에 둔다
+    #   (2026-12-05 미국시험 3회 결함 7, ADBE: 재무상태표 「Debt, current portion」 1,597M 이 DebtCurrent 로만 태그돼 9M26A 38 이 비었다)
     38: (False, ("LongTermDebtCurrent",)),
     39: (True,  ("OperatingLeaseLiabilityCurrent", "FinanceLeaseLiabilityCurrent")),
     40: (False, ("AccruedLiabilitiesCurrentAndNoncurrent",)),
@@ -322,6 +324,8 @@ _기본문턱 = {
     "분할의심띠": (0.6, 1.6),
     "주식수가중대조띠": (0.9, 1.1),
     "영업외대조허용": (0.002,),
+    "유동차입대체태그": ("DebtCurrent", "LongTermNotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent"),
+    "유동차입총액태그": ("DebtCurrent",),
 }
 
 
@@ -348,6 +352,11 @@ _미배분제외말 = _문턱("미배분제외말")
 _분할띠 = _문턱("분할의심띠")
 _가중띠 = _문턱("주식수가중대조띠")
 _영업외허용 = _문턱("영업외대조허용")[0]
+# 38 유동성장기부채의 대체 태그를 대표 태그 뒤에 잇는다(열마다 값이 있는 첫 태그 · 비합산). 총액 태그(DebtCurrent)는 단기차입을 품을 수 있어
+# 그 열에 37 이 따로 있으면 값은 두고 겹침 의심을 알린다(조립 끝의 「유동 차입 겹침」)
+_유동차입대체 = tuple(t for t in _문턱("유동차입대체태그") if t not in 잔액표[38][1])
+_유동차입총액 = set(_문턱("유동차입총액태그"))
+잔액표[38] = (False, 잔액표[38][1] + _유동차입대체)
 # 표면 묶음 줄이 품는 몫 — `LongTermInvestments`(Equity and other investments)는 지분법 · 지분증권 · 채무증권을 한 줄로 낸다.
 # 그 안의 몫이 20 · 27 · 28 · 29 로 이미 잡혀 있을 수 있어, **그 행들의 부분집합을 뺀 나머지**를 29 에 더하는 꼴까지 맞대 본다
 # (품은 행의 값은 그대로 두어 지분법 몫이 20 에 남는다).
@@ -537,6 +546,17 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             if all(x is None for x in 셋):
                 못찾음.append(행)
 
+    # 주식수 칸마다의 출처(2026-12-05 미국시험 3회 결함 8): 어느 태그 · 어느 날 사실 · 어느 공시. `공시채움.py` ⑤ 가 95 · 96 을 옮길 때 근거에 적는다
+    주식출처 = {str(행): [None] * n for 행 in 주식표}
+
+    def _사실(t, 날, ns=None):
+        """잔액 태그 `t` 의 그 날(없으면 근접 안 가장 가까운) 사실 하나: {날 · 양식 · 접수일} | None. 잔액뽑기와 같은 고름."""
+        arr = (((ns if ns is not None else us).get(t) or {}).get("units") or {}).get("shares") or []
+        후보 = [x for x in arr if "start" not in x and x.get("end")]
+        정 = sorted((x for x in 후보 if x.get("end") == 날), key=lambda x: (x.get("filed") or ""))
+        x = 정[-1] if 정 else _가까운(후보, 날)
+        return {"날": x.get("end"), "양식": x.get("form"), "접수일": x.get("filed")} if x else None
+
     for 행, 후보 in sorted(주식표.items()):
         셋, 태그들 = [], set()
         for i in range(n):
@@ -544,6 +564,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             for one in 후보:
                 v, t = _고르기(us, (one,), 잔액뽑기(기준일들[i]))
                 if v is not None:
+                    주식출처[str(행)][i] = dict(_사실(one, 기준일들[i]) or {}, 어떻게="us-gaap:%s(재무상태표)" % one)
                     break
             셋.append(v)
             태그들.update(t)
@@ -805,6 +826,8 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
         if not 칸 or len(칸) < 2:
             return None
         클쓴[i] = 칸
+        주식출처["97"][i] = {"어떻게": "주식 클래스별 기말 유통주식수의 합(XBRL 인스턴스 · 주식 클래스 축)", "날": 날 if 날 in 클표 else 가[0][1],
+                          "접수번호": " · ".join(sorted({"%s" % v[1] for v in 칸.values() if v[1]}))}
         return sum(v[0] for v in 칸.values())
     if 97 in 못찾음 or any(x is None for x in (원천.get("97") or [None] * n)):
         _채우기(97, _클래스합, "주식 클래스별 기말 유통주식수의 합(받아 둔 XBRL 인스턴스의 CommonStockSharesOutstanding · 주식 클래스 축 · "
@@ -842,6 +865,8 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                           "주식수가 없습니다 — 10-Q 원문 표지에서 클래스별로 세십시오"
                           % (낡음, 끝, 기준))
                 return None
+        주식출처["97"][i] = {"어떻게": "dei:EntityCommonStockSharesOutstanding(보고서 표지)", "날": 끝 or None,
+                          "양식": 쓸[-1].get("form"), "접수일": 쓸[-1].get("filed")}
         return float(쓸[-1]["val"])
     _채우기(97, _주식, "dei:EntityCommonStockSharesOutstanding(표지 기재)")
 
@@ -866,6 +891,11 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     희석씀 = []
 
     def _가중주식(i):
+        if 가중["기본"][i] is None and 가중["희석"][i] is None:
+            return None
+        주식출처["97"][i] = {"어떻게": "가중평균 %s 주식수(기간 %s~%s · 기말 주식수가 아님)" % ("기본" if 가중["기본"][i] is not None else "희석",
+                                                                        흐름기간들[i][0], 흐름기간들[i][1]),
+                          "날": 흐름기간들[i][1], "추정": True}
         if 가중["기본"][i] is not None:
             return 가중["기본"][i]
         if 가중["희석"][i] is not None:
@@ -1227,6 +1257,20 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                 "…AndCapitalLeaseObligations 로 이동해 브리지가 순현금으로 착시). "
                 "**10-Q 원문 BS 로 그 열을 덮으십시오** — 직전 값으로 메우지 않습니다"
                 % (행, 행이름.get(행, "")))
+    # ── 유동 차입 겹침: 38 을 총액 태그(DebtCurrent: 단기차입 + 유동성장기부채)로 채운 열에 37 단기차입이 따로 있으면 두 번 셀 수 있다.
+    #   값은 고치지 않고 알린다(표면에 두 줄로 서면 겹치지 않는다. 원문 재무상태표로 사람이 가른다)
+    _겹 = []
+    for i in range(n):
+        if _값(38, i) is None or _값(37, i) is None:
+            continue
+        for t in 잔액표[38][1]:
+            if _고르기(us, (t,), 잔액뽑기(기준일들[i]), 통화)[0] is not None:
+                if t in _유동차입총액:
+                    _겹.append("%s열 %s %s · 37 %s" % (열글[i], t, format(int(_값(38, i)), ","), format(int(_값(37, i)), ",")))
+                break
+    if _겹:
+        주의.append("**38행 유동성장기부채를 총액 태그로 채운 열에 37행 단기차입금이 따로 있습니다**(%s). 총액 태그는 단기차입을 품을 수 있어 "
+                   "두 번 셀 수 있습니다. 10-Q · 10-K 재무상태표 표면 줄로 가르십시오(값은 고치지 않았습니다)" % " / ".join(_겹))
     # ── 상각 태그 병존 경고 — 채택값의 2배가 넘는 다른 후보가 있으면 알린다
     # (실측: MCD 가 DepreciationDepletionAndAmortization 457 을 채택했는데 전체는
     #  DepreciationAndAmortization 2,199 — 상각이 1/5 로 잡힐 뻔).
@@ -1258,7 +1302,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             "빈필수이름": {str(r): 행이름.get(r, "?") for r in 빈필수},
             "주의": 주의, "통화": 통화, "소계대조": 소계대조, "미배분": 미배분,
             "잔액일": 기준일들, "흐름기간": 흐름기간들,
-            "가중주식": 가중,
+            "가중주식": 가중, "주식수출처": 주식출처,
             "주식수클래스": {열글[i]: {m: v[0] for m, v in sorted(칸.items())} for i, 칸 in sorted(클쓴.items())}}
 
 

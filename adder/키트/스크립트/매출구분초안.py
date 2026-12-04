@@ -222,15 +222,25 @@ def 상태공간복원(상태):
     return 낸 or None
 
 
-def 부문후보(부문):
+def 부문후보(부문, 층=None):
     """`_raw/부문매출.json`(부문매출/1) 다음 {부문 이름: {열: 값}}, 보고부문 가운데 값이 0 이 아닌 열이 있는 것. 넥센 6차 결함 6:
-    A3 `유형.구분별` 이 비면(부문 이름 주변 낱말이 문턱에 못 미친 회사) 구분 줄이 0 이 되던 자리를 공시 부문 표로 세운다."""
+    A3 `유형.구분별` 이 비면(부문 이름 주변 낱말이 문턱에 못 미친 회사) 구분 줄이 0 이 되던 자리를 공시 부문 표로 세운다.
+    보고부문 구조가 공시마다 다르면(`구조변경` · sec_부문) 사람이 고른 층(「연차」 · 「분기」)의 멤버만 세운다. 고르지 않았으면 세우지 않는다
+    (2026-12-05 미국시험 3회 결함 6: 두 층을 나란히 세우면 같은 매출을 두 번 센다)."""
     if not isinstance(부문, dict) or 부문.get("형식") != "부문매출/1":
         return {}
     값표 = ((부문.get("값표") or {}).get("매출") or {})
+    구조 = 부문.get("구조변경") if isinstance(부문.get("구조변경"), dict) else None
+    허용 = None
+    if 구조:
+        if 층 not in ("연차", "분기"):
+            return {}
+        허용 = {x.get("멤버") for x in ((구조.get(층) or {}).get("보고부문") or []) if isinstance(x, dict)}
     낸 = {}
     for m in 부문.get("멤버") or []:
         if not isinstance(m, dict) or m.get("종류") not in (None, "보고부문", "기타"):
+            continue
+        if 허용 is not None and m.get("멤버") not in 허용:
             continue
         칸 = {k: (v or {}).get("값") for k, v in (값표.get(m.get("멤버")) or {}).items()}
         if any(isinstance(x, (int, float)) and x for x in 칸.values()):
@@ -238,10 +248,11 @@ def 부문후보(부문):
     return 낸
 
 
-def 초안(동, 웹, 가정, 대응=None, 상태=None, 부문=None):
+def 초안(동, 웹, 가정, 대응=None, 상태=None, 부문=None, 부문층=None):
     유형 = ((동 or {}).get("유형") or {})
     구분별 = 유형.get("구분별") or {}
-    부후 = {} if 구분별 else 부문후보(부문)
+    부후 = {} if 구분별 else 부문후보(부문, 부문층)
+    구조 = (부문 or {}).get("구조변경") if isinstance(부문, dict) and isinstance(부문.get("구조변경"), dict) else None
     경 = [x for x in ((웹 or {}).get("경제갈래") or []) if isinstance(x, dict)]
     경제갈래수 = (웹 or {}).get("경제갈래수")
     if not isinstance(경제갈래수, (int, float)) and 경:
@@ -252,7 +263,10 @@ def 초안(동, 웹, 가정, 대응=None, 상태=None, 부문=None):
          "유형": 유형.get("판정") or [],
          "공시갈래수": len(구분별) or len(부후) or None, "공시갈래": list(구분별) or list(부후),
          "공시갈래_출처": ("A3 유형.구분별(부문 이름 후보, 본선이 부문 주석으로 확인한다)" if 구분별 else
-                     "부문매출.json(%s, 외부 매출이 있는 보고부문)" % ((부문 or {}).get("도구") or "부문 표") if 부후 else "없음, 본선이 부문 주석에서 센다"),
+                     "부문매출.json(%s, 외부 매출이 있는 보고부문%s)" % ((부문 or {}).get("도구") or "부문 표", (", %s 층" % 부문층) if 구조 else "") if 부후 else
+                     ("부문매출.json 의 보고부문 구조가 공시마다 다르다(%s). 사람이 층을 고르기 전에는 구분 줄을 세우지 않는다(--부문층 연차 | 분기)"
+                      % " 대 ".join("%s %d부문" % (k, len((구조.get(k) or {}).get("보고부문") or [])) for k in ("연차", "분기")))
+                     if 구조 else "없음, 본선이 부문 주석에서 센다"),
          "경제갈래수": 경제갈래수, "경제갈래": [{"이름": x.get("스트림"), "P": x.get("P_이름"), "Q": x.get("Q_이름"), "물리단위": x.get("물리_단위"),
                                        "공시가주나": x.get("공시가_주나"), "외부분모": x.get("외부_분모")} for x in 경],
          "구분": [{"공시갈래": n, "유형후보": t, "경제갈래": [], "판정": None, "방법": None, "Q지표": None, "P지표": None,
@@ -268,6 +282,11 @@ def 초안(동, 웹, 가정, 대응=None, 상태=None, 부문=None):
                       "구분[].방법(P×Q · 단가역산 · 물량역산 · 생산능력 · 점유율+생산능력 · 성장률 · 판매단가 밑값 · 저량 굴림(잔고 소진 · 가입자 · 설치기반) · 합계(상위 구분 = 하위 구분의 합))",
                       "구분[].경제갈래 · Q지표 · P지표 · 매출구분(모델 구분 번호) · 기각축(축과 그 크기)",
                       "공시갈래수(부문 주석 확인) — 판정 파일이 관측.매출스트림 보다 뒤다(사람이 적은 관측이 먼저)"]}
+    if 구조:
+        낸["부문구조변경"] = {"연차": 구조.get("연차"), "분기": 구조.get("분기"), "고른층": 부문층 if 부문층 in ("연차", "분기") else None,
+                         "고를것": 구조.get("고를것"), "경보": 구조.get("경보")}
+        if 부문층 not in ("연차", "분기"):
+            낸["본선이_채울것"].insert(0, "부문 층 고르기(부문구조변경. 10-K 와 최근 10-Q 의 보고부문이 다르다): 고른 뒤 --부문층 연차 | 분기 로 다시 돌린다")
     복원 = 상태공간복원(상태)
     if 복원:
         낸["상태공간복원"] = 복원
@@ -313,6 +332,8 @@ def main():
     ap.add_argument("--상태공간", default=os.path.join("_raw", "상태공간.json"), help="상태공간.py 산출(있으면 구분별 P · Q 복원 판정을 옮긴다)")
     ap.add_argument("--부문매출", default=os.path.join("_raw", "부문매출.json"),
                     help="부문매출/1(dart_원천 · sec_부문 산출). A3 유형.구분별 이 비면 이 파일의 보고부문으로 구분 줄을 세운다")
+    ap.add_argument("--부문층", choices=("연차", "분기"), default=None,
+                    help="부문매출.json 의 보고부문 구조가 공시마다 다를 때(구조변경) 구분 줄을 세울 층. 사람이 고른다(연차 = 10-K 층 · 분기 = 최근 10-Q 층)")
     ap.add_argument("-o", "--출력", default=os.path.join("_raw", "매출구분판정.json"))
     a = ap.parse_args()
     동, 웹 = _읽기(a.동인원천), _읽기(a.웹조사)
@@ -323,7 +344,7 @@ def main():
         return 입력오류
     가정 = _읽기(a.가정) if a.가정 else None
     try:
-        낸 = 초안(동, 웹, 가정, a.대응, 상태, 부문)
+        낸 = 초안(동, 웹, 가정, a.대응, 상태, 부문, a.부문층)
     except ValueError as e:
         sys.stderr.write("%s\n" % e)
         return 입력오류
@@ -342,6 +363,10 @@ def main():
                                          " · ".join("%s(%s)" % (x.get("이름") or x["원천"], "쓴다" if x.get("쓸수있나") else x.get("까닭", "")[:30])
                                                     for x in 낸["Q후보"][:6])))
     print("  P 후보 %d개 · 가동률 %s" % (len(낸["P후보"]), "있음" if isinstance(낸["가동률"], list) else (낸["가동률"] or "-")))
+    if 낸.get("부문구조변경"):
+        구 = 낸["부문구조변경"]
+        print("  경보 %s" % 구.get("경보"))
+        print("  %s" % ("고른 층: %s" % 구["고른층"] if 구.get("고른층") else "고를 것: %s" % 구.get("고를것")))
     if 낸.get("상태공간복원"):
         print("  상태공간 복원 판정 — %s" % " · ".join("%s %s" % (x.get("매출구분") or x.get("번호"), x.get("판정")) for x in 낸["상태공간복원"]))
     if a.관측이관 and a.가정:
