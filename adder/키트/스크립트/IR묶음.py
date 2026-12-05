@@ -137,8 +137,20 @@ def 실적8K고르기(sub, F, T):
     return 이번, (앞[-1] if 앞 else None)
 
 
-def _종류(이름, 글):
-    """첨부 이름이 먼저 · 글은 그다음(보도자료가 주주서한을 언급해도 주주서한으로 가르지 않는다)."""
+def _첨부형식들(글):
+    """접수 묶음의 `<접수번호>-index-headers.html` 글을 [(파일 이름, TYPE)] 로 읽는다. 못 읽으면 []. 사이자본거래.py 의 같은 이름 함수와 같은 읽기."""
+    글 = _html.unescape(글 or "")
+    낸 = []
+    for 덩 in re.split(r"<DOCUMENT>", 글)[1:]:
+        t = re.search(r"<TYPE>\s*([^\s<]+)", 덩)
+        n = re.search(r"<FILENAME>\s*([^\s<]+)", 덩)
+        if t and n:
+            낸.append((n.group(1).strip(), t.group(1).strip()))
+    return 낸
+
+
+def _종류(이름, 글, 형식=None):
+    """첨부 이름이 먼저 · 글은 그다음(보도자료가 주주서한을 언급해도 주주서한으로 가르지 않는다). 형식 = 첨부 TYPE(EX-99.1 따위)."""
     n = 이름.lower()
     if re.search(r"sharehold|letter", n):
         return "주주서한"
@@ -147,7 +159,7 @@ def _종류(이름, 글):
     s = 글[:4000].lower()
     if "dear fellow shareholders" in s or "dear shareholders" in s:
         return "주주서한"
-    if re.search(r"ex\w{0,3}99[-_.]?0?1", n) or re.search(r"reports? .{0,60}(quarter|results)", s):
+    if re.search(r"ex\w{0,3}99[-_.]?0?1", n) or re.match(r"(?i)EX-99\.0?1$", 형식 or "") or re.search(r"reports? .{0,60}(quarter|results)", s):
         return "보도자료"
     return "기타"
 
@@ -179,8 +191,16 @@ def 미국받기(회차, F, T, 판):
             판["실적묶음"].append(칸)
             continue
         이름들 = [x.get("name") for x in ((r.json().get("directory") or {}).get("item") or [])]
-        첨부 = [n for n in 이름들 if n and not re.match(r"\d{10}-\d{2}-\d{6}", n)
-                and re.search(r"(?i)ex[\w\-]{0,5}99|sharehold|letter|present|slide|deck", n) and re.search(r"(?i)\.(htm|html|pdf|txt)$", n)]   # 1.1.12 — 「ex-991」 따위 하이픈 이름
+        # 2026-12-05 미국시험 6회 새 결함 2(Starbucks EX-99.1 sbux-09272026xearningsrele.htm). 첨부 TYPE 으로 먼저 고르고 이름 꼴은 대체로 둔다
+        r3 = S.get("https://www.sec.gov/Archives/edgar/data/%d/%s/%s-index-headers.html" % (cik, acc, 행["accession"]), S.HEAD)
+        time.sleep(0.3)
+        형식 = dict(_첨부형식들(r3.text)) if r3 is not None else {}
+        if not 형식:
+            칸["경보"] = "첨부 TYPE 목록(index-headers)을 못 받아 파일 이름 꼴로만 골랐다"
+        첨부 = [n for n in 이름들 if n and not re.match(r"\d{10}-\d{2}-\d{6}", n) and re.search(r"(?i)\.(htm|html|pdf|txt)$", n)
+                and (re.match(r"(?i)EX-99", 형식.get(n) or "")
+                     or re.search(r"(?i)ex[\w\-]{0,5}99|sharehold|letter|present|slide|deck", n))]   # 1.1.12: 「ex-991」 따위 하이픈 이름
+        첨부.sort(key=lambda n: 0 if re.match(r"(?i)EX-99", 형식.get(n) or "") else 1)               # TYPE 이 맞는 것이 상한에서 잘리지 않게
         for n in 첨부[:6]:
             r2 = S.get("https://www.sec.gov/Archives/edgar/data/%d/%s/%s" % (cik, acc, n), S.HEAD)
             time.sleep(0.3)
@@ -200,8 +220,8 @@ def 미국받기(회차, F, T, 판):
             with io.open(저장 + ".txt", "w", encoding="utf-8") as f:
                 f.write(글)
             웹캐스트 = sorted(set(re.findall(r"https?://(?:ir|investor|investors)\.[A-Za-z0-9.\-/]+", 글)))[:3]
-            칸["첨부"].append({"파일": os.path.relpath(저장, 회차).replace("\\", "/"), "종류": _종류(n, 글), "글자수": len(글),
-                             "해시": _해시(r2.content), "웹캐스트": 웹캐스트})
+            칸["첨부"].append({"파일": os.path.relpath(저장, 회차).replace("\\", "/"), "종류": _종류(n, 글, 형식.get(n)), "글자수": len(글),
+                             "해시": _해시(r2.content), "웹캐스트": 웹캐스트, "형식": 형식.get(n)})
         판["실적묶음"].append(칸)
 
 

@@ -2437,8 +2437,14 @@ def _세율까닭(근글, 갈래):
             return _세re.search(r"(?<![A-Za-z0-9])%s%s" % (_세re.escape(w_), 끝), 글, _세re.I) is not None
         return w_ in 글
     마디 = _마디꼴.split(근글 or "")
-    if 갈래 == "예측낮음":                                    # 유효세율 갈래는 옛 판처럼 부정 마디를 가리지 않는다(국내 판정 그대로)
+    if 갈래 == "예측낮음":                                    # 유효세율 갈래는 이 부정 낱말을 쓰지 않고 아래 부정 마디 꼴로 거른다
         마디 = [m for m in 마디 if not any(있나(w_, m, "(?![A-Za-z0-9])") for w_ in 낱.get("부정") or [])]
+    elif 갈래 == "유효세율":                                  # 고침 41회 F27-5. 「근거 없음 · 확인 안 됨」 같은 부정 마디는 까닭이 아니다(판단값 세율까닭부정마디)
+        def 부정마디(w_, m):
+            if _세re.fullmatch(r"[\x00-\x7f]+", w_):
+                return _세re.search(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % r"\s+".join(_세re.escape(x) for x in w_.split()), m, _세re.I) is not None
+            return _세re.sub(r"\s+", "", w_) in _세re.sub(r"\s+", "", m)
+        마디 = [m for m in 마디 if not any(부정마디(w_, m) for w_ in _문턱("세율까닭부정마디") or [])]
     return any(있나(w_, m) for m in 마디 for w_ in 낱.get(갈래) or [])
 
 
@@ -11609,6 +11615,17 @@ def 이례신호검사(가정, 라벨):
         if not isinstance(신, list):
             경보.append(_검토("  %s — 「신호」 목록이 없다(형식 %s) — 도구 판을 확인한다" % (이름, 내용.get("형식")), "R-167"))
             continue
+        # 고침 41회 F27-3. 닫힘검사 결과에 찍힌 가정 지문이 지금 가정과 다르면 옛 신호를 세지 않고 다시 돌리라는 한 줄만 낸다(지문 없는 옛 결과는 종전대로)
+        if 이름 == "닫힘검사.json" and _가정곳 and isinstance(내용.get("가정지문"), dict) and 내용["가정지문"].get("전체"):
+            try:
+                import 가정해시 as _가해                     # noqa: PLC0415
+                _지금 = _가해.전체(json.load(io.open(_가정곳, encoding="utf-8")))
+            except Exception:                                # noqa: BLE001
+                _지금 = None
+            if _지금 and _지금 != 내용["가정지문"]["전체"]:
+                경보.append(_검토("  닫힘검사.json: 닫힘검사 결과가 지금 가정과 다름(닫힘검사 뒤 가정이 바뀜. 옛 신호 %d개는 싣지 않았다). 다시 돌릴 것: "
+                                "`python 스크립트/닫힘검사.py <가정>`" % len(신), "R-167"))
+                continue
         경 = [s for s in 신 if isinstance(s, dict) and s.get("등급") == "경보"]
         참 = [s for s in 신 if isinstance(s, dict) and s.get("등급") != "경보"]
         본.append("%s(경보 %d · 참고 %d · %s)" % (이름.replace(os.sep, "/"), len(경), len(참), 내용.get("만든날") or "날짜 없음"))

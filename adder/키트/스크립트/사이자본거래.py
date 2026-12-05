@@ -31,7 +31,8 @@
   ① 결과(실행)만 다리에 든다 — 결정은 `반영: false`(참고). 결과가 없는데 결정 기간이 (F, T] 를 걸치면 **확인 불가**(실행분 미공시)로 이름을 남긴다
   ② 자기주식 결과보고서는 일자별 줄을 (F, T] 로 가른다 — F 이하 줄은 F 재무상태표 · T 뒤 줄은 평가기준일 후 사건
   ③ 처분 목적 · 상대방이 보수 · 보상 · 임직원(주식 보상)이면 현금 유입 0(처분가액은 보상 평가액) — 주식수만 늘린다(사람 확인 표지)
-  ④ 배당 — 결정일 ≤ F 면 반영 안 함(F 미지급배당금 또는 F 전 지급). F < 결정일 ≤ T 면 지급일이 T 이하(또는 지급일 미기재 · 배당기준일 T 이하 —
+  ④ 배당: 결정일 ≤ F 면 반영 안 함(F 미지급배당금 또는 F 전 지급). 미국 경로는 그 F 미지급배당이 13번 브리지 차감 행(문턱 `미지급배당차감행`)에
+     따로 실렸는지 원천 조립 태그로 보고, 아니면(대개 35 미지급비용 안 운전자본) 확인 불가다. F < 결정일 ≤ T 면 지급일이 T 이하(또는 지급일 미기재 · 배당기준일 T 이하:
      T 주가는 배당락 뒤이고 T 에 미지급배당금이 부채로 선다)면 반영 · 배당기준일이 T 뒤면 반영 안 함(T 주가가 배당 권리를 품는다). 현물배당은 확인 필요
   ⑤ 소각 — 이미 자기주식인 주식(또는 취득 예정 자기주식)의 소각은 유통주식수를 바꾸지 않는다(기록만 · 13번 135 에 넣지 않는다)
   ⑥ 전환 · 교환 — 현금이 아니라 사채가 주식으로 바뀐다. 주식수는 134 로 · 청구금액은 `부채감소` 로 두고 재무기준일 이자부부채에 그 사채가 들었는지
@@ -270,6 +271,31 @@ def _F미지급상태(F미지급, 총액):
     return "모자람", 글 + ": 선언 총액 %s 보다 작다" % _글수(abs(총액))
 
 
+def 미지급배당자리(조립, 태그):
+    """원천 조립(`_raw/원천_조립.json` 의 「태그」)에서 F 미지급배당 태그가 따로 실린 13번 행을 찾는다. 돌려줌 {"행", "차감", "글"}. 순수 · 네트워크 0.
+    차감 = 그 행이 문턱 `미지급배당차감행`(브리지에서 빼는 자리) 안이다. 미국 공시는 미지급배당을 대개 미지급비용(35, 운전자본) 안에 둔다(us6 Starbucks)."""
+    if not isinstance(조립, dict) or not isinstance(조립.get("태그"), dict):
+        return {"행": None, "차감": False, "글": "원천 조립(_raw/원천_조립.json)을 읽지 못해 미지급배당이 13번 어느 행에 있는지 모른다"}
+    행들 = sorted(int(r) for r, ts in 조립["태그"].items()
+                if "%s" % r and ("%s" % r).isdigit() and 태그 and any(태그 in ("%s" % t) for t in (ts if isinstance(ts, list) else [])))
+    차감 = [r for r in 행들 if r in 문턱["미지급배당차감행"]]
+    if 차감:
+        return {"행": 차감[0], "차감": True, "글": "미지급배당이 13번 %d 에 따로 실렸다(문턱 미지급배당차감행)" % 차감[0]}
+    if 행들:
+        return {"행": 행들[0], "차감": False, "글": "미지급배당이 13번 %d 에 실렸는데 이 행은 문턱 미지급배당차감행(%s) 밖이다: 운전자본으로 남으면 브리지에서 빠지지 않는다"
+                                               % (행들[0], " · ".join("%d" % x for x in 문턱["미지급배당차감행"]))}
+    return {"행": None, "차감": False, "글": "미지급배당이 13번 어느 행에도 따로 실리지 않았다(원천 조립 태그). 미국 공시는 대개 미지급비용(35, 운전자본) 안에 둔다: "
+                                         "그대로면 브리지 어디서도 빠지지 않는다"}
+
+
+def _자리글(F미지급):
+    """F 미지급배당이 브리지 차감 자리에 있으면 None, 아니면(모르면) 글. 자리를 보지 않은 F미지급(자리 키 없음)은 모르는 것으로 본다."""
+    자 = (F미지급 or {}).get("자리")
+    if isinstance(자, dict) and 자.get("차감"):
+        return None
+    return (자.get("글") if isinstance(자, dict) else None) or "미지급배당이 13번 브리지 차감 행에 따로 실렸는지 보지 못했다"
+
+
 def _T판정(기준일, 지급일, T, 머리, 미국):
     """F 재무상태표에 없는 배당의 평가기준일 판정(규칙 ④ 의 (F, T] 결정 쪽)."""
     if 지급일 and 지급일 <= T:
@@ -300,13 +326,25 @@ def 배당판정(결정일, 기준일, 지급일, F, T, F미지급=_안봄, 총�
         if 결정일 or (공시일 and 공시일 <= F):
             머리 = "결정일 %s ≤ 재무기준일" % 결정일 if 결정일 else "결정일 미기재 · 공시일 %s ≤ 재무기준일" % 공시일
             if 상 == "있음":
-                return False, 지급일 or 기준일, "%s · 지급이 F 뒤 · %s: F 재무상태표의 미지급배당이다(이월 다리에서 빼지 않는다)" % (머리, 글)
+                # us6 Starbucks: F 미지급배당 718.2M 이 35 미지급비용 안 운전자본에 남아 133 에서도 브리지에서도 빠지지 않았다
+                자 = _자리글(F미지급)
+                if 자 is None:
+                    return False, 지급일 or 기준일, "%s · 지급이 F 뒤 · %s: F 재무상태표의 미지급배당이다(이월 다리에서 빼지 않는다). %s" % (
+                        머리, 글, F미지급["자리"]["글"])
+                return None, 지급일 or 기준일, ("확인 불가: %s · 지급이 F 뒤 · %s 이나 %s. 사람이 미지급배당 몫을 13번 브리지 차감 행(42 따위)으로 가르고 133 을 "
+                                             "「없음 확인」 으로 닫거나, 운전자본에 남기면 133 에 지급 현금을 적는다" % (머리, 글, 자))
             if 상 == "없음":
                 return _T판정(기준일, 지급일, T, "%s 이나 %s: (F, T] 에 빠질 몫" % (머리, 글), True)
             return None, 지급일 or 기준일, ("확인 불가: %s · 지급이 F 뒤 · %s. F 재무상태표가 이 배당을 품는지 판정하지 못했다(사람이 F 재무상태표 · 다음 10-Q 로 133 을 적는다)"
                                          % (머리, 글))
         if 상 == "없음":
             return _T판정(기준일, 지급일, T, "결정일을 원문에서 못 읽었으나 %s: 선언이 언제든 F 재무상태표에 없다" % 글, True)
+        자 = _자리글(F미지급) if 상 == "있음" else None
+        if 자:
+            # us6 Starbucks: 「선언이 F 앞이면 F 미지급배당」 만 적으면 사람이 133 을 「없음 확인」 으로 닫고 35 안 미지급배당이 어디서도 빠지지 않는다
+            return None, 지급일 or 기준일, ("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 %s 는 선언일이 아니다) · %s. %s. 선언이 F 뒤면 (F, T] 판정이고, "
+                                         "F 앞이어도 미지급배당 몫을 13번 브리지 차감 행(42 따위)으로 가르지 않으면 133 에 지급 현금을 적는다(사람이 회사 발표로 "
+                                         "선언일을 본다)" % (공시일 or "?", 글, 자))
         return None, 지급일 or 기준일, ("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 %s 는 선언일이 아니다) · %s. 선언이 F 앞이면 F 미지급배당, "
                                      "F 뒤면 (F, T] 판정이다(사람이 회사 발표로 선언일을 보고 133 을 적는다)" % (공시일 or "?", 글))
     if not 결정일:
@@ -715,7 +753,9 @@ def 사람닫음(가정, 번호, 열):
     시작만 본다: 도구가 적는 확인 불가 글(「확인 불가: … 닫는 길: … 「사람 확인: 출처」 …」)은 안내 속에 그 낱말을 품는다.
     표지 뒤 출처가 비었거나 공백 · 구두점뿐이면 닫지 않는다(us4: 「Human confirmed:」 만 적어도 닫혔다).
     표지는 낱말 경계로 맞춘다: 표지 바로 뒤가 글자 · 숫자면 표지가 아니다(판정 26: 「사람 확인함」 · 「Human confirmedx」 가 닫혔다).
-    출처가 자리표시(문턱 `사람닫음자리표시`: 미확인 · 추후 · N/A · TBD · 「출처」 따위)뿐이면 닫지 않는다(판정 26 D26-7)."""
+    출처가 자리표시(문턱 `사람닫음자리표시`: 미확인 · 추후 · N/A · TBD · 「출처」 따위)뿐이면 닫지 않는다(판정 26 D26-7).
+    출처에 미결 낱말(문턱 `사람닫음미결꼴`: 예정 · 검토 중 · to be confirmed · pending 따위)이 있거나 출처 꼴(문턱 `사람닫음출처꼴`:
+    문서 종류 낱말 · 날짜 · 쪽 · 접수번호 · 공시 이름)이 하나도 없으면 닫지 않는다(판정 27 F27-4. 목록을 늘리지 않고 출처 꼴을 요구한다)."""
     return 사람닫음까닭(가정, 번호, 열) is None
 
 
@@ -737,7 +777,20 @@ def 사람닫음까닭(가정, 번호, 열):
         return "표지 뒤 출처가 비었다"
     if 자리표시출처(글):
         return "표지 뒤 출처 「%s」 는 자리표시라 출처로 받지 않는다" % re.sub(r"^[\W_]+", "", 글).strip()[:40]
-    return None
+    # 고침 41회 F27-4. 출처 꼴(판단값 사람닫음출처꼴)이 하나는 있어야 한다. 미결 낱말(사람닫음미결꼴)이 든 마디(, ; ( ) · 로 자른 조각)의
+    # 출처 꼴은 세지 않는다(「공시 예정」 · 「next 10-Q not yet filed」 는 출처가 아니다. 다른 마디의 「FY2026 10-K」 는 출처다)
+    정 = unicodedata.normalize("NFKC", 글)
+    끊 = [0] + [m.end() for m in re.finditer(r"[,;()\[\]·、「」]", 정)] + [len(정) + 1]
+    마디 = [정[끊[i]:끊[i + 1]] for i in range(len(끊) - 1)]
+    미결 = [bool(re.search(문턱["사람닫음미결꼴"], x)) for x in 마디]
+    for m in re.finditer(문턱["사람닫음출처꼴"], 정):
+        if not 미결[max(i for i in range(len(마디)) if 끊[i] <= m.start())]:
+            return None
+    미 = re.search(문턱["사람닫음미결꼴"], 정)
+    if 미:
+        return "표지 뒤 출처 「%s」 에 미결 낱말 「%s」 이 있어 출처로 받지 않는다" % (re.sub(r"^[\W_]+", "", 글).strip()[:40], 미.group(0))
+    return ("표지 뒤 출처 「%s」 에 출처 꼴(문서 종류 · 날짜 · 쪽 · 접수번호 · 공시 이름)이 없어 출처로 받지 않는다"
+            % re.sub(r"^[\W_]+", "", 글).strip()[:40])
 
 
 def 출처있음(글):
@@ -762,8 +815,8 @@ def 자리표시출처(글):
 def 닫는길(번호, 열):
     """열린 칸을 닫는 길 하나(안내 글)."""
     return ("13번 %s 기준일 열(%s)에 회사 발표 · 다음 10-Q 의 값을 적고(사건이 없으면 0) 원천근거.%s 셋째 칸을 「사람 확인: 출처」"
-            "(사건이 없으면 「없음 확인: 출처」)로 적는다(예: 사람 확인: 10-Q 2026-09-30 p.12). 출처가 비었거나 자리표시(미확인 · 추후 · N/A · TBD 따위)면"
-            " 닫히지 않는다" % (번호, 열, 번호))
+            "(사건이 없으면 「없음 확인: 출처」)로 적는다(예: 사람 확인: 10-Q 2026-09-30 p.12). 출처는 문서 종류 · 날짜 · 쪽 · 접수번호 · 공시 이름 가운데"
+            " 하나를 담는다. 출처가 비었거나 자리표시(미확인 · 추후 · N/A · TBD 따위) · 미결 낱말(예정 · 검토 중 · pending 따위)이면 닫히지 않는다" % (번호, 열, 번호))
 
 
 def 열린칸(가정, 산출):
@@ -1029,9 +1082,11 @@ _기본문턱 = {
     "표지주식수최대경과일": 400,
     "같은배당날짜": ["지급일", "기준일", "결정일"],
     "첨부꼴": r"ex[\w\-]{0,5}99",
+    "첨부형식꼴": r"^EX-99",
     "정기배당태그": ["CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid"],
     "미지급배당태그": ["DividendsPayableCurrent", "DividendsPayableCurrentAndNoncurrent"],
     "미지급배당여유몫": 0.1,
+    "미지급배당차감행": [42, 52],
     "증액배당꼴": r"\b(?:increase|raise)[^$]{0,80}?\bdividends?\b[^$]{0,40}?(?:\$\s?[0-9.]+[^$]{0,30}?)?\bto\s+\$\s?([0-9]+(?:\.[0-9]+)?)",
     "조건부배당꼴": r"contingent\s+(?:up)?on\s+(?:the\s+)?(?:formal\s+)?declaration|subject\s+to\s+(?:the\s+)?(?:formal\s+)?declaration",
     "분기기간일": [75, 105],
@@ -1061,6 +1116,8 @@ _기본문턱 = {
     "사람닫음꼴": r"사람 확인|없음 확인|(?i:human confirmed|confirmed none)",
     "사람닫음자리표시": ["미확인", "확인 불가", "확인불가", "추후", "추후 확인", "미정", "0", "없음", "해당 없음", "모름", "출처", "「출처」", "출처 적기",
                   "N/A", "n/a", "NA", "TBD", "TBC", "none", "unknown", "pending", "later", "not applicable", "source", "x", "xx", "xxx", "?"],
+    "사람닫음출처꼴": "(?i)(?<!\\d)(?:19|20)\\d{2}\\s*[-./년]\\s*(?:0?[1-9]|1[0-2])(?!\\d)|(?<!\\d)(?:19|20)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])(?!\\d)|(?<![a-z])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+(?:19|20)\\d{2}(?!\\d)|(?<!\\d)\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?,?\\s+(?:19|20)\\d{2}(?!\\d)|(?<!\\d)(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\\d|3[01])/(?:19|20)\\d{2}(?!\\d)|(?<![a-z])pp?\\.\\s*\\d+|(?<![a-z])page\\s*\\d+|\\d+\\s*(?:쪽|페이지)|(?<!\\d)(?:19|20)\\d{12}(?!\\d)|(?<!\\d)\\d{10}-\\d{2}-\\d{6}(?!\\d)|접수\\s*번호\\s*:?\\s*\\d+|(?<![a-z0-9])(?:10-?k|10-?q|8-?k|6-k|20-f|40-f|11-k|def\\s*14a|s-[1348]|f-[134]|424b\\d|form\\s*[34]|sc\\s*13[dg]|13[dg])(?![a-z0-9])|(?<![a-z])(?:annual\\s+report|quarterly\\s+report|proxy|press\\s+release|earnings\\s+release|news\\s+release|transcript|filings?|prospectus|minutes|exhibit|edgar|dart|kind)(?![a-z])|보고서|보고|공시|공고|결정|신고서|설명서|의사록|결의|정관|명부|등기|회신|공문|확인서",
+    "사람닫음미결꼴": "(?i)예정(?![일액])|대기(?!업)|미확인|미정(?!산)|미기재|미공시|미보고|미제출|추후|나중|모름|(?:검토|확인|작성|준비|조회|요청)\\s*중|확인\\s*(?:필요|요망)|不明|未定|未確認|(?<![a-z])(?:tbd|tba|tbc|pending|awaiting|unconfirmed|unknown|to\\s+be\\s+(?:confirmed|determined|announced|checked|filed|reviewed)|not\\s+yet|none\\s+yet|yet\\s+to|in\\s+progress|under\\s+review)(?![a-z])",
     "자본부채8K항목": [["1.01", "중요 계약 체결(인수 · 대출 · 사채 계약)", ""], ["1.02", "중요 계약 종료", ""],
                    ["2.01", "인수 · 처분 완료", ""], ["2.03", "직접 금융 채무 · 부외 약정 발생", ""], ["2.04", "채무 가속 · 증가 사건", ""],
                    ["3.03", "주주 권리 중요 변경", ""], ["5.03", "정관 · 내규 변경(수권주식 · 주식분할 · 결산월)", ""],
@@ -1095,6 +1152,8 @@ def _문턱맞나(키, v):
             return bool(v) and all(x in ("지급일", "기준일", "결정일") for x in v)
         if 키 in ("정기배당태그", "미지급배당태그", "정기매입태그", "정기발행태그", "정기베스팅태그", "베스팅원천징수태그", "사람닫음자리표시"):
             return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
+        if 키 == "미지급배당차감행":
+            return isinstance(v, list) and bool(v) and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in v)
         if 키 == "분기기간일":
             return (isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in v)
                     and v[0] <= v[1])
@@ -1550,6 +1609,18 @@ def F미지급배당(cf, F):
     return {"값": None, "끝": None, "태그": None}
 
 
+def _자리붙임(F미지급, raw):
+    """F 미지급배당이 있으면 원천 조립에서 그 태그가 실린 13번 행을 붙인다(`미지급배당자리`). us6 Starbucks."""
+    if F미지급 and F미지급.get("값"):
+        p = os.path.join(raw, "원천_조립.json")
+        try:
+            조립 = json.load(io.open(p, encoding="utf-8")) if os.path.exists(p) else None
+        except (ValueError, OSError):
+            조립 = None
+        F미지급["자리"] = 미지급배당자리(조립, F미지급.get("태그"))
+    return F미지급
+
+
 def _달끝(d):
     x = datetime.date.fromisoformat(d)
     return (datetime.date(x.year + (x.month == 12), x.month % 12 + 1, 1) - datetime.timedelta(days=1)).isoformat()
@@ -1871,6 +1942,27 @@ def _글로(h):
 
 
 _첨부꼴 = re.compile(문턱["첨부꼴"], re.I)            # 「ex-99.1」 · 「ex991」 · 「ex_99109302026…htm」(IR묶음.py 와 같은 꼴)
+_첨부형식꼴 = re.compile(문턱["첨부형식꼴"], re.I)    # 첨부 문서의 TYPE(「EX-99.1」). 파일 이름이 꼴 밖이어도 받는다(us6 Starbucks sbux-09272026xearningsrele.htm)
+
+
+def 첨부형식들(글):
+    """접수 묶음의 `<접수번호>-index-headers.html` 글을 [(파일 이름, TYPE)] 로 읽는다. 순수 · 네트워크 0. 못 읽으면 []."""
+    글 = _html.unescape(글 or "")
+    낸 = []
+    for 덩 in re.split(r"<DOCUMENT>", 글)[1:]:
+        t = re.search(r"<TYPE>\s*([^\s<]+)", 덩)
+        n = re.search(r"<FILENAME>\s*([^\s<]+)", 덩)
+        if t and n:
+            낸.append((n.group(1).strip(), t.group(1).strip()))
+    return 낸
+
+
+def 첨부고르기(이름형식, 주문서, 최대=4):
+    """[(파일 이름, TYPE | None)] 에서 받을 파일 이름을 고른다. 주문서 · TYPE 이 첨부형식꼴(EX-99)인 것 · 이름이 첨부꼴인 것(TYPE 을 못 읽은 때의 대체). htm 만.
+    주문서를 먼저, TYPE 이 맞는 것을 그다음에 두어 최대 수에서 잘리지 않게 한다."""
+    고른 = [(0 if n == 주문서 else 1 if (t and _첨부형식꼴.search(t)) else 2, k, n) for k, (n, t) in enumerate(이름형식)
+           if n and re.search(r"\.htm", n, re.I) and (n == 주문서 or (t and _첨부형식꼴.search(t)) or _첨부꼴.search(n))]
+    return [n for _, _, n in sorted(고른)][:최대]
 
 
 def 미국(티커, F, T, raw, 오프라인=False):
@@ -1918,14 +2010,25 @@ def 미국(티커, F, T, raw, 오프라인=False):
         표 = os.path.join(d, "_고른.json")                                 # 첨부 고르기를 마친 표지: 없으면 옛 받기(첨부 빠졌을 수 있다)
         있 = sorted(glob.glob(os.path.join(d, "*.htm*")))
         못 = None
-        if (not 있 or not os.path.exists(표)) and not 오프라인 and H:
+        try:
+            표값 = json.load(io.open(표, encoding="utf-8")) if os.path.exists(표) else None
+        except (ValueError, OSError):
+            표값 = None
+        # us6 Starbucks: 파일 이름 꼴로만 고른 옛 표지(「형식」 없음)가 본문만 두었다. 실적 · 공정공시 · 기타 사건 8-K 면 TYPE 으로 다시 고른다
+        옛표 = (isinstance(표값, dict) and "형식" not in 표값 and bool(re.search(r"\b(2\.02|7\.01|8\.01)\b", 항목들[i] or ""))
+               and all(os.path.basename(q) == rec["primaryDocument"][i] for q in 있))
+        if (not 있 or 표값 is None or 옛표) and not 오프라인 and H:
             기 = "https://www.sec.gov/Archives/edgar/data/%d/%s/" % (cik, acc.replace("-", ""))
-            r = 받기(기 + "index.json")
-            이름들 = [x.get("name") for x in ((r.json().get("directory") or {}).get("item") or [])] if r.status_code == 200 else []
-            고른 = [n for n in 이름들 if n and re.search(r"\.htm", n, re.I) and (n == rec["primaryDocument"][i] or _첨부꼴.search(n))]
+            r = 받기(기 + "%s-index-headers.html" % acc)                   # 첨부 문서 TYPE(EX-99.1 따위). 못 받으면 index.json 이름 꼴로 대신한다
+            이름형식 = 첨부형식들(r.text) if r.status_code == 200 else []
+            if not 이름형식:
+                r = 받기(기 + "index.json")
+                이름형식 = [(x.get("name"), None) for x in ((r.json().get("directory") or {}).get("item") or [])] if r.status_code == 200 else []
+            고른 = 첨부고르기(이름형식, rec["primaryDocument"][i])
+            형식 = {n: t for n, t in 이름형식 if n in 고른}
             os.makedirs(d, exist_ok=True)
             받은 = []
-            for n in 고른[:4]:
+            for n in 고른:
                 if os.path.exists(os.path.join(d, n)):
                     받은.append(n)
                     continue
@@ -1933,12 +2036,15 @@ def 미국(티커, F, T, raw, 오프라인=False):
                 if r2.status_code == 200:
                     io.open(os.path.join(d, n), "w", encoding="utf-8", errors="ignore").write(r2.text)
                     받은.append(n)
-            if r.status_code == 200 and len(받은) == len(고른[:4]):
+            if r.status_code == 200 and len(받은) == len(고른):
                 with io.open(표, "w", encoding="utf-8") as fo:
-                    json.dump({"고른": 고른[:4], "꼴": _첨부꼴.pattern}, fo, ensure_ascii=False)
+                    json.dump({"고른": 고른, "꼴": _첨부꼴.pattern, "형식꼴": _첨부형식꼴.pattern, "형식": 형식}, fo, ensure_ascii=False)
             else:
                 못 = "목록 · 첨부 받기 실패(index %s)" % r.status_code
             있 = sorted(glob.glob(os.path.join(d, "*.htm*")))
+        elif 옛표 and 오프라인 and 제 > F:
+            낸["경보"].append("8-K %s(%s, Item %s): 옛 받기 표지가 첨부를 파일 이름 꼴로만 골라 본문만 있다. 이름이 꼴 밖인 EX-99 를 놓쳤을 수 있다"
+                            "(온라인으로 다시 돌리면 첨부 TYPE 으로 다시 고른다)" % (acc, 제, 항목들[i]))
         elif 있 and not os.path.exists(표) and 제 > F and re.search(r"\b(2\.02|7\.01|8\.01)\b", 항목들[i] or "") \
                 and not any(_첨부꼴.search(os.path.basename(q)) for q in 있):
             못 = "본문만 받아 두었고 첨부(EX-99)는 없다(옛 받기): 온라인으로 다시 돌린다"
@@ -2070,7 +2176,7 @@ def 미국(티커, F, T, raw, 오프라인=False):
     사건, 확인불가, 사람 = 미국모으기(팔K, F, T, (주, 끝, 출) if 주 else None, 정기들=정기, 배당이력=정기배당이력(cf, F),
                                매입이력=정기매입이력(cf, F), 표지줄음=표지감소(cf, F, T, 인라인, F인라인),
                                발행이력=정기발행이력(cf, F), 표지늘음=표지증가(cf, F, T, 인라인, F인라인), 공모들=공모,
-                               F미지급=F미지급배당(cf, F), 베스팅=베스팅이력(cf, F, T))
+                               F미지급=_자리붙임(F미지급배당(cf, F), raw), 베스팅=베스팅이력(cf, F, T))
     셈.update({"8-K": len(팔K), "정기보고서": len(정기), "공모 · 등록": len(공모)})
     낸["사람볼사건"] = [{"날짜": s.get("날짜"), "접수번호": s.get("접수번호"), "제목": s.get("제목"), "글": s.get("확인상태")}
                     for s in 사건 if s.get("종류") == "자본부채"]
@@ -2078,7 +2184,11 @@ def 미국(티커, F, T, raw, 오프라인=False):
     #   (「확인한 사건 없음」 과 가르려고. 133 배당은 8-K · 정기보고서 선언 문단을 읽는다)
     안찾음 = {"131": "주식 보상 행사 · ESPP · 공모 발행 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · XBRL 정기 발행 이력 · 가득 주식수 이력 · 표지 주식수 증가 근거 없음)",
              "132": "자기주식 매입 금액은 공시에서 찾지 않는다(8-K 사건 꼴 · 매입 문장 · XBRL 정기 매입 이력 · 표지 주식수 감소 근거 없음)"}
-    낸["찾지않은칸"] = {"131": 안찾음["131"], "134": 안찾음["131"], "132": 안찾음["132"], "135": 안찾음["132"]}
+    # 미국시험 6회(Starbucks): 「근거 없음」 글을 모든 칸에 붙여 행사 · 매입 확인 불가가 선 칸에도 「근거 없음」 이라 적혔다.
+    #   글이 사실인 칸(사건 · 확인 불가가 닿지 않아 0 인 칸)에만 둔다. 확인 불가 칸은 빈칸까닭이, 사건을 센 칸은 건이 근거다
+    합 = 줄합계({"사건": 사건, "확인불가": 확인불가, "국가": "US"})
+    낸["찾지않은칸"] = {k: 안찾음[m] for k, m in (("131", "131"), ("134", "131"), ("132", "132"), ("135", "132"))
+                    if 합["칸"].get(k) == 0.0 and not 합["건"].get(k)}
     낸.update(사건=사건, 확인불가=확인불가, 사람이적는다=사람, 셈=셈)
     return 낸
 
