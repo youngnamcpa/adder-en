@@ -194,6 +194,7 @@
   "(−) 우선주": "(−) Preferred stock",
   "(−) 비지배지분": "(−) Noncontrolling interests",
   "(−) 순확정급여부채": "(−) Net defined benefit liability",
+  "(−) 순확정급여부채 · 부채성 차감": "(−) Net defined benefit liability and debt-like deductions",
   "(±) 기타 조정항목": "(±) Other adjustments",
   "재무기준일 주주가치": "Equity value at the financial data date",
   "이월 계수 (1 + 자기자본비용)^이월 연수": "Roll-forward factor",

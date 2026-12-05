@@ -334,7 +334,7 @@ class BetweenDatesEvidenceTests(unittest.TestCase):
     def test_english_closing_marks_close_the_line(self):
         def 가정(mark):
             return {"원천": {"133": {"C": 0.0}}, "원천근거": {"133": ["x", "2026-11-18", mark, None]}}
-        for mark in ("사람 확인: 회사 발표", "없음 확인: 10-Q", "Human confirmed: press release 2026-11-20",
+        for mark in ("사람 확인: 회사 발표 2026-11-20", "없음 확인: 10-Q", "Human confirmed: press release 2026-11-20",
                      "Confirmed none: 10-Q filed 2026-12-01", "human confirmed: 8-K 2026-11-20"):
             self.assertTrue(self.S.사람닫음(가정(mark), "133", "C"), mark)
         for mark in ("확인 불가: 빈칸. 닫는 길: 「사람 확인: 출처」", "Unverifiable: Human confirmed", ""):
@@ -1040,6 +1040,91 @@ class US6LetterTests(unittest.TestCase):
         self.assertIn("Open `Co_DCF.xlsx` in Microsoft Excel", text)
         self.assertNotIn("짓기", text)
         self.assertNotIn("_raw/", text)
+
+
+class Sync41TextTests(unittest.TestCase):
+    """Kit text: the closing path asks for a source form, US dividends payable that no bridge deduction line
+    carries, the finance lease note that 리스판정.py --고치기 adds to the evidence, share count evidence appended per
+    column, and the renamed bridge line."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 사이자본거래 as S  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.S, cls.F = S, F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def open_cell(self, line, reason):
+        return "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길(line, "C"), reason.strip()[:300])
+
+    def payable(self, tags):
+        F미 = {"값": 718200000.0, "끝": "2026-09-27", "태그": "DividendsPayableCurrent"}
+        if tags is not None:
+            F미["자리"] = self.S.미지급배당자리({"태그": tags} if tags != "unread" else None, "DividendsPayableCurrent")
+        return F미
+
+    def test_closing_path_names_the_source_forms(self):
+        en = self.tr(self.open_cell("133", "확인 불가: 8-K 원문을 읽지 못했다(글 없음)"))
+        self.assertIn("The source names a document type, a date, a page, an accession number or a filing name", en)
+        self.assertIn("or a source with a pending word (expected, under review, pending and the like)", en)
+
+    def test_dividends_payable_outside_the_bridge(self):
+        cases = [({"35": ["us-gaap:AccruedLiabilitiesCurrent"]}, "not carried separately on any sheet 13 line"),
+                 ({"35": ["us-gaap:DividendsPayableCurrent"]}, "sit on sheet 13 line 35, outside the bridge deduction lines (42, 52)"),
+                 ("unread", "the source assembly (_raw/원천_조립.json) could not be read"),
+                 (None, "not checked whether the dividends payable are carried separately")]
+        for tags, want in cases:
+            F미 = self.payable(tags)
+            ok, _d, why = self.S.배당판정("2026-09-10", None, "2026-11-27", "2026-09-27", "2026-12-04", F미지급=F미, 총액=718000000.0)
+            self.assertIsNone(ok, why)
+            en = self.tr(self.open_cell("133", why))
+            self.assertIn("Reason: Unverifiable: declared 2026-09-10 on or before the financial date; paid after F; "
+                          "dividends payable at F 718,200,000 (DividendsPayableCurrent, 2026-09-27), but ", en)
+            self.assertIn(want, en)
+            ok, _d, why = self.S.배당판정(None, None, "2026-11-27", "2026-09-27", "2026-12-04", F미지급=F미, 총액=718000000.0, 공시일="2026-10-29")
+            self.assertIsNone(ok, why)
+            en = self.tr(self.open_cell("133", why))
+            self.assertIn("(the filing date 2026-10-29 is not the declaration date); dividends payable at F 718,200,000 "
+                          "(DividendsPayableCurrent, 2026-09-27). ", en)
+            self.assertIn(want[:1].upper() + want[1:] if want.startswith("the source") else want, en)
+
+    def test_dividends_payable_on_a_deduction_line_is_not_a_reason(self):
+        ok, _d, _why = self.S.배당판정("2026-09-10", None, "2026-11-27", "2026-09-27", "2026-12-04",
+                                     F미지급=self.payable({"42": ["us-gaap:DividendsPayableCurrent"]}), 총액=718000000.0)
+        self.assertIs(ok, False)
+
+    def test_lease_fix_note_in_the_evidence(self):
+        text = open(os.path.join(E.KIT_SCRIPTS, "리스판정.py"), encoding="utf-8").read()
+        self.assertIn('"[계산] 리스판정 --고치기: 금융리스 몫 %s %s(원천 조립 리스구분 · %s 행과 맞바꿈)"', text)
+        en = self.tr("[공시] 10-K 재무상태표 us-gaap:OperatingLeaseLiabilityNoncurrent · [계산] 리스판정 --고치기: 금융리스 몫 빼고 "
+                     "C -528.482 · D -500.1(원천 조립 리스구분 · 38 행과 맞바꿈)")
+        self.assertIn("[Calculated] 리스판정.py --고치기: finance lease amount taken out (C -528.482, D -500.1; lease split "
+                      "in the source assembly, swapped with line 38)", en)
+        en = self.tr("[계산] 리스판정 --고치기: 금융리스 몫 더함 C +528.482(원천 조립 리스구분 · 39 행과 맞바꿈)")
+        self.assertIn("finance lease amount added (C +528.482;", en)
+        self.assertTrue(E.TOOL_TEXT_RE.search("x · [계산] 리스판정 --고치기: 금융리스 몫 더함 C +1(원천 조립 리스구분 · 39 행과 맞바꿈)"))
+
+    def test_share_evidence_appended_per_column(self):
+        first = ("[기본값] 발행주식총수: A2 원천_조립(sec_원천) 가중평균 기본 주식수(기간 2025-12-01~2026-08-29 · 기말 주식수가 아님) "
+                 "/ C 1,234,000(10-Q 2026-08-29) / 공시채움.py")
+        more = "[공시] 발행주식총수: A2 원천_조립(sec_원천) us-gaap:CommonStockSharesIssued(재무상태표) / D 17,082,810(10-Q 2024-05-31) / 공시채움.py"
+        en = self.tr("%s / FY2024A: %s" % (first, more))
+        self.assertIn(" / FY2024A: [Filing] Total shares issued: A2 source table (sec_원천.py) "
+                      "us-gaap:CommonStockSharesIssued (balance sheet)", en)
+        chk = "기본값 · 사람 확인 대기 · 단위 주(환산배율로 나누지 않음). 빈칸만 채웠다. 다르면 사람이 13번 95 에 바로 적는다(공시채움은 적힌 값을 덮지 않는다)"
+        en = self.tr("%s / FY2024A: %s" % (chk, chk.replace("기본값 · 사람 확인 대기", "도구 채움 · 사람 확인")))
+        self.assertIn(" / FY2024A: Auto-populated; for human review; unit: shares", en)
+
+    def test_renamed_bridge_line(self):
+        self.assertEqual(self.tr("(−) 순확정급여부채 · 부채성 차감"), "(−) Net defined benefit liability and debt-like deductions")
 
 
 if __name__ == "__main__":

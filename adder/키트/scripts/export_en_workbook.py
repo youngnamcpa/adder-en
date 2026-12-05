@@ -355,6 +355,11 @@ STRUCTURED_REGEXES += [
      "Basic and diluted were not added together"),
     (re.compile(r"계산: 67 이자수익 \u2212 이자 순액\(([^()]*), 수익이 양수인 순액\)"),
      lambda m: f"computed: line 67 interest income \u2212 net interest ({m.group(1).replace(' · ', ', ')}, net with income positive)"),
+    # 리스판정.py --고치기: the finance lease amounts moved between paired lines, added to the first evidence cell
+    (re.compile(r"\[계산\] 리스판정 --고치기: 금융리스 몫 (빼고|더함) ([A-Z]+ [+-][\d.e+-]+(?: · [A-Z]+ [+-][\d.e+-]+)*)"
+                r"\(원천 조립 리스구분 · (\d+) 행과 맞바꿈\)"),
+     lambda m: (f"[Calculated] 리스판정.py --고치기: finance lease amount {'taken out' if m.group(1) == '빼고' else 'added'} "
+                f"({m.group(2).replace(' · ', ', ')}; lease split in the source assembly, swapped with line {m.group(3)})")),
     (re.compile(r"보정: OperatingExpenses\(잔여와 일치\)"), "adjusted: OperatingExpenses (matches the residual)"),
     (re.compile(r"보정: 합산 ([^()]+?)\(잔여와 일치\)"), r"adjusted: sum \1 (matches the residual)"),
     # Sheet 17 column F (동인지도짓기.py): `<assumption path> · A-n(<line label>)`. The label is a kit label (`기타 매출액
@@ -860,6 +865,32 @@ _F_PAYABLE = [
     _O(_L(": 선언 총액을 못 세워 견주지 못했다", ": the declared total could not be set, so it was not compared")),
     _O(_L(": 선언 총액 ", ": below the declared total "), _V(_NUM), _L(" 보다 작다", "")),
 ]
+# 사이자본거래.미지급배당자리: which sheet 13 line carries the F dividends payable (only lines 42 and 52 leave the bridge)
+def _div_place(cap: bool):
+    """The placement sentence options; `cap` starts each English sentence with a capital (after a full stop)."""
+    def _c(frag):
+        kind, ko, en = frag
+        return (kind, ko, en[:1].upper() + en[1:]) if cap and kind == "L" and isinstance(en, str) else frag
+    return [(kind, [_c(x) if i == 0 else x for i, x in enumerate(sub)], en) for kind, sub, en in _DIV_PLACE]
+
+
+_DIV_PLACE = [
+    _O(_L("원천 조립(_raw/원천_조립.json)을 읽지 못해 미지급배당이 13번 어느 행에 있는지 모른다",
+          "the source assembly (_raw/원천_조립.json) could not be read, so the sheet 13 line that carries the dividends payable "
+          "is not known")),
+    _O(_L("미지급배당이 13번 ", "the dividends payable sit on sheet 13 line "), _V(r"\d+"),
+       _L(" 에 실렸는데 이 행은 문턱 미지급배당차감행(", ", outside the bridge deduction lines ("),
+       _V(r"\d+(?: · \d+)*", lambda x: x.replace(" · ", ", ")),
+       _L(") 밖이다: 운전자본으로 남으면 브리지에서 빠지지 않는다",
+          "): if they stay in working capital, they are not deducted in the bridge")),
+    _O(_L("미지급배당이 13번 어느 행에도 따로 실리지 않았다(원천 조립 태그). 미국 공시는 대개 미지급비용(35, 운전자본) 안에 둔다: "
+          "그대로면 브리지 어디서도 빠지지 않는다",
+          "the dividends payable are not carried separately on any sheet 13 line (source assembly tags). US filings usually "
+          "keep them inside accrued expenses (line 35, working capital): as they stand, they are not deducted anywhere in "
+          "the bridge")),
+    _O(_L("미지급배당이 13번 브리지 차감 행에 따로 실렸는지 보지 못했다",
+          "it was not checked whether the dividends payable are carried separately on a sheet 13 bridge deduction line")),
+]
 # the head of a dividend verdict (사이자본거래._T판정 머리)
 _DIV_HEAD = [
     _O(_L("(F, T] 결정 ", "(F, T] declaration "), _V(_DATE)),
@@ -991,6 +1022,24 @@ CAPTX_REASONS = [
         ". Could not judge whether the F balance sheet carries this dividend (enter line 133 from the F balance sheet and the "
         "next 10-Q)"),
      _DIV_TOTAL],
+    # the F dividends payable is not on a bridge deduction line (often inside accrued expenses, line 35)
+    [_L("확인 불가: ", "Unverifiable: "), _O(_L("결정일 ", "declared "), _V(_DATE)),
+     _O(_L("결정일 미기재 · 공시일 ", "declaration date not stated, filed "), _V(_DATE)),
+     _L(" ≤ 재무기준일 · 지급이 F 뒤 · ", " on or before the financial date; paid after F; "), *_F_PAYABLE,
+     _L(" 이나 ", ", but "), *_DIV_PLACE,
+     _L(". 사람이 미지급배당 몫을 13번 브리지 차감 행(42 따위)으로 가르고 133 을 「없음 확인」 으로 닫거나, 운전자본에 남기면 133 에 지급 현금을 적는다",
+        '. Move the dividends payable amount to a sheet 13 bridge deduction line (42 or similar) and close line 133 with '
+        '"Confirmed none", or, if it stays in working capital, enter the cash paid on line 133'),
+     _DIV_TOTAL],
+    [_L("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 ", "Unverifiable: the declaration date could not be read from the "
+                                                       "original (the filing date "),
+     _V(_DATE + r"|\?"), _L(" 는 선언일이 아니다) · ", " is not the declaration date); "), *_F_PAYABLE, _L(". ", ". "), *_div_place(True),
+     _L(". 선언이 F 뒤면 (F, T] 판정이고, F 앞이어도 미지급배당 몫을 13번 브리지 차감 행(42 따위)으로 가르지 않으면 133 에 지급 현금을 적는다"
+        "(사람이 회사 발표로 선언일을 본다)",
+        ". If it was declared after F, it is judged for (F, T]; if declared before F, enter the cash paid on line 133 unless "
+        "the dividends payable amount is moved to a sheet 13 bridge deduction line (42 or similar) (check the declaration "
+        "date in the company announcement)"),
+     _DIV_TOTAL],
     [_L("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 ", "Unverifiable: the declaration date could not be read from the "
                                                        "original (the filing date "),
      _V(_DATE + r"|\?"), _L(" 는 선언일이 아니다) · ", " is not the declaration date); "), *_F_PAYABLE,
@@ -1084,14 +1133,20 @@ def _tr_captx_reasons(s: str):
 # 사이자본거래.닫는길: how a person closes an open line (the closing marks also accept "Human confirmed" / "Confirmed none")
 CLOSE_PATH_RE = re.compile(r"13번 (\d+) 기준일 열\(([^)]+)\)에 회사 발표 · 다음 10-Q 의 값을 적고\(사건이 없으면 0\) 원천근거\.(\d+) 셋째 칸을 "
                            r"「사람 확인: 출처」\(사건이 없으면 「없음 확인: 출처」\)로 적는다(\. 출처가 비면 닫히지 않는다)?"
-                           r"(?:\(예: 사람 확인: ([^)]*)\)\. 출처가 비었거나 자리표시\(미확인 · 추후 · N/A · TBD 따위\)면 닫히지 않는다)?")
+                           r"(?:\(예: 사람 확인: ([^)]*)\)\. (출처는 문서 종류 · 날짜 · 쪽 · 접수번호 · 공시 이름 가운데 하나를 담는다\. )?"
+                           r"출처가 비었거나 자리표시\(미확인 · 추후 · N/A · TBD 따위\)( · 미결 낱말\(예정 · 검토 중 · pending 따위\)이)?면 "
+                           r"닫히지 않는다)?")
 
 
 def _tr_close_path(m) -> str:
     tail = ""
     if m.group(5) is not None:
-        tail = (f', for example "Human confirmed: {m.group(5)}". A mark with no source does not close the line, and neither '
-                f"does a placeholder source (unconfirmed, later, N/A, TBD and the like)")
+        tail = (f', for example "Human confirmed: {m.group(5)}". '
+                + ("The source names a document type, a date, a page, an accession number or a filing name. "
+                   if m.group(6) else "")
+                + "A mark with no source does not close the line, and neither does a placeholder source (unconfirmed, "
+                + "later, N/A, TBD and the like)"
+                + (" or a source with a pending word (expected, under review, pending and the like)" if m.group(7) else ""))
     elif m.group(4):
         tail = ". A mark with no source does not close the line"
     return (f"enter the value from the company announcement or the next 10-Q in the valuation-date column ({m.group(2)}) of "
@@ -1212,6 +1267,25 @@ US3_REGEXES = [
      _repl_share_check),
 ]
 STRUCTURED_REGEXES = US3_REGEXES + STRUCTURED_REGEXES
+
+
+# 공시채움 ⑤-1 filling an empty column of a line that already has evidence appends `/ <column>: <evidence>` instead of
+# overwriting (lines 95 and 96). Each piece is one of the share count forms above
+SHARE_JOIN_RE = re.compile(r" / ([A-Za-z][A-Za-z0-9]*): (?=\[(?:공시|기본값)\]|도구 채움 · 사람 확인|기본값 · 사람 확인 대기)")
+SHARE_FORM_RES = [rx for rx, _ in US3_REGEXES[-2:]]
+
+
+def _tr_share_joined(s: str, B: dict):
+    """A share count evidence cell with appended column pieces in English, or None when it is not that form."""
+    parts = SHARE_JOIN_RE.split(s)
+    if len(parts) < 3 or not any(rx.match(parts[0]) for rx in SHARE_FORM_RES):
+        return None
+    out = [translate_text(parts[0], B)]
+    for col, piece in zip(parts[1::2], parts[2::2]):
+        out.append(f"{col}: {translate_text(piece, B)}")
+    return " / ".join(out)
+
+
 
 
 def _tr_cost_diag(line_no: str, body: str) -> str:
@@ -1673,6 +1747,10 @@ def translate_text(s: str, B: dict) -> str:
             head = translate_text(cut[0], B)
             if not KO_RE.search(IDENT_RE.sub("", head)):
                 return f"{head}; {cut[1]}"
+    if " / " in s and KO_RE.search(s):
+        joined = _tr_share_joined(s, B)
+        if joined is not None:
+            return joined
     if s in B["values"]:
         return B["values"][s]
     if s in B["units"]:
@@ -2340,7 +2418,7 @@ AUTHOR_MIN = 4                # shorter assumptions strings (`기준`, `능력`)
 # `sec_원천.py` A2 tag notes (`… (소계 대조)`, `계산: …`, `보정: …`) are tool text even when the author copied them into
 # the assumptions file: the export translates them, and if it cannot they count as Korean
 TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+|\(소계 대조\)|계산: (?:CommonStock|매출 \u2212|자산총계|주식 클래스별|dei:|"
-                          r"\*\*가중평균|67 이자수익)|보정: (?:OperatingExpenses|합산 )")
+                          r"\*\*가중평균|67 이자수익)|보정: (?:OperatingExpenses|합산 )|리스판정 --고치기: 금융리스 몫")
 QUOTE_RE = re.compile(r'"[^"]*"|「[^」]*」|『[^』]*』')
 
 
