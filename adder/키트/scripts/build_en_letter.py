@@ -21,6 +21,24 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(HERE)
 KO_SCRIPTS = os.path.join(KIT, "스크립트")
+KO_RE = re.compile(r"[가-힣]")
+
+
+def _gate_names() -> dict:
+    """English names of the delivery gate conditions (`gate_conditions` in en_workbook_bundle.json)."""
+    try:
+        with io.open(os.path.join(HERE, "en_workbook_bundle.json"), encoding="utf-8") as f:
+            names = json.load(f).get("gate_conditions") or {}
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in names.items() if k != "뜻"}
+
+
+def _gate_name(cid: str, names: dict) -> str:
+    """`영문점검.ko` -> `English workbook check`; `.en` adds `(English-built workbook)`."""
+    base, _, lang = (cid or "").partition(".")
+    en = names.get(base) or ("condition %s" % cid if KO_RE.search(cid or "") else cid)
+    return en + (" (English-built workbook)" if lang == "en" else "")
 if KO_SCRIPTS not in sys.path:
     sys.path.insert(0, KO_SCRIPTS)
 
@@ -125,7 +143,7 @@ def _status_lines(A: dict, root: str) -> list:
     out = []
     gate = _read_json(os.path.join(root, "_raw", "납품관문.json"))
     if not isinstance(gate, dict):
-        out.append("- **Delivery gate**: not run for this folder (no `_raw/납품관문.json`). This memo is not a finished deliverable.")
+        out.append("- **Delivery gate**: not run for this folder (no gate record). This memo is not a finished deliverable.")
     else:
         conds = [c for c in (gate.get("조건") or []) if isinstance(c, dict)]
         open_ids = [c.get("id") or "?" for c in conds if c.get("판정") != "통과"]
@@ -134,19 +152,22 @@ def _status_lines(A: dict, root: str) -> list:
             txt = f"passed (all {total} conditions, recorded {gate.get('만든때') or 'unknown time'})"
         else:
             n = gate.get("미통과수") if isinstance(gate.get("미통과수"), int) else len(open_ids)
-            txt = (f"**NOT PASSED**: {n} of {total} conditions open" + (f" ({', '.join(open_ids)})" if open_ids else "")
+            names = _gate_names()
+            # the gate ids stay in brackets (the gate tool and its record use them); the English names follow
+            txt = (f"**NOT PASSED**: {n} of {total} conditions open"
+                   + (f" ({', '.join(open_ids)}), that is: {'; '.join(_gate_name(i, names) for i in open_ids)}" if open_ids else "")
                    + f", recorded {gate.get('만든때') or 'unknown time'}. This memo is not a finished deliverable")
         rec = ((gate.get("가정") or {}).get("해시")) if isinstance(gate.get("가정"), dict) else None
         if rec and rec != _assumptions_hash(A):
             txt += ". The gate record was made for another version of the assumptions file, so run the gate again"
-        out.append(f"- **Delivery gate** (`_raw/납품관문.json`): {txt}.")
+        out.append(f"- **Delivery gate** (gate record): {txt}.")
     ledger = _read_json(os.path.join(root, "_raw", "넘긴몫.json"))
     summ = (ledger.get("요약") or {}) if isinstance(ledger, dict) else None
     if summ is None:
-        out.append("- **Open items** (`_raw/넘긴몫.json`): no ledger found, so open items were not counted.")
+        out.append("- **Open items** (hand-off ledger): no ledger found, so open items were not counted.")
     else:
         kinds = summ.get("종류별미결") or {}
-        out.append(f"- **Open items** (`_raw/넘긴몫.json`): {summ.get('미결', 0)} open, "
+        out.append(f"- **Open items** (hand-off ledger): {summ.get('미결', 0)} open, "
                    f"{summ.get('사유로닫힘', 0)} closed with a written reason.")
         dflt = sum(v for k, v in kinds.items() if k in ("기본값", "기본값 의심") and isinstance(v, int))
         if dflt:
@@ -176,7 +197,7 @@ def _find_workbook(workbook_path, root: str):
     if workbook_path:
         shown = os.path.basename(workbook_path) if os.path.isabs(workbook_path) else workbook_path   # no local folder names
         return None, f"not found at `{shown}`"
-    return None, "not found (no `--workbook` given and no close record in `짓기/`)"
+    return None, "not found (no `--workbook` given and no workbook close record in this folder)"
 
 
 def _scenario_cell(workbook, root: str):
@@ -291,8 +312,8 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     narr = A.get("Narrative") if isinstance(A.get("Narrative"), dict) else {}
     root = os.path.dirname(os.path.abspath(assump_path))
     workbook, wb_note = _find_workbook(workbook_path, root)
-    inside = workbook and os.path.abspath(workbook).startswith(root + os.sep)
-    wb_name = (os.path.relpath(workbook, root) if inside else os.path.basename(workbook)) if workbook else None
+    # the reader gets the workbook file, not the kit's folder layout (`짓기/` is the kit's build folder)
+    wb_name = os.path.basename(workbook) if workbook else None
     scen_cell = _scenario_cell(workbook, root)
 
     lines = []
@@ -358,8 +379,8 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     lines.append(sec.head("Auditing & Updating Assumptions in Excel"))
     lines.append("")
     if not wb_name:
-        lines.append(f"No workbook was found ({wb_note}), so this memo describes no workbook. Build it with "
-                     "`스크립트/회차실행.py`, then run this script again with `--workbook 짓기/<Company>_DCF.xlsx`.")
+        lines.append(f"No workbook was found ({wb_note}), so this memo describes no workbook. Build the workbook first, "
+                     "then run this script again with `--workbook <path to Company_DCF.xlsx>`.")
         lines.append("")
     else:
         where = (f"Switch cell `{scen_cell}`" if scen_cell else
@@ -414,6 +435,12 @@ def main(argv=None) -> int:
 
     md_p, html_p = build_english_memo(args.assumptions, args.workbook, args.out)
     print(f"English valuation memorandum ready: {md_p} (HTML: {html_p})")
+    with io.open(md_p, encoding="utf-8") as f:
+        ko = [(i, ln) for i, ln in enumerate(f.read().splitlines(), 1) if KO_RE.search(ln)]
+    if ko:      # gate ids, kit file names and the author's own Korean words; listed so a reader-facing memo is checked
+        print(f"Korean left in the memo: {len(ko)} lines")
+        for i, ln in ko[:12]:
+            print(f"  line {i}: {ln[:110]}")
     return 0
 
 

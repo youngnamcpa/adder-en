@@ -7,7 +7,8 @@ recalculate):
     Korean text from the assumptions file, unfilled template guidance, titles quoted from a Korean filing, or only kit
     file names, flags and setting keys are listed by address instead (in the result and in `notes`, which the close
     record keeps).
-  * Korean in sheet names, defined names, comments, data validation and custom properties (must be 0).
+  * Korean in sheet names, defined names, font and cell style names, comments (text and author), data validation,
+    document and custom properties (must be 0; hidden names in the bundle's `kept_names` are listed instead).
   * Hyperlinks, formulas and defined names that name a sheet the workbook does not have (must be 0).
   * Both workbooks recalculated (LibreOffice, or Excel on Windows): every number, boolean, error and blank must
     match, 15. Checks included.
@@ -304,6 +305,16 @@ def _tr_extra(x: str) -> str:
     return _TR(x)
 
 
+def _table_exact(x: str):
+    """The kit tables' own English for `x` as a whole (values, units, cells, kit labels), or None."""
+    B = _CURRENT_B or {}
+    for key in ("values", "units", "cells", "kit_labels"):
+        hit = (B.get(key) or {}).get(x)
+        if hit is not None:
+            return hit
+    return None
+
+
 def _TR(x: str) -> str:
     """translate_text with the bundle, for regex callbacks (set by convert_workbook)."""
     return translate_text(x, _CURRENT_B) if _CURRENT_B else x
@@ -320,6 +331,41 @@ STRUCTURED_REGEXES += [
     (re.compile(r"^(.+?)\(뒤의 시나리오 손잡이\((.+)\)가 이 손잡이가 민 줄\s*(\d+)\s*을 보간 값으로 덮어쓴다\(분포를 움직이지 않는다\)\.\s*결합에서 뺐다,\s*홀로\s*([\d.]+%)\)$"),
      lambda m: (f"{_TR(m.group(1))} (a later scenario driver ({_TR(m.group(2))}) overwrites line {m.group(3)} that this "
                 f"driver moves with interpolated values, so the distribution does not move; left out of the joint run, alone {m.group(4)})")),
+    # sec_원천.py A2 tag notes (`_raw/원천_조립.json` 태그) that travel into 원천근거 when the author moves the assembled
+    # values onto sheet 13. Inside a longer note, so these patterns are not anchored
+    (re.compile(r"([+\u2212-])\s*([A-Za-z][\w:]*(?:\s*\u2212\s*\d+행)*)\(소계 대조\)"),
+     lambda m: "%s %s (subtotal tie-out)" % (m.group(1), re.sub(r"\s*\u2212\s*(\d+)행", " \u2212 line \\1", m.group(2)))),
+    (re.compile(r"계산: CommonStockSharesIssued - CommonStockSharesOutstanding\(같은 날\)"),
+     "computed: CommonStockSharesIssued - CommonStockSharesOutstanding (same date)"),
+    (re.compile(r"계산: 매출 \u2212 매출원가 \u2212 판관비"), "computed: revenue \u2212 cost of revenue \u2212 SG&A"),
+    (re.compile(r"계산: 매출 \u2212 총비용\(CostsAndExpenses\) \+ 이자\(폴백 2단\)"),
+     "computed: revenue \u2212 total costs (CostsAndExpenses) + interest (fallback step 2)"),
+    (re.compile(r"계산: 자산총계 \u2212 자본총계\(비지배 포함\)"),
+     "computed: total assets \u2212 total equity (incl. non-controlling interests)"),
+    (re.compile(r"계산: 주식 클래스별 기말 유통주식수의 합\(받아 둔 XBRL 인스턴스의 CommonStockSharesOutstanding · 주식 클래스 축 · "
+                r"재무상태표 반올림 단위 그대로\)"),
+     "computed: sum of period-end shares outstanding by share class (CommonStockSharesOutstanding in the downloaded XBRL "
+     "instance, share class axis, balance sheet rounding kept)"),
+    (re.compile(r"계산: dei:EntityCommonStockSharesOutstanding\(표지 기재\)"),
+     "computed: dei:EntityCommonStockSharesOutstanding (cover page)"),
+    (re.compile(r"계산: \*\*가중평균 기본\*\* 주식수\(기본이 없는 열만 희석\)\. 클래스별로 갈려 기말 유통주식수를 못 잡았습니다\. "
+                r"기말 수와 다르니 표지에서 확인하십시오\. 기본과 희석은 더하지 않았습니다"),
+     "computed: **weighted average basic** shares (diluted only in columns without basic). Shares are split by class, so "
+     "period-end shares outstanding could not be read. They differ from the period-end count, so check the cover page. "
+     "Basic and diluted were not added together"),
+    (re.compile(r"계산: 67 이자수익 \u2212 이자 순액\(([^()]*), 수익이 양수인 순액\)"),
+     lambda m: f"computed: line 67 interest income \u2212 net interest ({m.group(1).replace(' · ', ', ')}, net with income positive)"),
+    # 리스판정.py --고치기: the finance lease amounts moved between paired lines, added to the first evidence cell
+    (re.compile(r"\[계산\] 리스판정 --고치기: 금융리스 몫 (빼고|더함) ([A-Z]+ [+-][\d.e+-]+(?: · [A-Z]+ [+-][\d.e+-]+)*)"
+                r"\(원천 조립 리스구분 · (\d+) 행과 맞바꿈\)"),
+     lambda m: (f"[Calculated] 리스판정.py --고치기: finance lease amount {'taken out' if m.group(1) == '빼고' else 'added'} "
+                f"({m.group(2).replace(' · ', ', ')}; lease split in the source assembly, swapped with line {m.group(3)})")),
+    (re.compile(r"보정: OperatingExpenses\(잔여와 일치\)"), "adjusted: OperatingExpenses (matches the residual)"),
+    (re.compile(r"보정: 합산 ([^()]+?)\(잔여와 일치\)"), r"adjusted: sum \1 (matches the residual)"),
+    # Sheet 17 column F (동인지도짓기.py): `<assumption path> · A-n(<line label>)`. The label is a kit label (`기타 매출액
+    # 증가율`, the 기본형 template's segment 6) or `<segment name> <kit suffix>`, so it goes through the tables whole
+    (re.compile(r"^(구조\.[^\s·(]+)\s*·\s*(A-\d+)\((.+)\)$"),
+     lambda m: (lambda en: m.group(0) if en is None else f"{_TR(m.group(1))}; {m.group(2)}({en})")(_table_exact(m.group(3)))),
     # Sheet 17 judgment / tool basis strings
     (re.compile(r"^\[판단\]\s*매출구분판정에 이 구분의 대응(?:\([^)]*\))?이 없다,\s*가정 구조를 옮겼다(?:\(.*\))?$"),
      r"[Judgment] The segment revenue verdict has no entry for this segment; model structure carried over"),
@@ -476,6 +522,60 @@ LEFT_OUT_REASONS = [
 ]
 
 
+OVERWRITE_HEAD = "뒤의 시나리오 손잡이("
+OVERWRITE_MID = ")가 이 손잡이가 민 줄 "
+OVERWRITE_VERB = "을 보간 값으로 덮어쓴다"
+# 결합민감도.py `_덮인뺌`: the tail after the verb when some lines the driver moves are not overwritten
+OVERWRITE_LEFT_RE = re.compile(r"^\. 덮이지 않은 줄 (.+?) 이 남긴 주당가치 변화는 끝에서 (-?[\d.]+)% 로 홀로 최대변화 (-?[\d.]+)% 의 "
+                               r"(-?[\d.]+)% 다\(판단값 `결합덮임남은몫`\)(.*)$", re.S)
+
+
+def _tr_overwritten(r: str):
+    """`결합민감도.py` `_덮인뺌` reason: `뒤의 시나리오 손잡이(<names>)가 이 손잡이가 민 줄 <lines> 을 보간 값으로 덮어쓴다<tail>.
+    결합에서 뺐다`, cut at 100 characters on sheet 14. The cut can fall anywhere: inside the names, the lines, before,
+    inside or after the verb. None if `r` is not this reason."""
+    if not r.startswith(OVERWRITE_HEAD):
+        return None
+    body = r[len(OVERWRITE_HEAD):]
+    i = body.find(OVERWRITE_MID)
+    if i < 0:
+        names, cut_in_names = body, True
+        for j in range(len(body) - 1, -1, -1):
+            if body[j] == ")" and OVERWRITE_MID.startswith(body[j:].rstrip()):
+                names, cut_in_names = body[:j], False
+                break
+        names_en = ", ".join(_TR(x.strip()) for x in re.split(r"\s*·\s*", names) if x.strip())
+        return (f"a later scenario driver ({names_en}{'...' if cut_in_names else ''}) overwrites the lines this driver moves; "
+                f"left out of the joint run (text cut short)")
+    names_en = ", ".join(_TR(x.strip()) for x in re.split(r"\s*·\s*", body[:i]) if x.strip())
+    m = re.match(r"^([\d\s·]*\d)?\s*(.*)$", body[i + len(OVERWRITE_MID):], re.S)
+    lines = re.sub(r"\s*·\s*", ", ", (m.group(1) or "").strip())
+    after = m.group(2)
+    if after.startswith(OVERWRITE_VERB):
+        tail = after[len(OVERWRITE_VERB):]
+        cut = "" if "결합에서 뺐다" in tail else " (text cut short)"
+        if tail.startswith("(분포를 움직이지 않는다)"):
+            rest = "; the distribution does not move"
+        else:
+            ml = OVERWRITE_LEFT_RE.match(tail)
+            if ml:
+                left = re.sub(r"\s*·\s*", ", ", ml.group(1))
+                rest = (f"; the lines it does not overwrite ({left}) still change value per share by {ml.group(2)}% at the "
+                        f"range ends, {ml.group(4)}% of its {ml.group(3)}% largest change alone (setting "
+                        f"`자체검사문턱.결합덮임남은몫`)")
+            elif tail.startswith(". 덮이지 않은 줄"):
+                rest, cut = "; the lines it does not overwrite still move value", " (text cut short)"
+            else:
+                rest = "; lines it does not overwrite still move value (detail not translated)" if tail.strip(" .") else ""
+    elif not after.strip() or OVERWRITE_VERB.startswith(after.strip()):
+        rest, cut = "", " (text cut short)"
+        lines += "" if after.strip() else "..."          # cut inside the line list
+    else:
+        return None
+    return (f"a later scenario driver ({names_en}) overwrites line {lines or '...'} that this driver moves "
+            f"with interpolated values{rest}; left out of the joint run{cut}")
+
+
 def _tr_left_out_reason(r: str) -> str:
     """Why a driver was left out of the joint sensitivity (`결합민감도.py`, cut at 100 characters on sheet 14)."""
     r = r.strip()
@@ -483,23 +583,9 @@ def _tr_left_out_reason(r: str) -> str:
         m = rx.match(r)
         if m:
             return rep(m) if callable(rep) else rep
-    m = re.match(r"^뒤의 시나리오 손잡이\((.+)\)가 이 손잡이가 민 줄\s*(.+?)\s*을 보간 값으로\s*(.*)$", r, re.S)
-    verb = "덮어쓴다"
-    if m and not (m.group(3).startswith(verb) or verb.startswith(m.group(3))):
-        m = None                                     # the cut at 100 characters can fall inside or before the verb
-    if m:
-        tail = m.group(3)[len(verb):] if m.group(3).startswith(verb) else ""
-        rest = ("; the distribution does not move" if tail.startswith("(분포를 움직이지 않는다)")
-                else "; lines it does not overwrite still move value (detail not translated)" if tail.strip(" .") else "")
-        cut = "" if "결합에서 뺐다" in tail else " (text cut short)"
-        names = ", ".join(_TR(x.strip()) for x in re.split(r"\s*·\s*", m.group(1)))
-        return (f"a later scenario driver ({names}) overwrites line {m.group(2).replace(' · ', ', ')} that this driver moves "
-                f"with interpolated values{rest}; left out of the joint run{cut}")
-    m = re.match(r"^뒤의 시나리오 손잡이\(([^()]+)$", r, re.S)
-    if m:                                            # cut at 100 characters inside the list of later drivers
-        names = ", ".join(_TR(x.strip()) for x in re.split(r"\s*·\s*", m.group(1)))
-        return (f"a later scenario driver ({names}...) overwrites the lines this driver moves; left out of the joint run "
-                f"(text cut short)")
+    over = _tr_overwritten(r)
+    if over is not None:
+        return over
     m = re.match(r"^순위 밖, (척도 오류|기저 오류|정의 다름|자 불일치): (.*)$", r, re.S)
     if m:
         kind = {"척도 오류": "scale error", "기저 오류": "basis error", "정의 다름": "different definition",
@@ -779,6 +865,32 @@ _F_PAYABLE = [
     _O(_L(": 선언 총액을 못 세워 견주지 못했다", ": the declared total could not be set, so it was not compared")),
     _O(_L(": 선언 총액 ", ": below the declared total "), _V(_NUM), _L(" 보다 작다", "")),
 ]
+# 사이자본거래.미지급배당자리: which sheet 13 line carries the F dividends payable (only lines 42 and 52 leave the bridge)
+def _div_place(cap: bool):
+    """The placement sentence options; `cap` starts each English sentence with a capital (after a full stop)."""
+    def _c(frag):
+        kind, ko, en = frag
+        return (kind, ko, en[:1].upper() + en[1:]) if cap and kind == "L" and isinstance(en, str) else frag
+    return [(kind, [_c(x) if i == 0 else x for i, x in enumerate(sub)], en) for kind, sub, en in _DIV_PLACE]
+
+
+_DIV_PLACE = [
+    _O(_L("원천 조립(_raw/원천_조립.json)을 읽지 못해 미지급배당이 13번 어느 행에 있는지 모른다",
+          "the source assembly (_raw/원천_조립.json) could not be read, so the sheet 13 line that carries the dividends payable "
+          "is not known")),
+    _O(_L("미지급배당이 13번 ", "the dividends payable sit on sheet 13 line "), _V(r"\d+"),
+       _L(" 에 실렸는데 이 행은 문턱 미지급배당차감행(", ", outside the bridge deduction lines ("),
+       _V(r"\d+(?: · \d+)*", lambda x: x.replace(" · ", ", ")),
+       _L(") 밖이다: 운전자본으로 남으면 브리지에서 빠지지 않는다",
+          "): if they stay in working capital, they are not deducted in the bridge")),
+    _O(_L("미지급배당이 13번 어느 행에도 따로 실리지 않았다(원천 조립 태그). 미국 공시는 대개 미지급비용(35, 운전자본) 안에 둔다: "
+          "그대로면 브리지 어디서도 빠지지 않는다",
+          "the dividends payable are not carried separately on any sheet 13 line (source assembly tags). US filings usually "
+          "keep them inside accrued expenses (line 35, working capital): as they stand, they are not deducted anywhere in "
+          "the bridge")),
+    _O(_L("미지급배당이 13번 브리지 차감 행에 따로 실렸는지 보지 못했다",
+          "it was not checked whether the dividends payable are carried separately on a sheet 13 bridge deduction line")),
+]
 # the head of a dividend verdict (사이자본거래._T판정 머리)
 _DIV_HEAD = [
     _O(_L("(F, T] 결정 ", "(F, T] declaration "), _V(_DATE)),
@@ -910,6 +1022,24 @@ CAPTX_REASONS = [
         ". Could not judge whether the F balance sheet carries this dividend (enter line 133 from the F balance sheet and the "
         "next 10-Q)"),
      _DIV_TOTAL],
+    # the F dividends payable is not on a bridge deduction line (often inside accrued expenses, line 35)
+    [_L("확인 불가: ", "Unverifiable: "), _O(_L("결정일 ", "declared "), _V(_DATE)),
+     _O(_L("결정일 미기재 · 공시일 ", "declaration date not stated, filed "), _V(_DATE)),
+     _L(" ≤ 재무기준일 · 지급이 F 뒤 · ", " on or before the financial date; paid after F; "), *_F_PAYABLE,
+     _L(" 이나 ", ", but "), *_DIV_PLACE,
+     _L(". 사람이 미지급배당 몫을 13번 브리지 차감 행(42 따위)으로 가르고 133 을 「없음 확인」 으로 닫거나, 운전자본에 남기면 133 에 지급 현금을 적는다",
+        '. Move the dividends payable amount to a sheet 13 bridge deduction line (42 or similar) and close line 133 with '
+        '"Confirmed none", or, if it stays in working capital, enter the cash paid on line 133'),
+     _DIV_TOTAL],
+    [_L("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 ", "Unverifiable: the declaration date could not be read from the "
+                                                       "original (the filing date "),
+     _V(_DATE + r"|\?"), _L(" 는 선언일이 아니다) · ", " is not the declaration date); "), *_F_PAYABLE, _L(". ", ". "), *_div_place(True),
+     _L(". 선언이 F 뒤면 (F, T] 판정이고, F 앞이어도 미지급배당 몫을 13번 브리지 차감 행(42 따위)으로 가르지 않으면 133 에 지급 현금을 적는다"
+        "(사람이 회사 발표로 선언일을 본다)",
+        ". If it was declared after F, it is judged for (F, T]; if declared before F, enter the cash paid on line 133 unless "
+        "the dividends payable amount is moved to a sheet 13 bridge deduction line (42 or similar) (check the declaration "
+        "date in the company announcement)"),
+     _DIV_TOTAL],
     [_L("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 ", "Unverifiable: the declaration date could not be read from the "
                                                        "original (the filing date "),
      _V(_DATE + r"|\?"), _L(" 는 선언일이 아니다) · ", " is not the declaration date); "), *_F_PAYABLE,
@@ -1003,14 +1133,20 @@ def _tr_captx_reasons(s: str):
 # 사이자본거래.닫는길: how a person closes an open line (the closing marks also accept "Human confirmed" / "Confirmed none")
 CLOSE_PATH_RE = re.compile(r"13번 (\d+) 기준일 열\(([^)]+)\)에 회사 발표 · 다음 10-Q 의 값을 적고\(사건이 없으면 0\) 원천근거\.(\d+) 셋째 칸을 "
                            r"「사람 확인: 출처」\(사건이 없으면 「없음 확인: 출처」\)로 적는다(\. 출처가 비면 닫히지 않는다)?"
-                           r"(?:\(예: 사람 확인: ([^)]*)\)\. 출처가 비었거나 자리표시\(미확인 · 추후 · N/A · TBD 따위\)면 닫히지 않는다)?")
+                           r"(?:\(예: 사람 확인: ([^)]*)\)\. (출처는 문서 종류 · 날짜 · 쪽 · 접수번호 · 공시 이름 가운데 하나를 담는다\. )?"
+                           r"출처가 비었거나 자리표시\(미확인 · 추후 · N/A · TBD 따위\)( · 미결 낱말\(예정 · 검토 중 · pending 따위\)이)?면 "
+                           r"닫히지 않는다)?")
 
 
 def _tr_close_path(m) -> str:
     tail = ""
     if m.group(5) is not None:
-        tail = (f', for example "Human confirmed: {m.group(5)}". A mark with no source does not close the line, and neither '
-                f"does a placeholder source (unconfirmed, later, N/A, TBD and the like)")
+        tail = (f', for example "Human confirmed: {m.group(5)}". '
+                + ("The source names a document type, a date, a page, an accession number or a filing name. "
+                   if m.group(6) else "")
+                + "A mark with no source does not close the line, and neither does a placeholder source (unconfirmed, "
+                + "later, N/A, TBD and the like)"
+                + (" or a source with a pending word (expected, under review, pending and the like)" if m.group(7) else ""))
     elif m.group(4):
         tail = ". A mark with no source does not close the line"
     return (f"enter the value from the company announcement or the next 10-Q in the valuation-date column ({m.group(2)}) of "
@@ -1131,6 +1267,25 @@ US3_REGEXES = [
      _repl_share_check),
 ]
 STRUCTURED_REGEXES = US3_REGEXES + STRUCTURED_REGEXES
+
+
+# 공시채움 ⑤-1 filling an empty column of a line that already has evidence appends `/ <column>: <evidence>` instead of
+# overwriting (lines 95 and 96). Each piece is one of the share count forms above
+SHARE_JOIN_RE = re.compile(r" / ([A-Za-z][A-Za-z0-9]*): (?=\[(?:공시|기본값)\]|도구 채움 · 사람 확인|기본값 · 사람 확인 대기)")
+SHARE_FORM_RES = [rx for rx, _ in US3_REGEXES[-2:]]
+
+
+def _tr_share_joined(s: str, B: dict):
+    """A share count evidence cell with appended column pieces in English, or None when it is not that form."""
+    parts = SHARE_JOIN_RE.split(s)
+    if len(parts) < 3 or not any(rx.match(parts[0]) for rx in SHARE_FORM_RES):
+        return None
+    out = [translate_text(parts[0], B)]
+    for col, piece in zip(parts[1::2], parts[2::2]):
+        out.append(f"{col}: {translate_text(piece, B)}")
+    return " / ".join(out)
+
+
 
 
 def _tr_cost_diag(line_no: str, body: str) -> str:
@@ -1592,6 +1747,10 @@ def translate_text(s: str, B: dict) -> str:
             head = translate_text(cut[0], B)
             if not KO_RE.search(IDENT_RE.sub("", head)):
                 return f"{head}; {cut[1]}"
+    if " / " in s and KO_RE.search(s):
+        joined = _tr_share_joined(s, B)
+        if joined is not None:
+            return joined
     if s in B["values"]:
         return B["values"][s]
     if s in B["units"]:
@@ -1960,6 +2119,52 @@ class Translator:
         return f
 
 
+def _font_en(name, B: dict):
+    """English font for a Korean font name (`fonts` in the bundle: `map`, then `default`)."""
+    spec = B.get("fonts") or {}
+    return (spec.get("map") or {}).get(name) or spec.get("default") or "Calibri"
+
+
+def english_styles(wb, B: dict) -> dict:
+    """Font names and cell style names the reader sees in Excel (Home > Font, Cell Styles) in English.
+
+    The generator writes every font as `맑은 고딕` and names its cell styles in Korean (`값_입력`). Fonts are replaced in
+    place in the workbook's font list, so every cell, named style and conditional format keeps its font index; only
+    the name changes. Call this last, just before saving: openpyxl rebuilds the font index by value on the next lookup."""
+    from copy import copy as _copy
+    from openpyxl.utils.indexed_list import IndexedList
+    n_fonts = n_styles = 0
+    fonts = []
+    for f in wb._fonts:
+        if f is not None and KO_RE.search(f.name or ""):
+            f = _copy(f)
+            f.name = _font_en(f.name, B)
+            n_fonts += 1
+        fonts.append(f)
+    wb._fonts = IndexedList(fonts)
+    for d in (wb._differential_styles.styles or ()):
+        if getattr(d, "font", None) is not None and KO_RE.search(d.font.name or ""):
+            nf = _copy(d.font)
+            nf.name = _font_en(d.font.name, B)
+            d.font = nf
+            n_fonts += 1
+    names = B.get("named_styles") or {}
+    taken = {ns.name for ns in wb._named_styles}
+    for k, ns in enumerate(wb._named_styles):
+        if ns.font is not None and KO_RE.search(ns.font.name or ""):
+            nf = _copy(ns.font)
+            nf.name = _font_en(ns.font.name, B)
+            object.__setattr__(ns, "font", nf)      # not NamedStyle.__setattr__: that re-adds the font and moves its index
+        if KO_RE.search(ns.name or ""):
+            new = names.get(ns.name) or "ADDER_style_%d" % k
+            while new in taken:
+                new += "_"
+            taken.add(new)
+            ns.name = new
+            n_styles += 1
+    return {"fonts": n_fonts, "styles": n_styles}
+
+
 def scrub_openpyxl_props(wb):
     wb.properties.creator = "ADDER Valuation Kit"
     wb.properties.lastModifiedBy = ""
@@ -1969,6 +2174,9 @@ def scrub_openpyxl_props(wb):
     wb.properties.keywords = ""
     wb.properties.subject = ""
     wb.properties.category = ""
+    if KO_RE.search(wb.properties.title or ""):
+        t = translate_text(wb.properties.title, _CURRENT_B) if _CURRENT_B else ""
+        wb.properties.title = "" if KO_RE.search(t) else t
 
 
 def recalc_with_excel(xlsx_path: str) -> bool:
@@ -2207,7 +2415,10 @@ def _template_texts() -> set:
 
 
 AUTHOR_MIN = 4                # shorter assumptions strings (`기준`, `능력`) are too common to tell the author's words apart
-TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+")
+# `sec_원천.py` A2 tag notes (`… (소계 대조)`, `계산: …`, `보정: …`) are tool text even when the author copied them into
+# the assumptions file: the export translates them, and if it cannot they count as Korean
+TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+|\(소계 대조\)|계산: (?:CommonStock|매출 \u2212|자산총계|주식 클래스별|dei:|"
+                          r"\*\*가중평균|67 이자수익)|보정: (?:OperatingExpenses|합산 )|리스판정 --고치기: 금융리스 몫")
 QUOTE_RE = re.compile(r'"[^"]*"|「[^」]*」|『[^』]*』')
 
 
@@ -2358,7 +2569,9 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
     kept_quoted_source      cells whose only Korean is quoted from a Korean source document (「…」, a filing title)
     kept_kit_names          cells whose only Korean is kit file names, command flags and setting keys (`공시채움.py`)
     notes                   the translator's notes, then one `Kept in Korean (…)` note per kind above with every address
-    korean_other    Korean in sheet names, defined names, comments, data validation, custom properties
+    korean_other    Korean in sheet names, defined names (workbook and sheet scope), font and cell style names,
+                    comments (text and author), data validation, document and custom properties
+    kept_names      hidden defined names the bundle's `kept_names` allows (other kit tools look them up by name)
     broken_links    hyperlinks, formulas or defined names that name a sheet the workbook does not have
     recalc          both workbooks recalculated; every computed number, boolean, error and blank must match
                     (15. Checks included)"""
@@ -2414,17 +2627,36 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
                                 broken.append(f"{addr}: hyperlink to missing sheet {sh!r}")
                 if c.comment is not None and KO_RE.search(c.comment.text or ""):
                     other.append(f"{addr}: comment")
+                if c.comment is not None and KO_RE.search(c.comment.author or ""):
+                    other.append(f"{addr}: comment author")
         for dv in (ws.data_validations.dataValidation if ws.data_validations else ()):
             for attr in ("formula1", "formula2", "prompt", "error", "promptTitle", "errorTitle"):
                 if KO_RE.search(str(getattr(dv, attr, None) or "")):
                     other.append(f"'{ws.title}'!{dv.sqref}: data validation {attr}")
-    for name, dn in (wb.defined_names.items() if hasattr(wb.defined_names, "items") else []):
-        text = getattr(dn, "attr_text", "") or ""
-        if KO_RE.search(name) or KO_RE.search(text):
-            other.append(f"defined name {name!r}")
-        for m in SHEET_REF_RE.finditer(text):
-            if m.group(1).replace("''", "'") not in names:
-                broken.append(f"defined name {name!r} refers to missing sheet {m.group(1)!r}")
+    kept_names = []
+    allowed = (B or {}).get("kept_names") or {}
+    scopes = [("", wb.defined_names)] + [(f"'{ws.title}' ", ws.defined_names) for ws in wb.worksheets]
+    for where, scope in scopes:                       # workbook names, then sheet-scoped names (localSheetId)
+        for name, dn in (scope.items() if hasattr(scope, "items") else []):
+            text = getattr(dn, "attr_text", "") or ""
+            if KO_RE.search(name) or KO_RE.search(text):
+                if name in allowed and not KO_RE.search(text):
+                    kept_names.append(f"{where}defined name {name!r}")
+                else:
+                    other.append(f"{where}defined name {name!r}")
+            for m in SHEET_REF_RE.finditer(text):
+                if m.group(1).replace("''", "'") not in names:
+                    broken.append(f"{where}defined name {name!r} refers to missing sheet {m.group(1)!r}")
+    # what Excel shows as font and cell style names (Home > Font, Cell Styles), not cell text
+    ko_fonts = sorted({f.name for f in wb._fonts if f is not None and KO_RE.search(f.name or "")}
+                      | {d.font.name for d in (wb._differential_styles.styles or ())
+                         if getattr(d, "font", None) is not None and KO_RE.search(d.font.name or "")})
+    other += [f"font name {n!r}" for n in ko_fonts]
+    other += [f"cell style name {ns.name!r}" for ns in wb._named_styles if KO_RE.search(ns.name or "")]
+    for attr in ("title", "subject", "creator", "description", "keywords", "category", "lastModifiedBy", "identifier",
+                 "language", "version", "contentStatus"):
+        if KO_RE.search(str(getattr(wb.properties, attr, None) or "")):
+            other.append(f"document property {attr!r}")
     try:
         for p in wb.custom_doc_props.props:
             if KO_RE.search(p.name or "") or KO_RE.search(str(p.value or "")):
@@ -2432,8 +2664,9 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
     except AttributeError:
         pass
     res = {"korean_cells": ko_cells, "mistranslated": wrong, "kept_author": kept, "kept_template_guidance": kept_tpl, "kept_quoted_source": kept_quote,
-           "kept_kit_names": kept_ident, "korean_other": other, "broken_links": broken,
-           "notes": list(notes) + kept_notes(kept, kept_tpl, kept_quote, kept_ident)}
+           "kept_kit_names": kept_ident, "korean_other": other, "broken_links": broken, "kept_names": kept_names,
+           "notes": list(notes) + kept_notes(kept, kept_tpl, kept_quote, kept_ident)
+           + ([f"{KEPT_NOTE_HEAD}hidden names other kit tools read by name): " + ", ".join(kept_names)] if kept_names else [])}
     if recalc_check:
         tmp = tempfile.mkdtemp(prefix="adder_en_check_")
         try:
@@ -2499,7 +2732,9 @@ def format_check(res: dict, limit: int = 25) -> list:
         g = res["kept_kit_names"]
         L.append("  Kept in Korean (kit file names, command flags and setting keys only): %d cells" % len(g))
         L.append("    " + ", ".join(g[:limit]) + (" ..." if len(g) > limit else ""))
-    L.append("  Korean elsewhere (names, comments, validation, properties): %d" % len(res["korean_other"]))
+    if res.get("kept_names"):
+        L.append("  Kept in Korean (hidden names other kit tools read by name): " + ", ".join(res["kept_names"]))
+    L.append("  Korean elsewhere (names, fonts, styles, comments, validation, properties): %d" % len(res["korean_other"]))
     L += ["    " + x for x in res["korean_other"][:limit]]
     L.append("  Broken links: %d" % len(res["broken_links"]))
     L += ["    " + x for x in res["broken_links"][:limit]]
@@ -2650,6 +2885,9 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
                                     setattr(hl, attr, new)
                     if c.comment is not None and KO_RE.search(c.comment.text or ""):
                         c.comment.text = translate_text(c.comment.text, B)
+                    if c.comment is not None and KO_RE.search(c.comment.author or ""):
+                        au = translate_text(c.comment.author, B)
+                        c.comment.author = "ADDER" if KO_RE.search(au) else au
 
             for cf in ws.conditional_formatting:
                 for rule in cf.rules:
@@ -2695,8 +2933,9 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
             if ws.title in B["sheets"]:
                 ws.title = B["sheets"][ws.title]
 
-        if wb.defined_names:
-            for dn in wb.defined_names.values():
+        # workbook names and sheet-scoped names (a name with localSheetId lives on the sheet in openpyxl)
+        for scope in [wb.defined_names] + [ws.defined_names for ws in wb.worksheets]:
+            for dn in (scope.values() if scope else ()):
                 if dn.attr_text and ("'" in dn.attr_text or KO_RE.search(dn.attr_text)):
                     dn.attr_text = replace_sheet_refs(dn.attr_text, B["sheets"])
 
@@ -2720,6 +2959,7 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
             pass
 
         scrub_openpyxl_props(wb)
+        restyled = english_styles(wb, B)
         os.makedirs(os.path.dirname(os.path.abspath(dst_path)) or ".", exist_ok=True)
         wb.save(dst_path)
 
@@ -2745,6 +2985,8 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
     return {
         "translated_cells": n_cells,
         "translated_formulas": n_formulas,
+        "english_fonts": restyled["fonts"],
+        "english_style_names": restyled["styles"],
         "excel_recalculated": recalced,
         "remaining_korean_cells": rem_ko,
         "self_check": res,
