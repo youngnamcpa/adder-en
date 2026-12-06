@@ -1610,5 +1610,119 @@ class Sync43TextTests(unittest.TestCase):
                          "10-Q prior-year year-to-date, SEC XBRL companyfacts")
 
 
+class US9ShareJoinTests(unittest.TestCase):
+    """Kit text: 공시채움 ⑤-1 appends the A2 share count evidence to the author's own earlier evidence of lines 95 and 96
+    (`<old text> / FY2024A: [공시] 발행주식총수: ...`, US test 9, P&G); the export translates every appended piece."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 공시채움 as F  # noqa: PLC0415
+        cls.F = F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(ko, self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def written(self, old):
+        """The evidence the kit writes on lines 95 and 96 (`주식수옮길것` then `적기`) over the author's evidence `old`."""
+        import datetime  # noqa: PLC0415
+        import types  # noqa: PLC0415
+        cols = {"FY2024A": "2024-06-30", "FY2025A": "2025-06-30", "1Q27A": "2026-09-30"}
+        a2 = {"잔액일": list(cols.values()),
+              "원천": {"95": [4009200000.0] * 3, "96": [1652200000.0, 1667300000.0, 1691416857.0],
+                      "97": [2357000000.0, 2341900000.0, 2317783143.0]},
+              "태그": {"95": ["us-gaap:CommonStockSharesIssued(재무상태표)"], "96": ["us-gaap:TreasuryStockCommonShares(재무상태표)"],
+                     "97": ["dei:EntityCommonStockSharesOutstanding(보고서 표지)"]}}
+        a = {"원천": {"95": {}, "96": {}}, "원천근거": {"95": list(old), "96": list(old)}}
+        열들 = {c: types.SimpleNamespace(종료일=datetime.date.fromisoformat(d)) for c, d in cols.items()}
+        filled, _ = self.F.주식수옮길것(a, a2, list(cols), 열들, "2026-09-30")
+        self.assertTrue(filled)
+        self.F.적기(a, filled)
+        return a["원천근거"]
+
+    def test_appended_to_author_text(self):
+        ev = self.written(["[Filing] TEST ONLY: not disclosed / not used", "2026-09-30", "TEST ONLY", None])
+        first, third = ev["95"][0], ev["95"][2]
+        self.assertIn(" / FY2024A: [공시] 발행주식총수: ", first)
+        self.assertIn(" / FY2024A: 도구 채움 · 사람 확인", third)
+        en = self.tr(first)
+        self.assertTrue(en.startswith("[Filing] TEST ONLY: not disclosed / not used / FY2024A: [Filing] Total shares issued: "
+                                      "A2 source table (sec_원천.py) us-gaap:CommonStockSharesIssued (balance sheet)"), en)
+        self.assertTrue(self.tr(third).startswith("TEST ONLY / FY2024A: Auto-populated; for human review; unit: shares"))
+        self.assertIn("[Filing] Treasury shares: ", self.tr(ev["96"][0]))
+
+    def test_author_text_with_korean_stays_listed(self):
+        # the author's own Korean is not translated; the appended kit pieces still are
+        ev = self.written(["[공시] 저자가 적은 우선주 메모", "2026-09-30", "검토 중", None])
+        en = E.translate_text(ev["95"][0], self.B)
+        self.assertIn(" / FY2024A: [Filing] Total shares issued: ", en)
+        self.assertIn("저자가 적은 우선주 메모", en)
+
+    def test_unrelated_slash_text_is_not_taken(self):
+        self.assertIsNone(E._tr_share_joined("[Filing] a / FY2024A: [공시] 다른 글", self.B))
+
+
+class US9LetterCallTests(unittest.TestCase):
+    """build_en_letter (US test 9): the earnings call line from `_raw/IR묶음.json`. A no-call record or a summary is
+    "transcript not read", and a no-call record is checked against the saved release text."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "_raw", "IR", "2026-09-30"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _ir(self, calls, release=None, read=True):
+        import json  # noqa: PLC0415
+        rel = "_raw/IR/2026-09-30/이번_20261104_ex991.htm"
+        if release is not None:
+            with open(os.path.join(self.tmp, *rel.split("/")) + ".txt", "w", encoding="utf-8") as f:
+                f.write(release)
+        doc = {"형식": "IR묶음/1", "시장": "US", "콜전사": calls,
+               "실적묶음": [{"분기": "이번", "양식": "8-K", "제출일": "2026-11-04", "accession": "0000000000-26-000001",
+                          "첨부": [{"파일": rel, "형식": "EX-99.1"}]}],
+               "읽음": [{"누가": "본선", "메모": "x"}] if read else []}
+        with open(os.path.join(self.tmp, "_raw", "IR묶음.json"), "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+        text = "\n".join(self.L._status_lines({"메타": {}}, self.tmp))
+        self.assertFalse(self.L.KO_RE.search(text), text)
+        return text
+
+    def test_no_record(self):
+        self.assertIn("earnings call transcript not read (no earnings material record",
+                      "\n".join(self.L._status_lines({"메타": {}}, self.tmp)))
+        self.assertIn("earnings call transcript not read (none recorded", self._ir([]))
+
+    def test_no_call_record_against_the_release(self):
+        calls = [{"분기": "이번", "상태": "해당없음", "까닭": "The company held no call this quarter per its IR calendar"}]
+        text = self._ir(calls, "The Company will broadcast its investor earnings conference call live at 8:00 a.m.")
+        self.assertIn("earnings call transcript not read. Self-check 63 was closed with a record that the company held no call", text)
+        self.assertIn('(reason given: "The company held no call this quarter per its IR calendar")', text)
+        self.assertIn('The saved earnings release (EX-99.1 8-K 0000000000-26-000001 filed 2026-11-04) mentions a '
+                      '"conference call", so that record conflicts with the filing', text)
+        text = self._ir([{"분기": "이번", "상태": "해당없음", "까닭": "콜이 없는 회사다(IR 일정 확인)"}], "Quarterly results.", read=False)
+        self.assertIn("(the reason is recorded in the IR bundle record, not in English)", text)
+        self.assertNotIn("conflicts", text)
+        self.assertIn("The earnings material is not marked as read either.", text)
+
+    def test_summary_and_full_transcript(self):
+        self.assertIn("earnings call transcript not read in full",
+                      self._ir([{"분기": "이번", "상태": "요약", "까닭": "글자 5000 < 12000"}]))
+        text = self._ir([{"분기": "이번", "상태": "전문", "출처": "https://example.com/call"}])
+        self.assertIn("transcript read in full (https://example.com/call).", text)
+        self.assertNotIn("not read", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
