@@ -2451,6 +2451,7 @@ def _세율까닭(근글, 갈래):
             글 = 글[대[-1].end():]
             칸들 = [글]
         글 = _세re.sub(_문턱("세율까닭사유머리"), " ", 글)
+        머리 = bool(대) or any(_세re.search(_문턱("세율까닭사유머리"), x) for x in 칸들)   # 까닭 자리를 밝힌 글(대조 뒤 절 · 사유 머리, 어느 칸이든)
         칸들 = [_세re.sub(_문턱("세율까닭사유머리"), " ", x) for x in 칸들]
 
         def 부정(w_):
@@ -2460,11 +2461,14 @@ def _세율까닭(근글, 갈래):
         if any(부정(w_) for w_ in _문턱("세율까닭부정마디") or []):
             return False
 
-        def 남글자(x):
-            for w_ in sorted(낱.get(갈래) or [], key=len, reverse=True):
+        def 남글자(x, 머리_):
+            # 고침 43회 L29-2. 숫자 · 기호 · 한 글자 한글 토막 · 한두 글자 로마자 토막은 세지 않고 낱말만 센다(「유효세율 2025 · 유효세율 ab」 는 까닭 아님).
+            # 사유 머리 · 대조 뒤 절이 아니면 일반말(판단값 세율까닭일반말: 세율)도 까닭 낱말처럼 지운다(「국가별 세율」 은 까닭 낱말만으로 된 글)
+            for w_ in sorted((낱.get(갈래) or []) + ([] if 머리_ else (_문턱("세율까닭일반말") or [])), key=len, reverse=True):
                 x = _세re.sub(_세re.escape(w_), " ", x, flags=_세re.I)
-            return len(_세re.findall(r"[^\W_]", x))
-        return any(any(있나(w_, x) for w_ in 낱.get(갈래) or []) and 남글자(x) >= _문턱("세율까닭최소글자") for x in 칸들)
+            return sum(len(w_) for w_ in _세re.findall(r"(?i)(?<![^\W_])\d{1,2}-[a-z]{1,2}(?![^\W_])|[^\W\d_]+", x)   # 「10-K」 · 「20-F」 문서 이름은 낱말
+                       if "-" in w_ or len(w_) >= (_문턱("세율까닭최소토막")["로마자"] if _세re.fullmatch(r"[\x00-\x7f]+", w_) else _문턱("세율까닭최소토막")["한글"]))
+        return any(any(있나(w_, x) for w_ in 낱.get(갈래) or []) and 남글자(x, 머리) >= _문턱("세율까닭최소글자") for x in 칸들)
     return any(있나(w_, m) for m in 마디 for w_ in 낱.get(갈래) or [])
 
 
@@ -2999,7 +3003,14 @@ def _잔여매출검사(가정, 오류, 경보, 목록):
         d = 사정들["시나리오"][시]
         if not d["전년"] or not d["누계"] or d["전년"] <= 0 or d["누계"] <= 0:
             continue                                         # 밑값이 빈 판(매출 0)은 아래 C-15 「스트림 실적 밑값」 이 짚는다
-        구음 = [(s, v) for s, v in sorted(d["잔여구분"].items()) if v <= 0]
+        # 차감 구분(본사 · 부문 간 제거처럼 실적이 음수인 줄)의 음수 잔여는 그 줄의 제 부호다. 0 이하 판정에서 빼고 목록에 적는다(미국시험 8회 결함 9, KO 구분 6 −263)
+        _차감 = {s for s, x in (d.get("구분사정") or {}).items()
+               if any(isinstance(x.get(k), (int, float)) and x[k] < 0 for k in ("누계", "전년"))}
+        구음 = [(s, v) for s, v in sorted(d["잔여구분"].items()) if v <= 0 and s not in _차감]
+        if 시 == 시나리오목록[0] and any(s in _차감 for s in d["잔여구분"]):
+            목록.append("  잔여 기간 열: 실적이 음수인 차감 구분 %s 의 잔여(%s)는 0 이하 판정에서 뺐다(그 줄의 제 부호)" % (
+                " · ".join("%d" % s for s in sorted(_차감 & set(d["잔여구분"]))),
+                " · ".join("%d %s" % (s, "{:,.0f}".format(d["잔여구분"][s])) for s in sorted(_차감 & set(d["잔여구분"])))))
         _밖, _자, 자글 = _잔.연환산자(d, 전년동기)
         if (d["잔여매출"] is not None and d["잔여매출"] <= 0) or 구음:
             음.append((시, d, 구음))

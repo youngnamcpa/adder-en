@@ -582,13 +582,17 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
             if 공시합 is None and 합멤:
                 공시합 = 합멤[0]["값"]
             보합 = sum(x["값"] for x in 보)
+            소수 = [x.get("decimals") for x in 줄 + 밖 + 안 if isinstance(x.get("decimals"), int)]
+            허용 = float(10 ** (-min(소수))) if 소수 else 1.0           # 공시 정밀도 한 눈금(decimals −6 이면 백만). 신고서재무 「백만 단위 반올림 1」 과 같은 자
+            # 축 밖 조정 멤버가 보고부문 합과 같은 값이면 조정이 아니라 부문 합을 조정 축에 다시 단 것이다(미국시험 8회 결함 8, KO: MaterialReconcilingItemsMember 값이
+            #   보고부문 합 47,047 이라 더하면 모든 기간이 어긋남). 부문 합 · 전합에서 빼고 「축밖부문합」 에 따로 적는다
+            밖합 = [x for x in 밖 if 보 and 보합 and abs(x["값"] - 보합) <= 허용]
+            밖 = [x for x in 밖 if x not in 밖합]
             전합 = 보합 + sum(x["값"] for x in 기) + sum(x["값"] for x in 축조) + sum(x["값"] for x in 밖) + sum(x["값"] for x in 안)
             if 종류 == "손익":
                 총, 총개념 = 비차원.get((개념, s, e, 단위)), (개념 if 비차원.get((개념, s, e, 단위)) is not None else None)
             else:
                 총, 총개념 = 총액(개념, s, e, 단위)
-            소수 = [x.get("decimals") for x in 줄 + 밖 + 안 if isinstance(x.get("decimals"), int)]
-            허용 = float(10 ** (-min(소수))) if 소수 else 1.0           # 공시 정밀도 한 눈금(decimals −6 → 백만) — 신고서재무 「백만 단위 반올림 1」 과 같은 자
             if 총 is None:
                 판정, 차, 차보 = "총액 없음", None, None
             else:
@@ -612,6 +616,7 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
                       "축밖조정": [{"멤버": x["멤버"], "값": x["값"]} for x in 밖], "부문합공시": 공시합,
                       **({"부모안조정": [{"부모": x["부모"], "멤버": x["멤버"], "값": x["값"]} for x in 안]} if 안 else {}),
                       **({"축밖조정겹침": [{"멤버": x["멤버"], "값": x["값"]} for x in 겹]} if 겹 else {}),
+                      **({"축밖부문합": [{"멤버": x["멤버"], "값": x["값"]} for x in 밖합]} if 밖합 else {}),
                       "총": 총, "총개념": 총개념, "차": 차, "차_보고부문": 차보, "허용": 허용, "판정": 판정})
         return 낸
 
