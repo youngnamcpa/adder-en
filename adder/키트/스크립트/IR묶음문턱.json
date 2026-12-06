@@ -6,9 +6,9 @@
   "근거": "미국시험 9회 새 결함 4(McDonald's · Coca-Cola): `해당없음 --까닭 \"No conference call held…\"` 가 보도자료의 콜 문장과 맞대지 않아 「콜 없음」 거짓 기록이 남았다. us9-div 가 모듈 상수로 두었던 값을 그대로 옮겼다(고침 45회)"
  },
  "콜행사꼴": {
-  "값": "(?i)\\b(?:host(?:s|ed|ing)?|hold(?:s|ing)?|held|broadcast(?:s|ing)?|live|listen|dial[\\s-]?in|join|replay|today|tomorrow|a\\.m\\.|p\\.m\\.|ET|CT|PT|EST|EDT|CST|CDT)\\b|개최|진행|예정|일시|시간",
+  "값": "(?i)\\b(?:host(?:s|ed|ing)?|hold(?:s|ing)?|held|broadcast(?:s|ing)?|live|listen|dial[\\s-]?in|join|replay|today|tomorrow|ET|CT|PT|EST|EDT|CST|CDT|scheduled|accompanying|conduct(?:s|ed|ing)?|in\\s+connection\\s+with|made\\s+available|[1-4]Q\\s+(?:FY\\s?)?\\d{2,4}|Q[1-4]\\s+(?:FY\\s?)?\\d{2,4})\\b|\\b(?:a\\.m\\.|p\\.m\\.)|개최|진행|예정|일시|시간",
   "뜻": "콜 문장 판정의 행사 낱말(host · hold · live · dial-in · replay · 시각 표지 · 개최 · 예정 따위). 「future investor conferences and earnings calls」 같은 안내 글은 이 꼴이 없어 콜 문장으로 세지 않는다. 정규식. 판단값",
-  "근거": "미국시험 9회 새 결함 4: 콜 낱말만 보면 안내 글도 콜 문장으로 셌다. us9-div 모듈 상수를 그대로 옮겼다(고침 45회)"
+  "근거": "미국시험 9회 새 결함 4: 콜 낱말만 보면 안내 글도 콜 문장으로 셌다. us9-div 모듈 상수를 그대로 옮겼다(고침 45회). 미국 고침 13회(미국시험 13 새 5, Deere): 8-K Item 7.01 「in connection with its investor earnings call」 · EX-99.2 「4Q 2026 Earnings Call」 · 「earnings call is scheduled for 9:00 a.m.」 을 세지 않아 해당없음(콜 없음)이 받혔다. a.m. · p.m. 뒤 낱말 경계를 고치고 scheduled · accompanying · conduct · in connection with · made available · 분기 이름(4Q 2026)을 넣었다"
  },
  "콜부정꼴": {
   "값": "(?i)\\b(?:no|not|n't|without|neither|nor)\\b[^.]{0,40}?(?:conference\\s+call|earnings\\s+call|call|web\\s?cast)|\\b(?:call|web\\s?cast)(?:\\s+\\w+){0,2}\\s+(?:not|no\\s+longer)\\b|(?:콜|웹캐스트|발표회|설명회)[^.。]{0,40}?(?:없|않|미개최|아니)",

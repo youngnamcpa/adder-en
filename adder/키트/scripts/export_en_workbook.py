@@ -429,7 +429,8 @@ STRUCTURED_REGEXES += [
      lambda m: "Reported range " + m.group(1) + "".join("; " + _tr_extra(x) for x in re.split(r"\s*[·;]\s*", m.group(2)) if x.strip())),
     (re.compile(r"^(A-\d+)\s*안\((.+)\)$"), lambda m: f"Within {m.group(1)} ({_tr_extra(m.group(2))})"),
     # 동인지도짓기.py: the working capital turnover choice when the assumptions file names one basis only
-    (re.compile(r"^(?:재고회전기준|매입채무회전기준) \S.*$"),
+    # `기타 사용` alone when the assumptions file names only the other-NWC choice
+    (re.compile(r"^(?:(?:재고회전기준|매입채무회전기준) \S.*|기타 미?사용(?:\s*·\s*\S.*)?)$"),
      lambda m: (lambda t: t[:1].upper() + t[1:])("; ".join(_tr_extra(x) for x in re.split(r"\s*·\s*", m.group(0)) if x.strip()))),
     # Sheet 13 notes that kit tools write into the assumptions file (공시채움.py, 사이자본거래.py, 회차실행.py)
     (re.compile(r"^\[공시\]\s*(.+?):\s*\(F, T\] 공시 목록\s*(\S+)\s*~\s*(\S+)\s*[·;]\s*(.+)$"),
@@ -1132,7 +1133,24 @@ def _tr_div_verdict(s: str) -> str:
             continue
         out.append(p)
     return "; ".join(out)
+# 사이자본거래.매입요약 (integration-48, US fix 13 for Caterpillar): one summary piece put first in the line 132 and 135 reason
+# when an (F, T] ASR settlement candidate and an unverifiable regular repurchase stand together
+_SUM_ASR = [_L("ASR 정산 후보 ", "ASR settlement candidate "), _V(r".+?(?= 약 | 약$|\s?$)"), _L(" 약 ", ", about "), _V(_NUM, "{} shares"),
+            _L("주(", " received ("), _V(r"\S+", _form_en), _L(" ", " "), _V(r"[^,\s]+"), _L(", 135 후보", ", line 135 candidate"),
+            _O(_L(", 현금 없음", ", no cash in the sentence")), _O(_L(", 현금 ", ", settlement cash "), _V(_NUM), _L(" USD", " USD")),
+            _L(")", ")")]
+CAPTX_SUMMARY = [_L("요약: ", "Summary: ")] + _SUM_ASR + [_O(_L(" · ", "; "), *_SUM_ASR), _O(_L(" · ", "; "), *_SUM_ASR)] + [
+    _L(" · 정기 매입 이어짐 후보(", "; regular repurchases may have continued ("),
+    _O(_V(r"[^\s가-힣]+?(?= 표|\s?$)"), _L(" 표 F 직전 줄 「", ' repurchase table, last row before F: "'), _V(r"[^」]*"), _L("」", '"')),
+    _O(_L(", ", ", ")),
+    _O(_L("XBRL 분기 매입 ", "XBRL quarterly repurchases in "), _V(_NUM, "{} quarters"), _L("번, 직전 분기 ", ", last quarter "),
+       _V(_NUM), _L(" USD", " USD")),
+    _O(_L(", ", ", ")),
+    _O(_L("표지 주식수 감소 ", "cover share count down: "), _V(_NUM), _L(" 대 ", " against "), _V(_NUM), _L("", " at F")),
+    _L(")", ")"), _L(". 둘 다 132 · 135 에 사람이 확인해 적는다", ". A person checks both and enters lines 132 and 135")]
+
 CAPTX_REASONS = [
+    CAPTX_SUMMARY,
     # 사이자본거래.py 미국모으기: regular dividend history in XBRL, no (F, T] declaration found
     [_L("확인 불가: XBRL 에 정기 배당 이력(분기 ", "Unverifiable: XBRL shows a regular dividend history ("), _V(r"\d+", "{} quarters"),
      _L(" 번, 끝 ", ", last "), _V(_DATE),
@@ -2929,7 +2947,7 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
     root = _kit_root(src_path)
     ko = _read_json(os.path.join(root, "_raw", "요약글.json")) if root else None
     if not isinstance(ko, dict):
-        return {}, assumptions, "no Korean summary record (_raw/요약글.json) next to the workbook"
+        return _summary_label_pairs(), assumptions, "no Korean summary record (_raw/요약글.json) next to the workbook"
     want = ko.get("가정해시")
     assumptions = assumptions or find_assumptions(root, want)
     en, note = None, None
@@ -2943,7 +2961,7 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
     if en is None and assumptions:
         en, note = _build_en_summary(assumptions, root)
     if not isinstance(en, dict):
-        return {}, assumptions, note or "no English summary record and no assumptions file to build one"
+        return _summary_label_pairs(), assumptions, note or "no English summary record and no assumptions file to build one"
     sett = _read_json(os.path.join(KIT_SCRIPTS, "요약시트설정.json")) or {}
     words_ko = ((_read_json(os.path.join(os.path.dirname(HERE), "templates", "ko", "요약시트.json")) or {}).get("글") or {})
     words_en = ((_read_json(os.path.join(os.path.dirname(HERE), "templates", "en", "요약시트.json")) or {}).get("글") or {})
@@ -2986,7 +3004,32 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
                     put("\n".join(ko_parts + [(words_ko.get(lead) or "") + val(d, "글")]),
                         "\n".join(en_parts + [(words_en.get(lead) or "") + val(e, "글")]))
     _manuscript_pairs(root, put)
+    for k, e in _summary_label_pairs().items():
+        put(k, e)
     return pairs, assumptions, note
+
+
+SUMMARY_LABEL_KEYS = ("회사머리",)
+
+
+def _summary_label_pairs() -> dict:
+    """{Korean label: English label} for the company row heads of 0. Summary (`회사머리` in templates/ko and templates/en
+    요약글.json, same keys). 요약글.py --언어 en leaves a company line out when there is no English manuscript
+    (`_raw/요약원고.en.json`), so its head never pairs from the records; a run that wrote the company lines in English
+    in the assumptions file kept 0. Summary C14 to C17 in Korean."""
+    base = os.path.join(os.path.dirname(HERE), "templates")
+    ko = _read_json(os.path.join(base, "ko", "요약글.json")) or {}
+    en = _read_json(os.path.join(base, "en", "요약글.json")) or {}
+    out = {}
+    for key in SUMMARY_LABEL_KEYS:
+        k_map, e_map = ko.get(key), en.get(key)
+        if not (isinstance(k_map, dict) and isinstance(e_map, dict)):
+            continue
+        for k, v in k_map.items():
+            e = e_map.get(k)
+            if isinstance(v, str) and isinstance(e, str) and KO_RE.search(v) and e.strip() and not KO_RE.search(e):
+                out.setdefault(v.strip(), e.strip())
+    return out
 
 
 def _manuscript_pairs(root: str | None, put) -> None:
