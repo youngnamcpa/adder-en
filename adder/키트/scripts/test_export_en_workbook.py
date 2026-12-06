@@ -1398,5 +1398,97 @@ class Sync42TextTests(unittest.TestCase):
         self.assertFalse(E.UNMATCHED_CLOSE_RE.match("[판단] 평가기준일 종가 36.07(레터_주가.csv 2026-12-03 종가와 같음)"))
 
 
+class US8TextTests(unittest.TestCase):
+    """Kit text: the non-controlling interest rate (line 220) and the lease pair defaults (lines 47 and 39) that
+    공시채움.py fills by rule, as the tool writes them into the assumptions file, and nearby forms of the same notes."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import json  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.F = F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+        with open(os.path.join(os.path.dirname(E.KIT_SCRIPTS), "가정_예시.json"), encoding="utf-8") as f:
+            cls.A0 = json.load(f)
+
+    def tr(self, ko):
+        en = E.translate_text(ko, self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def written(self, nci=None, lease=False):
+        """The evidence entries the kit tool writes for lines 220, 47 and 39 (`채울것` then `적기`)."""
+        import copy  # noqa: PLC0415
+        a = copy.deepcopy(self.A0)
+        a["시점가정"].pop("220", None)
+        a.get("근거", {}).pop("220", None)
+        if nci is not None:
+            a["원천"]["57"] = {c: nci for c in a["원천"]["57"]}
+        if lease:
+            a["원천"]["39"] = {c: None for c in a["원천"]["39"]}
+            a["원천"]["47"] = {c: None for c in a["원천"]["47"]}
+        d = tempfile.mkdtemp()
+        try:
+            filled = self.F.채울것(a, os.path.join(d, "가정_X.json"))[0]
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        self.F.적기(a, filled)
+        return a
+
+    def test_default_rate_with_noncontrolling_interest(self):
+        a = self.written(nci=2161.0)
+        first, _date, third, fourth = a["근거"]["220"]
+        self.assertTrue(first.startswith("[기본값] 비지배지분 조정률 1("), first)
+        self.assertEqual(self.tr(first), "[Default] Non-controlling interest adjustment rate 1 (100% of book value deducted; "
+                                         "sheet 13 line 57 FY2025A 2,161); 공시채움.py")
+        self.assertEqual(self.tr(third), "Default; awaiting human review; change the rate if a market value or a multiple "
+                                         "for the non-controlling interest is available")
+        self.tr(fourth)
+
+    def test_no_noncontrolling_interest(self):
+        a = self.written(nci=0.0)
+        first, _date, third, _fourth = a["근거"]["220"]
+        self.assertEqual(self.tr(first), "[Filing] No non-controlling interest (sheet 13 line 57 is 0); 공시채움.py")
+        self.assertEqual(self.tr(third), "blank (no adjustment)")
+        self.assertEqual(self.tr("[공시] 비지배지분 없음(13번 57 줄 없음) \u2014 공시채움.py"),
+                         "[Filing] No non-controlling interest (no sheet 13 line 57); 공시채움.py")
+
+    def test_nearby_forms_of_the_rate_note(self):
+        for ko in ("[기본값] 비지배지분 조정률 1(100% 장부가 차감: 13번 57 9M26A 2,161): 공시채움.py",
+                   "[기본값] 비지배지분 조정률 0.5(50% 장부가 차감, 13번 57 FY2025A 12.5) · 공시채움.py",
+                   "[기본값] 비지배지분 조정률 1 (100 % 장부가 차감 \u2014 13번 57 4Q26A 2,161) \u2014 공시채움.py"):
+            self.assertTrue(self.tr(ko).startswith("[Default] Non-controlling interest adjustment rate "), ko)
+        for ko in ("기본값: 사람 확인 대기 · 비지배지분의 시가 · 배수가 있으면 조정률을 바꾼다",
+                   "기본값: 사람 확인 대기 · 비지배지분 시가 또는 배수가 있으면 조정률을 바꾼다."):
+            self.assertTrue(self.tr(ko).startswith("Default; awaiting human review; change the rate"), ko)
+        self.assertEqual(self.tr("비지배지분 장부 2,161(13번 57 9M26A) \u2014 100% 장부가 차감"),
+                         "Non-controlling interest book value 2,161 (sheet 13 line 57 9M26A); 100% of book value deducted")
+        unknown = "[기본값] 비지배지분 조정률 1(모르는 말 \u2014 13번 57 9M26A 2,161) \u2014 공시채움.py"
+        self.assertTrue(E.KO_RE.search(E.IDENT_RE.sub("", E.translate_text(unknown, self.B))))
+
+    def test_lease_pair_defaults(self):
+        a = self.written(lease=True)
+        got = {k: a["원천근거"][k] for k in ("47", "39")}
+        self.assertTrue(got["47"][0].startswith("[기본값] 리스부채(비유동)"), got)
+        self.assertTrue(self.tr(got["47"][0]).startswith("[Default] Lease liabilities (non-current) = right-of-use asset book "
+                                                         "value (sheet 13 line 19)"))
+        self.assertTrue(self.tr(got["47"][2]).startswith("Default; awaiting human review; approximation of the IFRS 16"))
+        self.assertTrue(self.tr(got["39"][0]).startswith("[Default] Lease liabilities (current) 0; all of it in non-current"))
+        self.assertEqual(self.tr(got["39"][2]), "Default; awaiting human review; split out the current portion from the "
+                                                "maturity table in the lease note")
+
+    def test_share_pair_notes(self):
+        for ko in ("[공시] 자기주식수 = 발행주식총수(95) \u2212 유통주식수(97) · 공시채움.py",
+                   "도구 채움 · 13번 97 = 95 \u2212 96 식의 되풀이(A2 가 발행 · 유통을 주고 자기주식 줄이 없는 서식)",
+                   "[공시] 발행주식총수 = 보고서 표지 유통주식수(97) · 공시채움.py",
+                   "도구 채움 · 그 기준일에는 표지 유통주식수뿐이다(10-Q · 분기 표지): 자기주식 0 으로(96)",
+                   "[공시] 자기주식수 0: 표지 유통주식수를 발행으로 둠 · 공시채움.py",
+                   "도구 채움 · 표지에는 자기주식 줄이 없다"):
+            self.tr(ko)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
