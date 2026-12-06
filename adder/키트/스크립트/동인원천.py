@@ -4983,16 +4983,19 @@ def _항목1(글):
     return 글[시작: 시작 + 200000]
 
 
+# 직원 명사(미국시험 12회 새 7, CAT 「we employed about 118,000 full-time persons」 를 놓쳤다). 목록은 판단값 `동인원천문턱.json` 직원명사
+_직원명사 = "|".join(re.escape(w) for w in (문턱("직원명사", ["employees", "people", "team members", "associates"]) or []) if isinstance(w, str) and w) \
+    or "employees|people|team members|associates"
 _직원re = (re.compile(r"(?i)headcount[^.]{0,60}?(?:was|of|totaled)\s+(?:approximately\s+|about\s+)?(\d{1,3}(?:,\d{3})+|\d{4,})"),
           re.compile(r"(?i)as of [^.]{0,60}?(?:we|(?:the|our) company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
-                     r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?(?:employees|people|team members|associates)"),
+                     r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?(?:" + _직원명사 + ")"),
           re.compile(r"(?i)(?:we|(?:the|our) company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
-                     r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?(?:employees|people|team members|associates)"))
+                     r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?(?:" + _직원명사 + ")"))
 # 두 해의 수를 한 문장에 적는 꼴(미국시험 10회 새 5, KO 「As of December 31, 2025 and 2024, our Company had approximately 65,900 and 69,700 employees,
 #   respectively」). 앞 「as of」 절의 해 차례로 가장 최근 해의 수를 고른다. 해 차례를 못 가리면 고르지 않고 541 확인 불가에 문장을 적는다
 _직원짝re = re.compile(r"(?i)as of ([^.]{0,80}?)(?:we|(?:the|our) company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
                      r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+and\s+(?:approximately\s+|about\s+)?(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?"
-                     r"(?:employees|people|team members|associates)")
+                     r"(?:" + _직원명사 + ")")
 
 
 def _직원짝(창):

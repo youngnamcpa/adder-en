@@ -381,6 +381,18 @@ _기본문턱 = {
     "사업결합유출태그": ("PaymentsToAcquireBusinessesNetOfCashAcquired", "PaymentsToAcquireBusinessesGross",
                  "PaymentsToAcquireBusinessesAndInterestInAffiliates"),
     "기준일편입물음몫": (0.001,),
+    "차원차입행": (37, 38, 45, 46),
+    "차원차입축": ("srt:ProductOrServiceAxis", "us-gaap:StatementBusinessSegmentsAxis"),
+    "미배분물음몫": (0.01,),
+    "미배분항목물음몫": (0.01,),
+    "미배분항목물음수": (3,),
+    "원천물음금액허용": (0.05,),
+    "표면자본말": ("StockholdersEquity", "CommonStock", "PreferredStock", "AdditionalPaidInCapital", "RetainedEarnings",
+              "AccumulatedOtherComprehensive", "TreasuryStock", "MinorityInterest", "TemporaryEquity", "RedeemableNoncontrolling"),
+    "금융부문멤버꼴": ("(?i)financ", "(?i)credit", "(?i)leasing", "(?i)insur", "(?i)bank"),
+    "금융부문축": ("us-gaap:StatementBusinessSegmentsAxis", "srt:ProductOrServiceAxis"),
+    "금융부문곁차원": ("srt:ConsolidationItemsAxis=us-gaap:OperatingSegmentsMember",),
+
     "상각제외태그": ("Depreciation", "DepreciationNonproduction", "DepreciationExpenseOnPropertyPlantAndEquipment"),
     "상각제외이름꼴": ("(?i)Exclud\\w*Intangible", "(?i)Exclud\\w*Amorti[sz]ation"),
     "상각제외꼴": ("(?i)\\b(exclud\\w*|other than|except(ing)?)\\b[^.;:]{0,60}\\bintangible",),
@@ -391,7 +403,7 @@ _기본문턱 = {
 }
 
 
-_수문턱 = ("기준일편입물음몫", "분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음", "기타자산물음몫", "지분법시가차몫", "리스합계허용", "상각태그전환배", "오십삼주살필해수")
+_수문턱 = ("기준일편입물음몫", "미배분물음몫", "미배분항목물음몫", "미배분항목물음수", "원천물음금액허용", "분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음", "기타자산물음몫", "지분법시가차몫", "리스합계허용", "상각태그전환배", "오십삼주살필해수")
 
 
 def _문턱(키):
@@ -450,9 +462,19 @@ def _꼴들(키):
     return tuple(낸)
 
 
+_차원차입행 = tuple(int(r) for r in _문턱("차원차입행") if isinstance(r, int) and not isinstance(r, bool))
+_차원차입축 = tuple(t for t in _문턱("차원차입축") if isinstance(t, str) and t)
+_미배분물음몫 = float(_문턱("미배분물음몫")[0])
+_미배분항목물음몫 = float(_문턱("미배분항목물음몫")[0])
+_미배분항목물음수 = max(0, int(_문턱("미배분항목물음수")[0]))
+_금융부문축 = tuple(t for t in _문턱("금융부문축") if isinstance(t, str) and t)
+_원천물음금액허용 = float(_문턱("원천물음금액허용")[0])
+_금융부문곁차원 = tuple(t for t in _문턱("금융부문곁차원") if isinstance(t, str) and "=" in t)
 _상각제외이름꼴 = _꼴들("상각제외이름꼴")
 _상각제외꼴 = _꼴들("상각제외꼴")
 _상각포함꼴 = _꼴들("상각포함꼴")
+_금융부문멤버꼴 = _꼴들("금융부문멤버꼴")
+_표면자본말 = tuple(w for w in _문턱("표면자본말") if isinstance(w, str) and w)
 _현금합계대체 = tuple(t for t in _문턱("현금합계대체태그") if isinstance(t, str))
 _현금합계제한 = tuple(t for t in _문턱("현금합계제한태그") if isinstance(t, str))
 _미지급배당품을행 = tuple(int(r) for r in _문턱("미지급배당품을행") if isinstance(r, int) and not isinstance(r, bool))
@@ -618,6 +640,169 @@ def 인스턴스흐름(폴더):
             if c.get("차원") or c.get("형식차원") or not c.get("시작") or not _부._돈단위(x.get("단위")):
                 continue
             낸.setdefault(x["개념"], []).append((c["시작"], c["끝"], float(x["값"]), 이름[:-4]))
+    return 낸
+
+
+_차원캐시 = {}
+
+
+def _차원파일들(폴더):
+    """`폴더`(보통 `_raw/xbrl`)의 정기 공시 인스턴스마다 (파일 이름에서 .xml 을 뗀 것, `sec_부문.차원파싱` 결과). 이름(접수번호) 차례.
+    한 번 읽은 폴더는 다시 읽지 않는다. 폴더가 없거나 sec_부문 을 못 부르면 빈 목록."""
+    키 = os.path.abspath(폴더) if 폴더 else None
+    if not 키 or not os.path.isdir(키):
+        return []
+    if 키 in _차원캐시:
+        return _차원캐시[키]
+    낸 = []
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import sec_부문 as _부                                   # noqa: PLC0415
+    except Exception:                                        # noqa: BLE001: 없으면 이 길을 건너뛴다
+        _차원캐시[키] = 낸
+        return 낸
+    for 이름 in sorted(os.listdir(키)):
+        if not 이름.lower().endswith(".xml") or 이름.lower().endswith("_lab.xml"):
+            continue
+        try:
+            낸.append((이름[:-4], _부.차원파싱(open(os.path.join(키, 이름), "rb").read())))
+        except Exception:                                    # noqa: BLE001: 깨진 파일은 건너뛴다
+            continue
+    _차원캐시[키] = 낸
+    return 낸
+
+
+def 차원잔액(폴더, 개념, 날, 축들, 곁축=(), 근접=10):
+    """받아 둔 인스턴스에서 us-gaap `개념` 의 그 날(없으면 ±근접일 안 가장 가까운 날) 잔액 사실 가운데 `축들` 의 한 축 멤버로만 가른 것.
+    `곁축` 은 「축=멤버」 글 목록이다. 그 축 · 멤버는 함께 있어도 된다(부문 자산의 ConsolidationItemsAxis=OperatingSegmentsMember 따위).
+    가장 늦은 파일(접수번호 차례)에서 처음 찾은 축으로 낸다: {"파일", "날", "축", "멤버": {정규 이름: (값, 멤버 QName)}, "엇갈림": [정규 이름]}
+    (엇갈림 = 한 파일 안에서 같은 정규 이름에 값이 둘 이상. 그 멤버는 「멤버」 에 넣지 않는다). 못 찾으면 None.
+    (2026-12-06 미국시험 12회 새 2, CAT) 금융 자회사를 둔 연결사가 차입을 제품 · 서비스 축(Machinery, Power & Energy · Financial Products)으로만
+    태그해 companyfacts(차원 없는 사실만)에서 유동성장기부채 · 10-Q 차입이 비었다."""
+    try:
+        import sec_부문 as _부                                   # noqa: PLC0415
+    except Exception:                                        # noqa: BLE001
+        return None
+    곁 = {}
+    for g in 곁축 or ():
+        if isinstance(g, str) and "=" in g:
+            k, v = g.split("=", 1)
+            곁.setdefault(k.strip(), set()).add(v.strip())
+    for 이름, 파 in reversed(_차원파일들(폴더)):
+        후 = []
+        for x in 파["사실"]:
+            if x.get("개념") != "us-gaap:%s" % 개념 or not _부._돈단위(x.get("단위")):
+                continue
+            c = 파["맥락"].get(x["맥락"]) or {}
+            if c.get("시작") or c.get("형식차원") or not c.get("차원") or not c.get("끝"):
+                continue
+            if abs(_일수(c["끝"], 날)) > 근접:
+                continue
+            주 = [(a, m) for a, m in c["차원"].items() if a in 축들]
+            밖 = [(a, m) for a, m in c["차원"].items() if a not in 축들]
+            if len(주) != 1 or any(m not in 곁.get(a, ()) for a, m in 밖):
+                continue
+            후.append((c["끝"], 주[0][0], 주[0][1], float(x["값"])))
+        if not 후:
+            continue
+        끝 = min({d for d, _a, _m, _v in 후}, key=lambda d: (abs(_일수(d, 날)), d != 날))
+        for 축 in 축들:
+            본 = {}
+            for d, a, m, v in 후:
+                if d == 끝 and a == 축:
+                    본.setdefault(_부.멤버정규(m), {}).setdefault(v, m)
+            if not 본:
+                continue
+            엇 = sorted(k for k, vs in 본.items() if len(vs) > 1)
+            return {"파일": 이름, "날": 끝, "축": 축, "엇갈림": 엇,
+                    "멤버": {k: next(iter(vs.items())) for k, vs in sorted(본.items()) if len(vs) == 1}}
+    return None
+
+
+def 사업결합피취득(폴더, 시작, 끝):
+    """받아 둔 인스턴스에서 BusinessAcquisitionAxis 멤버(피취득 회사)마다 사업결합 태그(문턱 사업결합태그) 사실 가운데 날(기간 끝 또는 시점)이
+    [시작, 끝] 안인 것: [{"멤버", "개념", "날", "값"}](같은 멤버 · 개념 · 값은 하나). (2026-12-06 미국시험 12회 새 7) 원천 물음이 견줄 원문 값이다."""
+    낸, 본 = [], set()
+    for _이름, 파 in _차원파일들(폴더):
+        for x in 파["사실"]:
+            개 = (x.get("개념") or "").split(":")[-1]
+            if 개 not in _사업결합태그 or not (x.get("개념") or "").startswith("us-gaap:"):
+                continue
+            c = 파["맥락"].get(x["맥락"]) or {}
+            m = [v for a, v in (c.get("차원") or {}).items() if a.endswith(":BusinessAcquisitionAxis")]
+            if len(m) != 1 or len(c.get("차원") or {}) != 1 or not c.get("끝") or not (시작 <= c["끝"] <= 끝):
+                continue
+            try:
+                v = float(x["값"])
+            except (TypeError, ValueError):
+                continue
+            멤 = m[0].split(":")[-1]
+            if 멤.endswith("Member"):
+                멤 = 멤[:-6]
+            if (멤, 개, v) in 본 or not v:
+                continue
+            본.add((멤, 개, v))
+            낸.append({"멤버": 멤, "개념": 개, "날": c["끝"], "값": v})
+    return 낸
+
+
+_표면소계 = (("AssetsCurrent", "유동자산", "비유동자산"), ("Assets", None, None),
+         ("LiabilitiesCurrent", "유동부채", "비유동부채"), ("Liabilities", None, None))
+
+
+def 표면구획(raw=None):
+    """원문 재무상태표 표면 줄(`raw` 의 인라인 XBRL `*.htm` 에서 LiabilitiesAndStockholdersEquity 가 든 표)의 us-gaap 태그에서 구획으로
+    (유동자산 · 비유동자산 · 유동부채 · 비유동부채, 소계 줄 자리로 가리지 못하면 None). 늦은 파일(이름 차례 뒤)이 먼저다. 표가 없으면 빈 사전.
+    (2026-12-06 미국시험 12회 새 2) 소계 미배분 물음의 후보를 표면 줄로 좁힌다(주석 내역 태그 · 다른 구획 태그가 후보로 서지 않게)."""
+    raw = raw or RAW
+    낸 = {}
+    if not os.path.isdir(raw):
+        return 낸
+    for 이름 in sorted(os.listdir(raw), reverse=True):
+        if not 이름.lower().endswith((".htm", ".html")):
+            continue
+        try:
+            글 = io.open(os.path.join(raw, 이름), encoding="utf-8", errors="ignore").read()
+        except OSError:
+            continue
+        # 재무상태표가 자산 표 · 부채와 자본 표 둘로 갈린 회사(KO)도 있어 Assets 가 든 첫 표와 LiabilitiesAndStockholdersEquity 가 든 첫 표를 차례로 잇는다
+        표들 = []
+        for 이름꼴 in ('name="us-gaap:Assets"', 'name="us-gaap:LiabilitiesAndStockholdersEquity"'):
+            k = 글.find(이름꼴)
+            if k < 0:
+                continue
+            a, b = 글.rfind("<table", 0, k), 글.find("</table>", k)
+            if a >= 0 and b >= 0 and (a, b) not in 표들:
+                표들.append((a, b))
+        if not any('name="us-gaap:LiabilitiesAndStockholdersEquity"' in 글[a:b] for a, b in 표들):
+            continue
+        표 = "".join(글[a:b] for a, b in sorted(표들))
+        자리 = {}
+        for m in re.finditer(r'name="us-gaap:(\w+)"', 표):
+            자리.setdefault(m.group(1), m.start())
+        소 = {k: 자리.get(k) for k, _a, _b in _표면소계}
+        if 소["Liabilities"] is None and 소["LiabilitiesCurrent"] is not None:
+            # 부채총계 줄이 없는 회사(KO)는 부채총계 자리를 유동부채 뒤 첫 자본 줄로 본다
+            뒤 = [p for k, p in 자리.items() if p > 소["LiabilitiesCurrent"] and any(w in k for w in _표면자본말)]
+            소["Liabilities"] = min(뒤) if 뒤 else None
+        for k, p in 자리.items():
+            if k in 낸:
+                continue
+            구 = None
+            if any(w in k for w in _표면자본말):
+                구 = "밖"
+            elif None not in (소["AssetsCurrent"], 소["Assets"], 소["LiabilitiesCurrent"], 소["Liabilities"]):
+                if p < 소["AssetsCurrent"]:
+                    구 = "유동자산"
+                elif p < 소["Assets"]:
+                    구 = "비유동자산"
+                elif 소["Assets"] < p < 소["LiabilitiesCurrent"]:
+                    구 = "유동부채"
+                elif 소["LiabilitiesCurrent"] < p < 소["Liabilities"]:
+                    구 = "비유동부채"
+                else:
+                    구 = "밖"
+            낸[k] = 구
     return 낸
 
 
@@ -930,6 +1115,72 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             주의.append("**37 단기차입금이 빈 열을 대체 태그로 채웠습니다**(%s). 대표 · 부분 태그가 그 열에 없습니다. 다른 열에서 같은 값으로 겹쳐 같은 줄의 다른 "
                        "이름으로 보았습니다. 재무상태표 표면 줄(Loans and notes payable 따위)과 맞는지 보십시오" % " / ".join(_단대))
 
+    # 차원 차입(2026-12-06 미국시험 12회 새 2, CAT): 금융 자회사를 둔 연결사가 차입을 제품 · 서비스 축(Machinery, Power & Energy · Financial Products)
+    #   멤버로만 태그했다. companyfacts 는 차원 없는 사실만 실어 38 유동성장기부채(FY25 7,120)가 모든 열에서, 10-Q 열의 37 · 45 가 비었다.
+    #   받아 둔 인스턴스(_raw/xbrl)에서 같은 행 태그(차례)의 축(문턱 차원차입축) 멤버 값을 모아 그 열이 비었을 때만 멤버 합으로 채운다.
+    #   멤버마다 값을 `차원차입` 에 적는다(금융 부문 몫 재료). 한 멤버에 값이 엇갈리면 채우지 않고 원천 물음을 세운다
+    _차폴더 = xbrl폴더 if xbrl폴더 is not None else os.path.join(RAW, "xbrl")
+    차원차입, _차원채움, _차원엇갈림 = [], [], []
+    if us and _차원차입행 and _차원차입축:
+        for r in _차원차입행:
+            if str(r) not in 원천 or r not in 잔액표:
+                continue
+            후보 = [t for t in 잔액표[r][1] if not (r == 38 and t in _유동차입총액)]
+            for i in range(n):
+                for t in 후보:
+                    d = 차원잔액(_차폴더, t, 기준일들[i], _차원차입축)
+                    if not d:
+                        continue
+                    합 = sum(v for v, _m in d["멤버"].values())
+                    x = {"행": r, "열": 열글[i], "날": d["날"], "태그": t, "축": d["축"], "파일": d["파일"],
+                         "부문": {m: v for v, m in d["멤버"].values()}, "합": 합, "채움": False}
+                    if d["엇갈림"]:
+                        x["엇갈림"] = d["엇갈림"]
+                        if 원천[str(r)][i] is None:
+                            _차원엇갈림.append(x)
+                    elif 원천[str(r)][i] is None and d["멤버"]:
+                        원천[str(r)][i] = 합
+                        태그[str(r)] = sorted(set(태그.get(str(r)) or []) | {t})
+                        x["채움"] = True
+                        _차원채움.append(x)
+                        if r in 못찾음:
+                            못찾음.remove(r)
+                    차원차입.append(x)
+                    break
+        if _차원채움:
+            주의.append("**차원 태그로만 적힌 차입을 멤버 합으로 채웠습니다**(%s). companyfacts 에 차원 없는 값이 없는 열입니다. 받아 둔 인스턴스(_raw/xbrl)의 "
+                       "축 멤버 값을 더했습니다. 재무상태표 표면 줄(부문별 차입 줄)과 맞는지 보십시오"
+                       % " / ".join("%s열 %d %s = %s(%s, %s, 파일 %s)" % (x["열"], x["행"], x["태그"], format(int(x["합"]), ","),
+                                                                    " + ".join("%s %s" % (m.split(":")[-1], format(int(v), ",")) for m, v in x["부문"].items()),
+                                                                    x["축"], x["파일"]) for x in _차원채움))
+    # 금융 부문 재료(2026-12-06 미국시험 12회 새 2, CAT): 기준일 열의 부문 자산(축 문턱 금융부문축)과 차원 차입 가운데 이름이 금융 꼴(문턱 금융부문멤버꼴)인
+    #   멤버의 몫. 값은 옮기지 않는다. DCF적합성 이 이 칸을 읽어 금융 부문을 따로 평가할지 묻는다(분류 · 평가 방식은 사람 몫)
+    금융부문 = None
+    if us and n and _금융부문멤버꼴:
+        def _금융(m):
+            return any(c.search("%s" % m) for c in _금융부문멤버꼴)
+        자 = 차원잔액(_차폴더, "Assets", 기준일들[n - 1], _금융부문축, _금융부문곁차원) if _금융부문축 else None
+        부자 = {m: v for v, m in ((자 or {}).get("멤버") or {}).values()}
+        금자 = {m: v for m, v in 부자.items() if _금융(m)}
+        금차 = {}
+        for x in 차원차입:
+            if x["열"] == 열글[n - 1]:
+                for m, v in x["부문"].items():
+                    if _금융(m):
+                        금차[m] = 금차.get(m, 0.0) + v
+        if 금자 or 금차:
+            총차 = sum((원천.get(str(r)) or [None] * n)[n - 1] or 0.0 for r in _차원차입행 if str(r) in 원천)
+            자총 = (원천.get("33") or [None] * n)[n - 1]
+            금융부문 = {"열": 열글[n - 1], "날": 기준일들[n - 1], "자산": 금자, "부문자산": 부자, "자산총계": 자총,
+                     "자산파일": (자 or {}).get("파일"), "자산축": (자 or {}).get("축"), "차입": 금차, "차입총계": 총차,
+                     "차입행": list(_차원차입행),
+                     "뜻": "기준일 열 부문 자산 · 차원 차입 가운데 이름이 금융 꼴(sec_원천문턱.json 금융부문멤버꼴)인 멤버. 값은 옮기지 않았다"}
+            주의.append("**기준일 열에 금융 부문 멤버가 있습니다**(자산 %s / 자산총계 %s · 차입 %s / 13번 차입 합 %s). 금융 자회사의 채권 · 차입이 연결에 "
+                       "섞여 있습니다. DCF적합성 이 금융 부문 몫을 묻습니다(값은 옮기지 않았습니다)"
+                       % (" · ".join("%s %s" % (m.split(":")[-1], format(int(v), ",")) for m, v in 금자.items()) or "없음",
+                          format(int(자총), ",") if 자총 else "?",
+                          " · ".join("%s %s" % (m.split(":")[-1], format(int(v), ",")) for m, v in 금차.items()) or "없음",
+                          format(int(총차), ",")))
     # 전년 동기 누계(2026-12-06 미국시험 7회 결함 7, LOW): 기준일 열이 누계(9M · 1H · 1Q)면 한 해 앞 같은 기간의 손익 흐름(10-Q 가 함께 내는 전년 누계)을
     #   `전년동기` 에 싣는다. 잔여기간.py 전년 동기 길의 재료다(국내 dart_원천 의 같은 칸과 같은 꼴 · 값은 태그 그대로, 뒤의 보정 없음). 못 찾으면 비우고 주의
     전년동기 = None
@@ -1752,7 +2003,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                    % " / ".join(s for s in 리스옮김 if "표시줄" in s))
     if 표시줄미확인:
         주의.append("**리스 표시줄을 확인하지 못한 열이 있어 그 열은 빼지 않았습니다**: %s. 다른 열에서는 리스가 그 줄 안에 있었습니다. 그 열도 같으면 "
-                   "리스 금액이 리스 행과 그 행에 두 번 들어 있습니다. 그 날을 맥락으로 가진 공시 인스턴스를 `sec_부문.py --접수번호` 로 _raw/xbrl 에 받아 "
+                   "리스 금액이 리스 행과 그 행에 두 번 들어 있습니다. 그 날을 맥락으로 가진 공시 인스턴스를 `sec_부문.py --접수번호 … --보태기` 로 _raw/xbrl 에 받아 "
                    "다시 도십시오(원천 물음)" % " / ".join("%s열 %d %s(%s, 표시줄 %s · 접수 %s)" % (x["열"], x["행"], x["태그"], format(int(x["금액"]), ","), x["줄"],
                                                                          " · ".join(x["접수번호"]) or "?") for x in 표시줄미확인))
     def _미배분(i, 소계, 행들, 차):
@@ -2097,6 +2348,62 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     if _빈열들:
         주의.append("**앞 열에 값이 있는 필수 행이 뒤 열에서 비었습니다**(%s). 비운 채 두면 그 열의 차입 · 현금 · 총계가 0 으로 읽힙니다. 원천 물음으로 올렸습니다"
                    "(값은 메우지 않았습니다)" % " / ".join(_빈열들))
+    # 차원 차입 엇갈림(2026-12-06 미국시험 12회 새 2): 빈 열을 채우려던 차원 사실이 한 멤버에 값 둘 이상이면 채우지 않고 원천 물음
+    for x in _차원엇갈림:
+        _물음더하기(x["행"], None,
+                  "%s열 %d %s 이 비었고 받아 둔 인스턴스 %s 에 %s 의 %s 멤버 값이 있지만 같은 멤버에 값이 엇갈립니다(%s). 멤버 합으로 채우지 않았습니다. "
+                  "그 열의 재무상태표 표면 줄(부문별 차입 줄)로 값을 적고 근거에 태그와 멤버를 적거나, 실제로 0 이면 그 까닭을 사유로 적습니다"
+                  % (x["열"], x["행"], 행이름.get(x["행"], ""), x["파일"], x["태그"], x["축"], " · ".join(x["엇갈림"])))
+    # 소계 미배분 물음(2026-12-06 미국시험 12회 새 2, CAT): 기준일 열 소계 차가 커도 같은 금액 태그가 없으면 주의 한 줄로만 남았다(금융채권 25,453 · 연금 3,610).
+    #   기준일 열 소계 차가 자산총계의 미배분물음몫 이상이면, 어느 행에도 쓰이지 않은 잔액 태그 가운데 자산총계의 미배분항목물음몫 이상이고 차보다
+    #   크지 않은 것(큰 차례로 미배분항목물음수)마다 값 · 소비처 물음을 세운다. 후보가 없으면 소계마다 하나. 어느 행 · 갈래인지는 사람 몫
+    _자총 = _값(33, n - 1) if n else None
+    if us and n and _자총 and _자총 > 0:
+        _끝열 = 열글[n - 1]
+        _쓴 = {t for v in 태그.values() for t in (v or [])}
+        _뽑 = 잔액뽑기(기준일들[n - 1])
+        _본 = set()
+        _표면 = 표면구획(os.path.dirname(os.path.abspath(_차폴더)))
+        for x in 소계대조:
+            if x["열"] != _끝열 or x["소계"] not in ("유동자산", "비유동자산", "유동부채", "비유동부채") or x["결과"] == "일치":
+                continue
+            차 = x["차"]
+            if 차 <= 0 or 차 < _자총 * _미배분물음몫:
+                continue
+            후, 본값 = [], set()
+            for t in (sorted(us) if _표면 else ()):              # 원문 재무상태표 표면 줄을 못 읽으면 태그 후보 없이 소계 물음 하나
+                if t in _쓴 or t in _본 or t in _미배분제외 or any(w in t for w in _미배분제외말):
+                    continue
+                if t not in _표면 or _표면[t] not in (None, x["소계"]):
+                    continue
+                v = _고르기(us, (t,), _뽑, 통화)[0]
+                if v and 0 < v <= 차 * 1.005 + 1 and v >= _자총 * _미배분항목물음몫:
+                    후.append((v, t))
+            후.sort(key=lambda z: (-z[0], z[1]))
+            고른 = []
+            for v, t in 후:
+                if v in 본값:
+                    continue
+                본값.add(v)
+                고른.append((v, t))
+                if len(고른) >= _미배분항목물음수:
+                    break
+            머 = ("기준일 열 %s %s 의 13번 행 합이 공시 소계 %s 보다 %s 모자랍니다(자산총계의 %.1f%%)"
+                 % (_끝열, x["소계"], format(int(x["공시"]), ","), format(int(차), ","), 100.0 * 차 / _자총))
+            for v, t in 고른:
+                _본.add(t)
+                기타물음.append({"번호": None, "종류": "원천", "이름": "미배분 잔액 %s" % t, "금액": v, "기본": None, "미배분": True, "소계": x["소계"],
+                              "원문값": {"값": [v, 차], "허용": _원천물음금액허용, "출처": ["%s %s" % (t, format(int(v), ",")), "%s 차 %s" % (x["소계"], format(int(차), ","))]},
+                              "물음": "%s %s 이 어느 13번 행에도 쓰이지 않았습니다. %s. 값 물음입니다(소비처 · 값). 원문 재무상태표 · 주석에서 이 줄을 찾아 "
+                                      "13번 행과 값, 소비처를 정합니다(금융 자회사 채권 · 연금 · 장기 충당부채 같은 줄은 브리지에서 주당가치를 움직입니다). "
+                                      "행에 넣으면 값 · 근거 · 소비처를 적고, 넣지 않으면 그 까닭을 금액과 함께 사유로 적습니다"
+                                      % (t, format(int(v), ","), 머)})
+            if not 고른:
+                기타물음.append({"번호": None, "종류": "원천", "이름": "기준일 열 소계 미배분 %s" % x["소계"], "금액": 차, "기본": None, "미배분": True, "소계": x["소계"],
+                              "물음": "%s. 같은 금액이나 그보다 작은 큰 잔액 태그를 찾지 못했습니다(회사 확장 태그 · 여러 줄의 합일 수 있습니다). 값 물음입니다(소비처 · 값). "
+                                      "원문 재무상태표로 빠진 줄을 세어 13번 행과 값, 소비처를 정하거나, 넣지 않는 까닭을 금액과 함께 사유로 적습니다" % 머})
+            주의.append("**%s.** 물음으로 올렸습니다(후보 %s, 값은 옮기지 않았습니다)"
+                       % (머, " · ".join("%s %s" % (t, format(int(v), ",")) for v, t in 고른) or "없음"))
     # 지분법 상장 투자 시가(2026-12-06 미국시험 8회 결함 4, KO): 10-K 가 지분법 투자 가운데 상장 투자의 시가(EquityMethodInvestmentQuotedMarketValue)를
     #   내는데 20(장부)과 크게 달라도 물음 없이 장부로 브리지에 더해졌다(KO FY2025 시가 34,286 대 20 장부 20,235). 시가가 있는 가장 늦은 열에서 20 과의 차가
     #   20 의 문턱(지분법시가차몫) 이상이면 주의와 소비처 · 값 물음을 세운다. 시가로 바꿀지 · 상장분만 가를지는 사람 몫이다(값은 고치지 않는다)
@@ -2301,6 +2608,16 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                                   "그 까닭을 사유로 적어 닫습니다"
                                   % (_편["열"], _편["기간"][0], _편["기간"][1], format(int(_편["값"]), ","), _편["태그"],
                                      ("(직전 연간 매출의 %.2f%%)" % (몫 * 100)) if 몫 is not None else "")})
+            # 원문 값(2026-12-06 미국시험 12회 새 7, HD): 사유가 원문과 다른 인수 금액(3.1bn, 원문 Mingledorff's 1.1bn)을 적어도 받혔다. 이 물음이 견줄
+            #   원문 값(현금 유출 · 인스턴스의 피취득 회사별 사업결합 사실)을 물음에 싣는다. 넘긴몫 이 사유의 단위 붙은 금액을 이 값과 견줘 까닭경보를 낸다
+            _편멤 = 사업결합피취득(_차폴더, _편["기간"][0], _편["기간"][1])
+            _편["피취득"] = _편멤
+            기타물음[-1]["원문값"] = {"값": sorted({_편["값"]} | {x["값"] for x in _편멤}), "허용": _원천물음금액허용,
+                                  "출처": ["%s %s" % (_편["태그"], format(int(_편["값"]), ","))]
+                                         + ["%s %s(%s, %s)" % (x["멤버"], format(int(x["값"]), ","), x["개념"], x["날"]) for x in _편멤]}
+            if _편멤:
+                기타물음[-1]["물음"] += (". 받아 둔 인스턴스의 피취득 회사별 사업결합 사실: %s"
+                                     % " · ".join("%s %s(%s)" % (x["멤버"], format(int(x["값"]), ","), x["개념"]) for x in _편멤[:6]))
     # 1.1.3(A5) — 리스 구분(운용 · 금융)을 잔액일마다 따로 적는다. 39 · 47 · 19 는 둘을 합친 행이라 US GAAP 운용리스(리스료가 영업비용에 남는다)를
     #   브리지에서 또 빼면 이중 차감이다 — `리스판정.py` 가 이 칸을 읽어 회계기준 · 리스 구분으로 판정하고 고친다(행 값은 여기서 바꾸지 않는다)
     리스구분 = {"회계기준": "US GAAP" if us else ("IFRS" if ifrs else None), "잔액일": list(기준일들)}
@@ -2366,6 +2683,8 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             "전년동기": 전년동기,
             "비시장지분": 비시장지분,
             "사업결합": 사업결합,
+            "차원차입": 차원차입,
+            "금융부문": 금융부문,
             "물음": 자물음 + 기타물음 + 리스물음}
 
 

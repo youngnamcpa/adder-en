@@ -934,6 +934,10 @@ def 사람닫음까닭(가정, 번호, 열):
     부 = re.search(문턱["사람닫음표지부정꼴"], unicodedata.normalize("NFKC", 글)) or re.search(문턱["사람닫음시험표식꼴"], unicodedata.normalize("NFKC", 글))
     if 부:
         return "표지 뒤 출처 「%s」 에 표지를 부정하는 말 · 시험 표식 「%s」 이 있어 출처로 받지 않는다" % (re.sub(r"^[\W_]+", "", 글).strip()[:40], 부.group(0))
+    # 고침 47회 Y33-1. 미결 토막(판단값 사람닫음미결토막꼴: 「(임시) · (가확인) · (tentative) · (interim)」)이 글 어디든 있으면 확정한 출처가 아니다
+    토 = re.search(문턱["사람닫음미결토막꼴"], unicodedata.normalize("NFKC", 글))
+    if 토:
+        return "표지 뒤 출처 「%s」 에 미결 토막 「%s」 이 있어 출처로 받지 않는다" % (re.sub(r"^[\W_]+", "", 글).strip()[:40], 토.group(0))
     # 고침 41회 F27-4. 출처 꼴(판단값 사람닫음출처꼴)이 하나는 있어야 한다.
     # 고침 42회 H28-1. 미결 낱말(사람닫음미결꼴)이 글 어디에 있든(마디 무관) 닫지 않는다. 「분기보고서, 미확인」 · 「10-Q (pending)」 은
     # 다른 마디에 문서 이름이 있어도 아직 확인하지 않은 글이다. 「지급예정일 2026-08-20」 같은 명사 쓰임은 미결이 아니고,
@@ -949,7 +953,9 @@ def 사람닫음까닭(가정, 번호, 열):
         return "표지 뒤 출처 「%s」 에 미결 낱말 「%s」 이 있어 출처로 받지 않는다" % (re.sub(r"^[\W_]+", "", 글).strip()[:40], 미.group(0))
     # 고침 46회 W32-1. 없음 주장(사람닫음없음꼴 또는 부정과 묶인 미결 낱말)이 있는 글에 양태 낱말(사람닫음글양태꼴: may · could · subject to change · apparently · 수 있음 · 가능성)이
     # 마디와 상관없이(쉼표 · 쌍반점 · 마침표 뒤도) 있으면 없다는 말을 단정하지 않은 글이다
-    없음 = re.search(문턱["사람닫음없음꼴"], 양정) or any(_부정묶임(양정, x) for x in re.finditer(문턱["사람닫음미결꼴"], 양정))
+    # 고침 47회(미국시험 12 새 결함 1). 표지가 없음 표지(판단값 사람닫음없음표지꼴: 없음 확인 · Confirmed none)면 표지 자체가 없음 주장이다
+    없음 = (re.match(r"\s*(?:%s)" % 문턱["사람닫음없음표지꼴"], 확) or re.search(문턱["사람닫음없음꼴"], 양정)
+           or any(_부정묶임(양정, x) for x in re.finditer(문턱["사람닫음미결꼴"], 양정)))
     양 = re.search(문턱["사람닫음글양태꼴"], 양정) if 없음 else None
     if 양:
         return "표지 뒤 출처 「%s」 의 없음 주장에 양태 낱말 「%s」 이 걸려 출처로 받지 않는다" % (re.sub(r"^[\W_]+", "", 글).strip()[:40], 양.group(0))
@@ -965,7 +971,17 @@ def _양태가림(정):
     def 가(m):
         return "x" * len(m.group(0))
     정 = re.sub(문턱["사람닫음월이름꼴"], 가, 정)
-    return re.sub(문턱["사람닫음인용꼴"], lambda q: re.sub(문턱["사람닫음부정양태꼴"], 가, re.sub(문턱["사람닫음글양태꼴"], 가, q.group(0))), 정)
+    정 = re.sub(문턱["사람닫음인용꼴"], lambda q: re.sub(문턱["사람닫음부정양태꼴"], 가, re.sub(문턱["사람닫음글양태꼴"], 가, q.group(0))), 정)
+
+    # 고침 47회 Y33-1. 없음 주장이 없는 마디에서 출처 말(사람닫음출처말꼴: says · provides · 정관) 뒤 양태 낱말은 문서가 적은 말이다.
+    # 그 마디에 바뀜 · 있음 꼴(사람닫음바뀜꼴: may change · there may · 바뀔)이 있으면 가리지 않는다
+    def 출(q):
+        c = q.group(0)
+        a = re.search(문턱["사람닫음출처말꼴"], c)
+        if not a or re.search(문턱["사람닫음없음꼴"], c) or re.search(문턱["사람닫음바뀜꼴"], c):
+            return c
+        return c[:a.end()] + re.sub(문턱["사람닫음글양태꼴"], 가, c[a.end():])
+    return re.sub(r"[^,;.。]+", 출, 정)
 
 
 def _부정묶임(정, m, _길=""):
@@ -997,6 +1013,10 @@ def _부정묶임(정, m, _길=""):
         return False
     if 앞부정:
         return True
+    # 고침 47회 Y33-1. 「pending: none · 미확정: 없음」: 미결 낱말이 머리말이고 쌍점 뒤가 없음이면 묶인다(판단값 사람닫음쌍점없음꼴)
+    b = re.match(문턱["사람닫음쌍점없음꼴"], 뒤)
+    if b:
+        return not (re.search(문턱["사람닫음부정다시뒤꼴"], 뒤[b.end():]) or re.search(문턱["사람닫음부정양태꼴"], 뒤[b.end():]))
     # 고침 46회 W32-1. 「예정 배당이나 감자 모두 없음」: 나열 뒤 「모두 · 전부」 없음이면 부정이 나열 전체에 걸린다(판단값 사람닫음부정뒤나열꼴)
     b = re.match(문턱["사람닫음부정뒤나열꼴"], 뒤)
     if b:
@@ -1061,6 +1081,59 @@ def 열린칸(가정, 산출):
             길 = "적은 표지를 받지 않았다(%s). %s" % (못닫음, 길)
         낸.append({"번호": 번호, "이름": 칸이름.get(번호, 번호), "열": 열, "값": 원.get(열) if isinstance(원, dict) else None,
                    "까닭": 까닭.strip(), "닫는길": 길})
+    return 낸
+
+
+def _닫힘글(가정, 번호):
+    근 = ((가정 or {}).get("원천근거") or {}).get(번호)
+    return unicodedata.normalize("NFKC", 근[2]) if isinstance(근, list) and len(근) > 2 and isinstance(근[2], str) else ""
+
+
+def 닫힘값경보(가정, 산출):
+    """미국 고침 12회(us12 Coca-Cola). 사람이 닫은 13번 131~135(`사람닫음`) 가운데 (F, T] 값이 아닐 수 있는 칸을 [{"번호", "이름", "열", "값", "까닭"}] 으로 낸다.
+    닫힘은 막지 않는다(판단은 사람). 까닭 둘: 값 = F 전 누계(산출 `F전누계` 의 한 값과 문턱 `닫힘누계같음몫` 안에서 같다. 131 ~ 133 은 메타.환산배율을 곱해 견준다),
+    기간 어긋남(닫는 글에 누계 기간 말(문턱 `닫힘누계기간꼴`)이 있거나 「through D」 의 D(문턱 `닫힘기간끝꼴`)가 재무기준일 이하). 0 은 값을 견주지 않는다.
+    이월 판(F ≠ T)이고 산출 날짜가 가정과 같을 때만 본다. 네트워크 0."""
+    if not isinstance(산출, dict) or 산출.get("형식") != 형식 or not isinstance(산출.get("F전누계"), dict):
+        return []
+    try:
+        F, T = _기.재무기준일(가정).isoformat(), _기.평가기준일(가정).isoformat()
+        from 기간축 import 기간축                                    # noqa: PLC0415
+        축 = 기간축(가정)
+        열 = 축.ID[축.기준일]
+    except Exception:                                                # noqa: BLE001
+        return []
+    if F == T or 산출.get("재무기준일") != F or 산출.get("평가기준일") != T:
+        return []
+    배 = _수값(((가정.get("메타") or {}) if isinstance(가정.get("메타"), dict) else {}).get("환산배율")) or 1.0
+    낸 = []
+    for 번호 in sorted(칸이름):
+        if 사람닫음까닭(가정, 번호, 열) is not None:
+            continue
+        원 = (가정.get("원천") or {}).get(번호)
+        v = _수값(원.get(열)) if isinstance(원, dict) else None
+        까 = []
+        if v:
+            a = abs(v) * (배 if 번호 in ("131", "132", "133") else 1.0)
+            for x in 산출["F전누계"].get(번호) or []:
+                b = _수값(x.get("값"))
+                if b and abs(a - abs(b)) <= 문턱["닫힘누계같음몫"] * max(a, abs(b)):
+                    까.append("값 = F 전 누계: %s 는 XBRL %s %s ~ %s 누계 %s 와 같다(재무기준일까지의 값)" % (
+                        _글수(a), x.get("태그"), x.get("시작"), x.get("끝"), _글수(b)))
+                    break
+        글 = _닫힘글(가정, 번호)
+        m = re.search(문턱["닫힘누계기간꼴"], 글, re.I)
+        if m:
+            까.append("기간 어긋남: 닫는 글에 누계 기간 말 「%s」 이 있다" % m.group(0))
+        for m in re.finditer(문턱["닫힘기간끝꼴"], 글, re.I):
+            d = m.group("날") or m.groupdict().get("날2") or ""
+            d = d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else 영문날짜(d)
+            if d and d <= F:
+                까.append("기간 어긋남: 닫는 글의 기간 끝 「%s」 이 재무기준일 %s 이하다" % (m.group(0).strip(), F))
+                break
+        if 까:
+            낸.append({"번호": 번호, "이름": 칸이름[번호], "열": 열, "값": v,
+                       "까닭": "%s. 닫힘은 그대로 둔다. (%s, %s] 값인지 사람이 다시 본다" % (" · ".join(까), F, T)})
     return 낸
 
 
@@ -1390,25 +1463,30 @@ _기본문턱 = {
     "사람닫음미결꼴": "(?i)예정(?![일액])|(?:공시|보고서?|제출|발표|공고|신고서?|접수|filing)\\s*[(\\[]?\\s*예정[일액]|대기(?!업)|미확인|미정(?!산)|미기재|미공시|미보고|미제출|미수령|미입수|추후|나중|모름|아직|(?:검토|확인|작성|준비|조회|요청|찾는|보는|기다리는)\\s*중|확인\\s*(?:필요|요망)|(?:후|뒤)에?\\s*(?:확인|볼|봄)|확인\\s*못|못\\s*(?:함|했|봄|봤|본|찾)|나오(?:면|는\\s*대로)|나올|나옴|오면|받으면|받는\\s*대로|것으로\\s*보|보임|\\?|(?<![a-z0-9])(?:10-?[kq]|8-?k|filings?|reports?|releases?)\\s+(?:is\\s+|are\\s+|still\\s+)?expected(?![a-z])|不明|未定|未確認|(?<![a-z])(?:tbd|tba|tbc|pending|awaiting|unconfirmed|unknown|forthcoming|upcoming|to\\s+come|will\\s+(?:check|confirm|verify|review|update|revisit|follow)|to\\s+be\\s+(?:confirmed|determined|announced|checked|filed|reviewed)|not\\s+yet|none\\s+yet|yet\\s+to|(?:no|none|nothing)\\s+(?:[^\\s,;()]+\\s+){1,2}yet|in\\s+progress|under\\s+review)(?![a-z])|미확정|확정\\s*전(?![환체])|잠정(?!\\s*\\)?\\s*실적)|예상|보류|불확실|초안|미완|가결정|(?<![a-z])(?:drafts?|not\\s+final|preliminary(?!\\s+proxy)|will\\s+(?:be\\s+(?:in|filed|included|disclosed|reported|available|known|updated)|appear)|expected\\s+(?:filing|release|reporting|publication|issuance)(?:\\s+date)?)(?![a-z])",
     "사람닫음출처뺌꼴": "예정[일액]\\s*[:：]?\\s*[^\\s,;()\\[\\]·]*",
     "사람닫음부정뒤꼴": "^(?:된|인|한|의|될|할)?\\s*(?:[^\\W\\d_][^\\s,;·()\\[\\]{}]*\\s+)?(?:(?:전혀|일절|하나도|아무것도)\\s+)?없(?:음|다|습니다|었|고|으며|는|이|어|으므로)(?!\\s*(?:지|다고|는지|을지))",
-    "사람닫음부정앞꼴": "(?i)(?:^|[^a-z])(?:no|none|not\\s+any|without|nothing|nor)\\s+(?:[a-z][a-z-]*\\s+)?$",
+    "사람닫음부정앞꼴": "(?i)(?:^|[^a-z])(?:no|none|not\\s+any|without|nothing|nor|(?:could|did|do|does|can)(?:\\s+not|n't|not)\\s+(?:find|see|identify|locate)\\s+any)\\s+(?:[a-z][a-z-]*\\s+)?$",
     "사람닫음부정안됨꼴": "(?i)중$|못|\\?|나오|나올|나옴|오면|받으면|받는|보임|것으로|필요|요망|(?:후|뒤)에?\\s*(?:확인|볼|봄)|will|to\\s+be|not\\s+(?:yet|final)|yet|in\\s+progress|under\\s+review|expected|drafts?|preliminary|forthcoming|to\\s+come|확정\\s*전",
     "사람닫음마디꼴": "[,;·()\\[\\]{}<>「」『』\\n。]",
     "사람닫음안내꼴": "(?i)「?출처」?|(?<![a-z])source(?![a-z])|문서\\s*종류|(?<![^\\W\\d_])날짜(?!\\s*[:：]?\\s*\\d)|(?<![^\\W_])쪽|접수\\s*번호(?!\\s*[:：]?\\s*\\d)|공시\\s*이름",
     "사람닫음부정다시뒤꼴": "아니|아님|아닙|아닌|수\\s*없|않",
     "사람닫음부정다시앞꼴": "(?i)(?:^|[^a-z])(?:not|never|isn't|aren't|wasn't)\\s+(?:no|none|nothing|without|not\\s+any)\\s+(?:[a-z][a-z-]*\\s+)?$",
     "사람닫음부정맞섬꼴": "이나|으나|지만|는데|인데|(?i:(?<![a-z])(?:yet|but|however|though)(?![a-z]))",
-    "사람닫음부정바로앞꼴": "(?i)(?:^|[^a-z])(?:no|without|nor)\\s+(?:any\\s+)?$",
+    "사람닫음부정바로앞꼴": "(?i)(?:^|[^a-z])(?:no|without|nor|(?:could|did|do|does|can)(?:\\s+not|n't|not)\\s+(?:find|see|identify|locate))\\s+(?:any\\s+)?$",
     "사람닫음부정양태꼴": "아닐|(?:일|할|될|있을)\\s*수\\s*(?:있|도)|어려(?:움|우|운|워)|어렵|(?i:(?<![a-z])(?:may|might|could|possibly|perhaps)(?![a-z]))",
     "사람닫음나열꼴": "(?i)\\s*(?:or|and|nor|및|또는|혹은|/|&)\\s*",
     "사람닫음부정사슬꼴": "^\\s*(?:[^\\W\\d_][^\\s,;·()\\[\\]{}]*\\s+)?$",
-    "사람닫음없음꼴": "(?i)없|(?<![a-z])(?:none|nothing|neither)(?![a-z])",
-    "사람닫음글양태꼴": "(?i)(?<![a-z])(?:may|might|could(?!\\s+not)|possibly|perhaps|probably|likely|unlikely|apparently|seemingly|presumably|supposedly|subject\\s+to\\s+(?:change|revision|adjustment|confirmation))(?![a-z-])|수\\s*(?:도\\s*)?있|가능성|지도\\s*모|아마|것\\s*같",
-    "사람닫음월이름꼴": "(?i)(?<![a-z])may(?=\\.?,?\\s*\\d)|(?:(?<=in\\s)|(?<=of\\s)|(?<=by\\s)|(?<=since\\s)|(?<=until\\s)|(?<=during\\s)|(?<=early\\s)|(?<=late\\s)|(?<=mid\\s)|(?<=mid-)|(?<=from\\s)|(?<=through\\s)|(?<=filed\\s)|(?<=dated\\s)|(?<=ended\\s)|(?<=last\\s)|(?<=next\\s))may(?![a-z])|(?-i:(?:(?<=[^\\W_]\\s)|(?<=[^\\W_],\\s)|(?<=\\())(?:May|Might|Could)(?![a-z]))",
+    "사람닫음없음꼴": "(?i)없|(?<![a-z])(?:none|nothing|neither)(?![a-z])|(?<![a-z])no\\s+(?:[a-z][a-z-]*\\s+){0,2}?(?:items?|dividends?|distributions?|repurchases?|buybacks?|declarations?|issuances?|offerings?|splits?|transactions?|events?|changes?|actions?)(?![a-z])",
+    "사람닫음글양태꼴": "(?i)(?<![a-z])(?:may|might|could(?!\\s+not)|possibly|perhaps|probably|likely|unlikely|apparently|seemingly|presumably|supposedly|subject\\s+to\\s+(?:change|revision|adjustment|confirmation))(?![a-z-])|수\\s*(?:도\\s*)?있|가능성|지도\\s*모|아마|것\\s*같|(?i:(?<![a-z])as\\s+far\\s+as\\s+(?:we|i)\\s+(?:know|can\\s+tell|are\\s+aware|am\\s+aware)(?![a-z]))",
+    "사람닫음월이름꼴": "(?i)(?<![a-z])may(?=\\.?,?\\s*\\d)|(?:(?<=in\\s)|(?<=of\\s)|(?<=by\\s)|(?<=since\\s)|(?<=until\\s)|(?<=during\\s)|(?<=early\\s)|(?<=late\\s)|(?<=mid\\s)|(?<=mid-)|(?<=from\\s)|(?<=through\\s)|(?<=filed\\s)|(?<=dated\\s)|(?<=ended\\s)|(?<=last\\s)|(?<=next\\s))may(?![a-z])|(?-i:(?:(?<=[^\\W_]\\s)|(?<=[^\\W_],\\s)|(?<=\\())(?:May|Might|Could)(?![a-z])(?!(?i:\\s+(?:not\\s+|also\\s+|still\\s+|well\\s+)?(?:be|been|change|differ|vary|need|require|increase|decrease|occur|apply|happen|remain|arise|exist|declare|revise|revisit|move|shift|have|get|become|turn|affect|alter|reverse|follow|recur|resume|adjust|update|amend|rise|fall)(?![a-z]))))",
     "사람닫음인용꼴": "(?<![A-Za-z])'[^']*'(?![A-Za-z])|\"[^\"]*\"|‘[^’]*’|“[^”]*”|「[^」]*」|『[^』]*』",
     "사람닫음부정나열앞꼴": "(?i)(?:^|[^a-z])(?:no|none|not\\s+any|without|nothing|nor)\\s+(?:[a-z][a-z-]*\\s+){0,3}(?:or|and|nor)\\s+(?:[a-z][a-z-]*\\s+){0,2}$",
     "사람닫음부정뒤나열꼴": "^\\s*(?:[^\\W\\d_]+\\s+)?[^\\W\\d_]+?(?:이나|나|와|과|및|또는|이랑|랑)\\s*(?:[^\\W\\d_]+\\s+){0,2}(?:모두|전부|둘\\s*다|모두\\s*다)\\s*없(?:음|다|습니다|었|고|으며|어)",
     "사람닫음표지부정꼴": "(?i)(?<![a-z])(?:not|never)\\s+(?:yet\\s+|been\\s+|be\\s+)?(?:confirmed|verified|checked)(?![a-z])|(?<![a-z])un(?:confirmed|verified)(?![a-z])|(?:확인|검증)\\s*(?:안\\s*(?:됨|된|함|한|했)|되지\\s*않|하지\\s*않|못\\s*(?:함|한|했))(?![^,;·()\\[\\]]*없)",
     "사람닫음시험표식꼴": "(?i)place\\s*-?\\s*holder|(?<![a-z])not\\s+an?\\s+(?:observed|actual|real)\\s+(?:fact|value|number|amount|figure)(?![a-z])|(?<![a-z])test\\s+only(?![a-z])|(?<![a-z])dummy(?![a-z])|임시\\s*값|가짜\\s*값|시험\\s*값|시험용",
+    "사람닫음미결토막꼴": "(?i)[(\\[]\\s*(?:임시|가확인|tentative|interim|provisional)\\s*[)\\]]|가확인|임시\\s*확인",
+    "사람닫음쌍점없음꼴": "(?i)^(?:\\s*[^\\W\\d_][^\\s,;:：·()\\[\\]{}]*){0,2}\\s*[:：]\\s*(?:none|nothing|nil|n/?a|없음|없다|없습니다|해당\\s*없음)(?![^\\W_])",
+    "사람닫음출처말꼴": "(?i)(?<![a-z])(?:says?|said|states?|stated|reads?|provides?|allows?|permits?|discloses?|disclosed|mentions?|describes?|according\\s+to)(?![a-z])|정관|조항|문구|에\\s*따르면|에\\s*의하면",
+    "사람닫음바뀜꼴": "(?i)(?<![a-z])(?:may|might|could)\\s+(?:not\\s+|also\\s+|still\\s+)?(?:be|been|have|exist|remain|change|differ|vary|revise|revisit|increase|decrease|occur|arise|happen|apply|reverse|shift)(?![a-z])|(?<![a-z])there\\s+(?:may|might|could)(?![a-z])|바뀔|바뀌|변경될|변동될|달라질|수정될|번복|생길|있을|발생할",
+    "사람닫음없음표지꼴": "없음 확인|(?i:confirmed none)",
     "자본부채8K항목": [["1.01", "중요 계약 체결(인수 · 대출 · 사채 계약)", ""], ["1.02", "중요 계약 종료", ""],
                    ["2.01", "인수 · 처분 완료", ""], ["2.03", "직접 금융 채무 · 부외 약정 발생", ""], ["2.04", "채무 가속 · 증가 사건", ""],
                    ["3.03", "주주 권리 중요 변경", ""], ["5.03", "정관 · 내규 변경(수권주식 · 주식분할 · 결산월)", ""],
@@ -1451,6 +1529,19 @@ _기본문턱 = {
                 r"(?P<금단위>million|billion)?\s+(?:remained|remains|was|is)\s+available\b"),
     "ATM발행꼴": r"\b(?:issued|sold)\b[^;]{0,220}?\bnet\s+proceeds\s+of\s+\$\s?[0-9][0-9,]*(?:\.\d+)?\s*(?:million|billion)?",
     "ATM끝냄꼴": r"\b(?:was|were|has\s+been|have\s+been)\s+terminated\b",
+    "닫힘누계배당태그": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"],
+    "닫힘누계매입주식태그": ["TreasuryStockSharesAcquired", "StockRepurchasedDuringPeriodShares"],
+    "닫힘누계같음몫": 0.005,
+    "닫힘누계기간꼴": (r"\b(?:nine|six|twelve)[\s-]+months?\b|\byear[\s-]+to[\s-]+date\b|\bYTD\b|\bfirst\s+(?:half|nine\s+months)\b"
+                 r"|\bcumulative\b|9\s*개월|6\s*개월|반기|누계|누적"),
+    "ASR정산꼴": (r"\b(?:In|During|On)\s+(?P<때>[A-Z][a-z]{2,8}\.?\s+(?:\d{1,2},\s+)?\d{4}),?\s+(?:upon|following|in\s+connection\s+with|at)\s+(?:the\s+)?(?:final\s+)?settlement\s+of\s+[^.]{0,200}?(?:\bASR\b|accelerated\s+share\s+repurchase)[^.]{0,200}?\breceived\s+(?:approximately\s+|an\s+additional\s+|a\s+total\s+of\s+)?(?P<주>[0-9][0-9,]*(?:\.\d+)?)\s*(?P<주단위>million|thousand)?\s+(?:additional\s+)?(?:shares|common)[^.]{0,160}"),
+    "ASR현금꼴": (r"\$\s?(?P<금>[0-9][0-9,]*(?:\.\d+)?)\s*(?P<금단위>million|billion)?"),
+    "후속인수꼴": (r"\b(?:On|In|During)\s+(?P<때>[A-Z][a-z]{2,8}\.?\s+(?:\d{1,2},\s+)?\d{4}),?\s+(?:[^.]{0,80}?\s)?(?:completed|closed|consummated)\s+(?:its|the|our)\s+(?:previously\s+announced\s+)?acquisition\s+of\s+(?P<대상>[^.;]{3,160}?)(?=[.;](?:\s|$)|\s+for\s+\$|,\s+(?:for|which)\b)"),
+    "후속인수현금꼴": (r"\$\s?(?P<금>[0-9][0-9,]*(?:\.\d+)?)\s*(?P<금단위>million|billion)?\s+(?:in\s+)?(?:an\s+)?(?:all[\s-]+)?cash\b"),
+    "후속인수창글자": 800,
+    "후속인수현금앞글자": 60,
+    "닫힘기간끝꼴": (r"\b(?:through|thru|until)\s+(?P<날>[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})"
+                r"|(?P<날2>\d{4}-\d{2}-\d{2})\s*(?:까지|이전)"),
 }
 
 
@@ -1473,7 +1564,7 @@ def _문턱맞나(키, v):
         if 키 == "배당기준일꼴":
             return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x and re.compile(x) for x in v)
         if 키 in ("정기배당태그", "미지급배당태그", "정기매입태그", "정기발행태그", "정기베스팅태그", "베스팅원천징수태그", "사람닫음자리표시",
-                  "미지급배당차감분류", "우선주배당태그"):
+                  "미지급배당차감분류", "우선주배당태그", "닫힘누계배당태그", "닫힘누계매입주식태그"):
             return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
         if 키 == "미지급배당차감행":
             return isinstance(v, list) and bool(v) and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in v)
@@ -1835,6 +1926,79 @@ def ATM읽기(글):
             "남은글": 남.group(0) if 남 else None, "발행글": 발.group(0) if 발 else None, "머리글": 창[:160]}
 
 
+def ASR정산읽기(글):
+    """미국 고침 12회(us12 Caterpillar). 글에서 ASR 정산 · 최종 수령 주식 문장(문턱 `ASR정산꼴`)을 [{"때", "주식수", "금액", "문장"}] 으로 낸다.
+    금액은 같은 문장 정산 뒤 현금(`ASR현금꼴`)이 있을 때만. 네트워크 0 · 순수."""
+    글 = re.sub(r"\s+", " ", 글 or "")
+    낸, 본 = [], set()
+    for m in re.finditer(문턱["ASR정산꼴"], 글, re.I):
+        주 = _영문수(m.group("주"), m.group("주단위"))
+        if 주 and (m.group("주단위") or "").lower() == "thousand":                # _영문수 는 million · billion 만 곱한다
+            주 = 주 * 1e3
+        금 = re.search(문턱["ASR현금꼴"], m.group(0)[m.end("주") - m.start():], re.I)
+        d = {"때": m.group("때"), "주식수": 주, "금액": _영문수(금.group("금"), 금.group("금단위")) if 금 else None, "문장": m.group(0).strip()[:300]}
+        열 = (d["때"], d["주식수"])
+        if 주 and 열 not in 본:
+            본.add(열)
+            낸.append(d)
+    return 낸
+
+
+def 후속인수읽기(글):
+    """미국 고침 12회(us12 Caterpillar). 글에서 사업결합 완료 문장(문턱 `후속인수꼴`)과 그 뒤 `후속인수창글자` 안의 인수 현금(`후속인수현금꼴`)을
+    [{"때", "대상", "현금", "문장"}] 으로 낸다. 현금을 못 읽으면 None. 네트워크 0 · 순수."""
+    글 = re.sub(r"\s+", " ", 글 or "")
+    낸, 본 = [], set()
+    for m in re.finditer(문턱["후속인수꼴"], 글, re.I):
+        창 = 글[m.start():m.start() + 문턱["후속인수창글자"]]
+        c = re.search(문턱["후속인수현금꼴"], 창, re.I)
+        현 = _영문수(c.group("금"), c.group("금단위")) if c else None
+        d = {"때": m.group("때"), "대상": m.group("대상").strip(), "현금": 현, "문장": m.group(0).strip()[:300],
+             "현금글": re.sub(r"^\S*\s", "", 창[max(0, c.start() - 문턱["후속인수현금앞글자"]):c.end()]).strip() if c else None}   # 잘린 앞 낱말은 뺀다
+        열 = (d["때"], 현)
+        if 열 not in 본:
+            본.add(열)
+            낸.append(d)
+    return 낸
+
+
+def _때사이(때, F, T):
+    """「October 2026」 · 「October 31, 2026」 이 (F, T] 와 겹치면 그 구간 끝(T 를 넘으면 T) ISO, 아니면 None."""
+    for a, b in _달구간(때):
+        if a <= T and b > F:
+            return min(b, T)
+    return None
+
+
+def _ASR사건(d, 행, F, T):
+    끝 = _때사이(d["때"], F, T)
+    if not 끝:
+        return None
+    금글 = "문장의 정산 현금 %s USD" % _글수(d["금액"]) if d["금액"] else "문장에 현금 없음(선지급이 F 전이면 132 밖)"
+    return _사건("자기주식취득", "결과", 행, 날짜=끝, 주식수=-d["주식수"], 현금=-d["금액"] if d["금액"] else None,
+               근거={"ASR": True, "사이후보": "132 · 135", "때": d["때"], "주식수": d["주식수"], "금액": d["금액"], "문장": d["문장"]},
+               확인상태=("확인 불가: (F, T] ASR 정산 후보(%s %s, %s): 약 %s주 수령(135 후보), %s. 사람이 확인해 132 · 135 를 적는다: 「%s」"
+                        % ((행.get("report_nm") or "").split(" ")[0], 행.get("rcept_no"), d["때"], _글수(d["주식수"]), 금글, _낱말끝(d["문장"], 130))))
+
+
+def _낱말끝(글, n):
+    """글을 n 자 안에서 낱말 경계로 자른다(근거 칸 300자 안에 인용을 맞춘다)."""
+    return 글 if len(글) <= n else 글[:n].rsplit(" ", 1)[0]
+
+
+def _인수사건(d, 행, F, T):
+    끝 = _때사이(d["때"], F, T)
+    if not 끝:
+        return None
+    현글 = ("인수 현금 %s USD 는 (F, T] 순차입 · 비영업 변화 후보다" % _글수(d["현금"])) if d["현금"] else "인수 현금은 읽지 못했다(순차입 · 비영업 변화 후보)"
+    return _사건("자본부채", "참고", 행, 날짜=끝, 반영=False, 현금=-d["현금"] if d["현금"] else None,
+               근거={"사업결합": d["대상"][:160], "사이후보": "순차입 · 비영업", "때": d["때"], "현금": d["현금"], "문장": d["문장"], "현금글": d.get("현금글")},
+               확인상태=("참고(사람이 볼 사건: (F, T] 사업결합 완료 %s, %s %s. %s. 13번 131~135 에 닿지 않는다. "
+                        "재무기준일 순차입 · 비영업 자산과 가치에 넣을지 사람이 정한다. 값으로 넣지 않는다): 「%s」%s"
+                        % (d["때"], (행.get("report_nm") or "").split(" ")[0], 행.get("rcept_no"), 현글, d["문장"][:200],
+                           " · 「%s」" % d["현금글"][:120] if d.get("현금글") else "")))
+
+
 def 매입누계(cf, F):
     """자기주식 매입 현금(문턱 `정기매입태그`)의 회계연도 누계: 끝이 F ± `결산주차여유일` 인 값 가운데 기간이 가장 긴 것 (시작, 끝, 값, 태그) | None."""
     여 = datetime.timedelta(days=문턱["결산주차여유일"])
@@ -1845,6 +2009,33 @@ def 매입누계(cf, F):
             x = max(xs, key=lambda y: ((datetime.date.fromisoformat(y[1]) - datetime.date.fromisoformat(y[0])).days, y[2]))   # 가장 긴 기간 · 늦게 제출
             return (x[0], x[1], x[3], 태그)
     return None
+
+
+def F전누계(cf, F):
+    """미국 고침 12회(us12 Coca-Cola). 13번 131~135 마다 재무기준일까지의 누계 값(반기 · 9개월 · 연처럼 기간이 `분기기간일` 보다 긴 값)을
+    {"131": [{"시작", "끝", "값", "태그"}], …} 로 낸다. 끝이 F ± `결산주차여유일` 인 값만. 사람이 닫은 값이 이 가운데 하나와 같으면
+    (F, T] 값이 아니라 F 전 누계를 옮겨 적었을 수 있다(`닫힘값경보`). 한 분기 값은 넣지 않는다(정기 배당 · 매입은 분기마다 같은 값이 나와
+    (F, T] 의 맞는 값과 겹친다). 매입 표 월 줄도 넣지 않는다(그 기간은 닫는 글의 기간 끝으로 본다). 네트워크 0 · 순수."""
+    여 = datetime.timedelta(days=문턱["결산주차여유일"])
+    Fd = datetime.date.fromisoformat(F)
+    아, 위 = (Fd - 여).isoformat(), (Fd + 여).isoformat()
+    긺 = 문턱["분기기간일"][1]
+    칸태그 = (("131", 문턱["정기발행태그"], "usd"), ("132", 문턱["정기매입태그"], "usd"), ("133", 문턱["닫힘누계배당태그"], "usd"),
+            ("134", 문턱["정기베스팅태그"], "shares"), ("135", 문턱["닫힘누계매입주식태그"], "shares"))
+    낸 = {}
+    for 번호, 태그들, 단위 in 칸태그:
+        줄, 본 = [], set()
+        for 태그 in 태그들:
+            xs = _태그값들(cf, 태그, 단위)
+            후보 = [(s, e, v) for s, e, _f, v in sorted(xs, key=lambda x: x[2], reverse=True)
+                  if 아 <= e <= 위 and v > 0 and (datetime.date.fromisoformat(e) - datetime.date.fromisoformat(s)).days > 긺]
+            for s, e, v in 후보:
+                if (e, v) in 본:
+                    continue
+                본.add((e, v))
+                줄.append({"시작": s, "끝": e, "값": v, "태그": 태그})
+        낸[번호] = 줄
+    return 낸
 
 
 def 정기매입이력(cf, F):
@@ -2305,6 +2496,7 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
     사건, 확인불가, 꼴들 = [], [], []
     매입사건 = []                                                        # us5 AutoZone · Costco: (행, 미국매입읽기 한 줄)
     매입표, ATM = None, None                                             # 미국 고침 11회: (읽은 것, 행)
+    정산, 인수 = [], []                                                  # 미국 고침 12회: (행, ASR정산읽기 · 후속인수읽기 한 줄)
     사람이적는다추가 = None
     for k in sorted(팔K들 or [], key=lambda x: (x.get("제출일") or "", x.get("accession") or "")):
         제 = k.get("제출일") or ""
@@ -2323,6 +2515,8 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
         if 제 > F:
             꼴들 += [dict(x, 행=행) for x in 사건꼴훑기(k.get("글"), F, T)]
             매입사건 += [(행, d) for d in 미국매입읽기(k.get("글"))]
+            정산 += [(행, d) for d in ASR정산읽기(k.get("글"))]
+            인수 += [(행, d) for d in 후속인수읽기(k.get("글"))]
     for k in sorted(정기들 or [], key=lambda x: (x.get("제출일") or "", x.get("accession") or "")):
         제 = k.get("제출일") or ""
         if not 제 or 제 <= F or 제 > T:
@@ -2342,6 +2536,8 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
             # us5 McDonald's: 결정일 ≤ F 라도 지급이 F 뒤면 F 미지급배당에 실제로 있는지 판정한다(배당판정)
             사건 += _배당사건들(d, 행, F, T, 주식수, F미지급, 우선이력, 우선주갈래)
         매입사건 += [(행, d) for d in 미국매입읽기(글)]
+        정산 += [(행, d) for d in ASR정산읽기(글)]
+        인수 += [(행, d) for d in 후속인수읽기(글)]
         # 미국 고침 11회. 재무기준일 분기 매입 표(KO: F 직전 달까지 매입)와 ATM 지분 판매 프로그램(GOOGL)은 (F, T] 에도 이어졌을 수 있는 사건 후보다
         표 = 매입표읽기(글, F)
         if 표 and (매입표 is None or 표["끝"] > 매입표[0]["끝"]):
@@ -2455,6 +2651,18 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
                             날짜=T, 확인상태=글, 근거=근거))
         else:
             매입추가 = 글
+    # 미국 고침 12회(us12 Caterpillar). (F, T] ASR 정산 수령 주식은 132 · 135 확인 불가 사건 후보다. 정기 매입 확인 불가를 막지 않게 그 뒤에 세우고,
+    # 근거 칸 300자에서 잘리지 않게 같은 칸의 다른 확인 불가 앞에 둔다. 같은 (때, 주식수) 는 한 번만
+    본정산, 정산사건 = set(), []
+    for 행, d in 정산:
+        s = _ASR사건(d, 행, F, T)
+        if s is None or (d["때"], d["주식수"]) in 본정산:
+            continue
+        본정산.add((d["때"], d["주식수"]))
+        정산사건.append(s)
+    if 정산사건:
+        i = next((n for n, s in enumerate(사건) if s.get("종류") == "자기주식취득" and (s.get("확인상태") or "").startswith("확인 불가")), len(사건))
+        사건[i:i] = 정산사건
     # 정기 주식 발행 이력(행사 · ESPP · 자기주식 재발행 현금) 또는 표지 주식수 증가가 있는데 (F, T] 발행을 세우지 못했다: 131 · 134 빈칸
     발행추가 = None
     발행종류 = 유입종류 + 주식만종류
@@ -2491,6 +2699,14 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
             발행추가 = 글
     # us4 Texas Instruments. 자본 · 부채에 닿는 8-K 항목과 424B 공모 서류: 값에 닿을 수 있으면 확인 불가, 나머지는 사람이 볼 목록
     사건 += 자본부채사건(팔K들, 공모들, F, T)
+    # 미국 고침 12회(us12 Caterpillar). (F, T] 사업결합 완료와 인수 현금은 사람이 볼 참고 사건(순차입 · 비영업 변화 후보)이다. 같은 (때, 현금) 은 한 번만
+    본인수 = set()
+    for 행, d in 인수:
+        s = _인수사건(d, 행, F, T)
+        if s is None or (d["때"], d["현금"]) in 본인수:
+            continue
+        본인수.add((d["때"], d["현금"]))
+        사건.append(s)
     for s in 사건:
         if (s.get("확인상태") or "").startswith("확인 불가"):
             확인불가.append({"접수번호": s.get("접수번호"), "제목": s.get("제목"), "종류": s.get("종류"), "까닭": s.get("확인상태")})
@@ -2768,6 +2984,8 @@ def 미국(티커, F, T, raw, 오프라인=False, 가정=None):
     낸["찾지않은칸"] = {k: 안찾음[m] for k, m in (("131", "131"), ("134", "131"), ("132", "132"), ("135", "132"))
                     if 합["칸"].get(k) == 0.0 and not 합["건"].get(k)}
     낸.update(사건=사건, 확인불가=확인불가, 사람이적는다=사람, 셈=셈)
+    # 미국 고침 12회(us12 Coca-Cola). 사람이 닫은 값을 재무기준일까지의 값과 견주려고 F 전 누계를 남긴다(닫힘값경보)
+    낸["F전누계"] = F전누계(cf, F)
     return 낸
 
 
@@ -2838,7 +3056,24 @@ def main(argv=None):
     ap.add_argument("-o", "--출력", default=None, help="기본 <raw>/사이자본거래.json")
     ap.add_argument("--조회일", default=None, help="산출 머리의 조회일(시험 · 재현용)")
     ap.add_argument("--오프라인", action="store_true", help="받아 둔 목록 · 원문만(네트워크 0)")
+    ap.add_argument("--닫힘견줌", action="store_true",
+                    help="받지 않고 있는 산출(-o 또는 <raw>/사이자본거래.json)과 --가정 의 사람이 닫은 131~135 를 견준다(값 = F 전 누계 · 기간 어긋남 경보)")
     a = ap.parse_args(argv)
+    if a.닫힘견줌:
+        if not a.가정:
+            print("입력 오류: --닫힘견줌 은 --가정 이 있어야 합니다")
+            return 입력오류
+        try:
+            산 = json.load(io.open(a.출력 or os.path.join(a.raw, 출력파일), encoding="utf-8"))
+            가 = _기인.가정읽기(a.가정)
+        except (OSError, ValueError) as e:
+            print("입력 오류: 산출 · 가정을 읽지 못했다(%s)" % type(e).__name__)
+            return 입력오류
+        경 = 닫힘값경보(가 if isinstance(가, dict) else {}, 산)
+        for y in 경:
+            print("  닫힘 경보: 사람이 닫은 13번 %s %s(기준일 열 %s, 값 %s): %s" % (y["번호"], y["이름"], y["열"], _글수(y["값"]), y["까닭"]))
+        print("닫힘 견줌: 경보 %d" % len(경))
+        return 발견 if 경 else 통과
     F = _기인.풀기(a.재무기준일, a.가정, _기인.재무, 인자="--재무기준일")
     T = _기인.풀기(a.평가기준일, a.가정, _기인.평가, 인자="--평가기준일")
     try:
@@ -2881,6 +3116,9 @@ def main(argv=None):
             except (OSError, ValueError):
                 가 = None
         낸 = 미국(a.ticker, F, T, a.raw, a.오프라인, 가정=가 if isinstance(가, dict) else None)
+        if isinstance(가, dict):
+            for y in 닫힘값경보(가, 낸):
+                낸["경보"].append("사람이 닫은 13번 %s %s(기준일 열 %s, 값 %s): %s" % (y["번호"], y["이름"], y["열"], _글수(y["값"]), y["까닭"]))
     if a.조회일:
         낸["조회일"] = a.조회일
     마무리(낸)
