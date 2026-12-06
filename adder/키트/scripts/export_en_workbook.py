@@ -393,6 +393,14 @@ STRUCTURED_REGEXES += [
     # 잔여기간.원래근거머리: the first evidence cell when 잔여기간.py --적기 starts the evidence of a growth rate line
     (re.compile(r"^\[판단\] 잔여 기간 열(?:\s*\u2014\s*|:\s*|\s+-\s+)관측\.잔여기간$"),
      "[Judgment] Remaining-period column: `관측.잔여기간`"),
+    # 잔여기간.py: the source of the prior-year same-period amount (`관측.잔여기간.출처`). From integration-43 a US A2 is named
+    # in SEC terms; the Korean half-year report field stays for Korean filers
+    (re.compile(r"A2 (\S+) 전년동기\.원천\.62\((10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts|반기보고서 frmtrm_add_amount)\) "
+                r"÷ 환산배율 (\S+)"),
+     lambda m: (f"A2 {m.group(1)} prior-year same period line 62 ("
+                + ("10-Q prior-year year-to-date, SEC XBRL companyfacts" if m.group(2).startswith("10-Q")
+                   else "half-year report frmtrm_add_amount") + f") / conversion factor {m.group(3)}")),
+    (re.compile(r"10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts"), "10-Q prior-year year-to-date, SEC XBRL companyfacts"),
     (re.compile(r"보정: OperatingExpenses\(잔여와 일치\)"), "adjusted: OperatingExpenses (matches the residual)"),
     (re.compile(r"보정: 합산 ([^()]+?)\(잔여와 일치\)"), r"adjusted: sum \1 (matches the residual)"),
     # Sheet 17 column F (동인지도짓기.py): `<assumption path> · A-n(<line label>)`. The label is a kit label (`기타 매출액
@@ -1257,6 +1265,66 @@ CAPTX_REASONS = [
         "filing date. Enter lines 132 and 135 that way"),
      _O(_L(" · 참고: XBRL ", "; reference: XBRL "), _V(_TAG), _L(" 직전 분기 ", " latest quarter "), _V(_NUM), _L(" USD", " USD")),
      _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
+]
+
+
+# 사이자본거래.자리머리: the head the kit puts first in the line 133 blank reason (US runs), so that the placement of the
+# dividends payable at F survives the 300-character cut of the evidence cell. One fixed form per placement state; the
+# variable parts are amounts, a tag, a date and line numbers
+def _rows_en(x: str) -> str:
+    rows = x.split(" · ")
+    return ("line " if len(rows) == 1 else "lines ") + (rows[0] if len(rows) == 1 else ", ".join(rows[:-1]) + " and " + rows[-1])
+
+
+_ROWS = r"\d+(?: · \d+)*"
+_HEAD_PAYABLE = [_L("F 미지급배당 ", "the dividends payable at F, "), _V(_NUM), _L("(", " ("), _V(_TAG), _L(" · ", ", "),
+                 _V(_DATE), _L(")", ")")]
+_HEAD_DECIDE = _L("차감 행으로 가를지 133 에 지급 현금을 더할지 사람이 정한다",
+                  "A person decides whether to move them to a deduction line or to add the cash paid to line 133")
+
+
+def _head(state_ko, state_en, *frags):
+    return [_L("미지급배당 자리 「%s」: " % state_ko, 'Placement of the dividends payable "%s": ' % state_en), *frags]
+
+
+CAPTX_REASONS += [
+    _head("모름", "unknown",
+          _L("F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음). 133 은 사람이 F 재무상태표 · 다음 10-Q 로 정한다",
+             "the dividends payable on the F balance sheet were not read (no companyfacts). A person sets line 133 from the "
+             "F balance sheet and the next 10-Q")),
+    _head("F 잔액 없음", "no balance at F",
+          _L("F 재무상태표에 미지급배당이 없다(", "the F balance sheet carries no dividends payable ("),
+          _V(r"[A-Za-z][\w:-]*(?:/[A-Za-z][\w:-]*)*", lambda x: x.replace("/", " or ")),
+          _L(" 가 F 에 없거나 0). 133 에는 F 뒤 선언 몫의 지급 현금만 적는다",
+             " absent at F or 0). Line 133 takes only the cash paid for dividends declared after F")),
+    _head("차감 행에 있음", "on a deduction line", *_HEAD_PAYABLE,
+          _L("이 13번 ", ", are deducted in the bridge on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에서 브리지 차감된다. 133 에 다시 넣지 않는다(F 뒤 새 선언 몫만 적는다)",
+             ". They are not entered again on line 133 (only a new declaration after F is entered)")),
+    _head("모자람", "short", *_HEAD_PAYABLE,
+          _L(" 가운데 13번 ", ": the amount deducted in the bridge on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에서 브리지 차감되는 몫 ", " is "), _V(_NUM), _L(", 남는 몫 ", ", and the remaining "), _V(_NUM),
+          _L(": 어디서도 빠지지 않을 수 있다. 차감 행을 고칠지 133 에 지급 현금을 더할지 사람이 정한다",
+             " may not be deducted anywhere. A person decides whether to correct the deduction line or to add the cash paid "
+             "to line 133")),
+    _head("넘침", "over",
+          _L("13번 ", "the amount deducted in the bridge on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에서 브리지 차감되는 몫 ", " is "), _V(_NUM), _L(", ", ", above "), *_HEAD_PAYABLE,
+          _L(" 보다 많은 몫 ", " by "), _V(_NUM),
+          _L(": 차감 행에 다른 몫이 섞였는지 사람이 본다",
+             ". A person checks whether the deduction line holds other amounts")),
+    _head("차감 행 밖", "outside the deduction lines", *_HEAD_PAYABLE,
+          _L("이 13번 ", ", sit on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에 실렸다(차감 행 ", " (outside the deduction "), _V(_ROWS, _rows_en),
+          _L(" 밖). 운전자본에 남으면 어디서도 빠지지 않는다. ",
+             "). If they stay in working capital, they are not deducted anywhere. "), _HEAD_DECIDE),
+    _head("흔적 없음", "no trace", *_HEAD_PAYABLE,
+          _L("이 13번 차감 행(", ", are not on a sheet 13 deduction line ("), _V(_ROWS, lambda x: x.replace(" · ", ", ")),
+          _L(")에 없다(원천 조립 태그", "; source assembly tags"), _O(_L(" · 가정 원천근거", " and the assumptions source evidence")),
+          _L("). 운전자본에 남으면 어디서도 빠지지 않는다. ",
+             "). If they stay in working capital, they are not deducted anywhere. "), _HEAD_DECIDE),
+    _head("모름", "unknown", *_HEAD_PAYABLE,
+          _L("이 13번 어느 행에 있는지 보지 못했다. ", ": the sheet 13 line that carries them was not checked. "), _HEAD_DECIDE),
 ]
 
 

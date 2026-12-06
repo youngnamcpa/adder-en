@@ -4,6 +4,7 @@ names, and the self-check reports what is left.  Run: python -X utf8 scripts/tes
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -1488,6 +1489,125 @@ class US8TextTests(unittest.TestCase):
                    "[공시] 자기주식수 0: 표지 유통주식수를 발행으로 둠 · 공시채움.py",
                    "도구 채움 · 표지에는 자기주식 줄이 없다"):
             self.tr(ko)
+
+    def test_every_form_of_the_kit_rate_template(self):
+        """The kit builds the line 220 notes from one template (`공시채움.비지배틀`) and gives their patterns
+        (`공시채움.비지배근거꼴`). Every note the template can write, with and without the dash removed, fits the kit
+        pattern and translates with no Korean left."""
+        T, P = self.F.비지배틀, self.F.비지배근거꼴()
+        for g in (lambda x: x, self.F.대시빼기):
+            for col in ("9M26A", "FY2025A", "1H26A", "4Q27E"):
+                for v in ("2,161", "12", "1,234,567"):
+                    ko = g(T["기본"]["근거"][0] % (col, v, "공시채움.py"))
+                    self.assertTrue(re.fullmatch(P["기본"][0], ko), ko)
+                    self.assertEqual(self.tr(ko), "[Default] Non-controlling interest adjustment rate 1 (100%% of book value "
+                                                  "deducted; sheet 13 line 57 %s %s); 공시채움.py" % (col, v))
+                    self.assertEqual(self.tr(g(T["기본"]["출처"] % (v, col))),
+                                     "Non-controlling interest book value %s (sheet 13 line 57 %s); 100%% of book value "
+                                     "deducted" % (v, col))
+            for v, en in (("0", "sheet 13 line 57 is 0"), ("줄 없음", "no sheet 13 line 57")):
+                ko = g(T["없음"]["근거"][0] % (v, "공시채움.py"))
+                self.assertTrue(re.fullmatch(P["없음"][0], ko), ko)
+                self.assertEqual(self.tr(ko), "[Filing] No non-controlling interest (%s); 공시채움.py" % en)
+                self.tr(g(T["없음"]["출처"] % v))
+            for k in ("기본", "없음"):
+                for i in (2, 3):
+                    ko = g(T[k]["근거"][i])
+                    self.assertTrue(re.fullmatch(P[k][i], ko), ko)
+                    self.tr(ko)
+
+
+class Sync43TextTests(unittest.TestCase):
+    """Kit text: the placement head that 사이자본거래.자리머리 puts first in the line 133 blank reason (one form per state),
+    alone, before other reasons, and cut at the 300-character limit of the evidence cell; the US prior-year source name of
+    the remaining-period step."""
+
+    F_DATE = "2025-12-31"
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 사이자본거래 as S  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.S, cls.F = S, F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def open_cell(self, reason, cut=300):
+        return "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길("133", "FY2025A"), reason.strip()[:cut])
+
+    def payable(self, state=None, rows=(), out=None, seen=True, value=718200000.0):
+        p = {"값": value, "끝": self.F_DATE, "태그": "DividendsPayableCurrent"}
+        if state is not None:
+            p["자리"] = {"상태": state, "행들": list(rows), "빠짐": out, "가정봄": seen}
+        return p
+
+    CASES = [
+        (None, {}, 'Placement of the dividends payable "unknown": the dividends payable on the F balance sheet were not read'),
+        ("x", {"value": 0.0}, 'Placement of the dividends payable "no balance at F": the F balance sheet carries no dividends '
+                              'payable (DividendsPayableCurrent or DividendsPayableCurrentAndNoncurrent absent at F or 0)'),
+        ("차감 행에 있음", {"rows": (42,)}, 'Placement of the dividends payable "on a deduction line": the dividends payable at '
+                                       'F, 718,200,000 (DividendsPayableCurrent, 2025-12-31), are deducted in the bridge on '
+                                       'sheet 13 line 42. They are not entered again on line 133'),
+        ("모자람", {"rows": (42, 52), "out": 500000000.0}, 'the amount deducted in the bridge on sheet 13 lines 42 and 52 is '
+                                                          '500,000,000, and the remaining 218,200,000 may not be deducted'),
+        ("넘침", {"rows": (42,), "out": 900000000.0}, 'is 900,000,000, above the dividends payable at F, 718,200,000 '
+                                                     '(DividendsPayableCurrent, 2025-12-31) by 181,800,000. A person checks'),
+        ("차감 행 밖", {"rows": (35,)}, 'sit on sheet 13 line 35 (outside the deduction lines 42 and 52). If they stay in '
+                                     'working capital'),
+        ("흔적 없음", {}, 'are not on a sheet 13 deduction line (42, 52; source assembly tags and the assumptions source '
+                         'evidence). If they stay in working capital, they are not deducted anywhere. A person decides'),
+        ("흔적 없음", {"seen": False}, "(42, 52; source assembly tags). If they stay"),
+        ("모름", {}, ": the sheet 13 line that carries them was not checked. A person decides"),
+    ]
+
+    def head(self, state, kw):
+        if state is None:
+            return self.S.자리머리(None)
+        kw = dict(kw)
+        value = kw.pop("value", 718200000.0)
+        return self.S.자리머리(self.payable(state, value=value, **kw))
+
+    def test_every_placement_state(self):
+        for state, kw, want in self.CASES:
+            ko = self.head(state, kw)
+            self.assertTrue(ko.startswith("미지급배당 자리 「"), ko)
+            self.assertIn(want, self.tr(self.open_cell(ko, cut=None)))
+            self.assertEqual(E._tr_captx_reasons(ko).count("Placement of the dividends payable"), 1)
+
+    def test_head_before_other_reasons_and_cut(self):
+        other = ("0000000000-26-000001 확인 불가: XBRL 에 정기 배당 이력(분기 8 번, 끝 2025-12-31)이 있는데 (F, T] 배당 선언을 "
+                 "8-K · 정기보고서에서 찾지 못했다(보도자료로만 낼 수 있다). 사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다.")
+        for state, kw, want in self.CASES:
+            reasons = self.head(state, kw) + " / " + other
+            full = self.tr(self.open_cell(reasons, cut=None))
+            self.assertIn(want, full)
+            self.assertIn(" / 0000000000-26-000001 Unverifiable: XBRL shows a regular dividend history", full)
+            # the evidence cell keeps 300 characters: the head survives and the cut reason ends with "..."
+            cut = self.tr(self.open_cell(reasons))
+            self.assertIn(want[:60], cut)
+            # the head is always shorter than 300 characters, so a cut falls in a later reason
+            self.assertLess(len(self.head(state, kw)), 300)
+            self.assertIn(want[:60], self.tr(self.open_cell(reasons, cut=len(self.head(state, kw)) + 40)))
+
+    def test_head_from_the_kit_sum(self):
+        out = self.S.줄합계({"사건": [], "국가": "US", "F미지급배당": self.payable("차감 행에 있음", (42,)),
+                            "확인불가": [{"접수번호": "0000000000-26-000001", "종류": "배당", "까닭": "확인 불가: 시험"}]})
+        why = out["빈칸까닭"]["133"]
+        self.assertTrue(why.startswith("미지급배당 자리 「차감 행에 있음」"), why)
+
+    def test_us_prior_year_source(self):
+        ko = "A2 원천_조립.json 전년동기.원천.62(10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts) ÷ 환산배율 1e+06"
+        self.assertEqual(self.tr(ko), "A2 원천_조립.json prior-year same period line 62 (10-Q prior-year year-to-date, SEC XBRL "
+                                      "companyfacts) / conversion factor 1e+06")
+        self.assertEqual(self.tr("10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts"),
+                         "10-Q prior-year year-to-date, SEC XBRL companyfacts")
 
 
 if __name__ == "__main__":
