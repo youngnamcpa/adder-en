@@ -363,15 +363,52 @@ def _line_status(ev) -> str:
     return "source not stated" if not third else "see the evidence cells"
 
 
-def _hand_close_refused(A: dict, line: str, col) -> bool:
-    """True when the kit's own hand-close check (사이자본거래.사람닫음까닭) refuses the mark written for this line: the
-    memo must not call such a line confirmed. False when the check cannot be read."""
+def _hand_close_refused(A: dict, line: str, col) -> str:
+    """The kit's refusal (사이자본거래.사람닫음까닭) of the hand-close mark written for this line, "" when it is accepted
+    or the check cannot be read: the memo must not call a refused line confirmed."""
     try:
         S = importlib.import_module("사이자본거래")
         why = S.사람닫음까닭(A, line, col)
     except Exception:                                       # noqa: BLE001: a note only
-        return False
-    return bool(why)
+        return ""
+    return why or ""
+
+
+# 사이자본거래.사람닫음까닭: the Korean refusal reasons named in English (integration-49 added the first three)
+_REFUSAL_KINDS = (
+    ("없음 표지", "a none mark on a nonzero value: enter 0 when there was no event, or use Human confirmed with the source"),
+    ("에 대한 것이 아니라", "the no-event claim does not name an event (repurchase, dividend, issue and the like)"),
+    ("없음 주장과 함께 사건", "the no-event claim also says an event took place"),
+    ("끝이 열림", "a clause of the source ends open"),
+    ("기준일 열(", "no number in the valuation-date column"),
+    ("출처가 비었다", "no source after the mark"),
+    ("자리표시", "the source is a placeholder"),
+    ("시험 표식", "the source negates the mark or carries a test mark"),
+    ("미결", "the source holds a pending word or fragment"),
+    ("양태 낱말", "the no-event claim is hedged"),
+    ("출처 꼴", "the source names no document type, date, page, accession number or filing name"),
+)
+
+
+def _refusal_en(why: str) -> str:
+    for ko, en in _REFUSAL_KINDS:
+        if ko in why:
+            return en
+    return "the source is not accepted"
+
+
+def _hand_changed_lines(A: dict, root: str) -> set:
+    """integration-49 (US fix 14): lines 131 to 135 whose valuation-date value a person changed (value differs from the
+    tool's between-dates output, a changed [Default] mark or a hand-close mark in the third entry) and that the kit's
+    hand-close check does not accept (사이자본거래.열린칸 rows marked 손바뀜). Empty when the check cannot be read."""
+    raw = _read_json(os.path.join(root, "_raw", "사이자본거래.json"))
+    if not isinstance(raw, dict):
+        return set()
+    try:
+        S = importlib.import_module("사이자본거래")
+        return {"%s" % y.get("번호") for y in S.열린칸(A, raw) or [] if isinstance(y, dict) and y.get("손바뀜")}
+    except Exception:                                       # noqa: BLE001: a note only
+        return set()
 
 
 def _between_event_lines(A: dict, root: str) -> list:
@@ -417,6 +454,8 @@ def _between_event_lines(A: dict, root: str) -> list:
                 "between-dates date or declaration mark"] if "값 = F 분기 값" in why else []) \
             + (["the closing text names a three-month period that ends on or before the financial data date"]
                if "한 분기 기간 끝" in why else []) \
+            + (["the closing text names a three-month period that starts before the financial data date (the quarter of the "
+                "financial data date even when it ends after it)"] if re.search(r"한 분기 기간 「[^」]*」 이 재무기준일 \S+ 앞", why) else []) \
             + (["the closing text names the quarter of the financial data date"] if "분기 이름" in why else []) \
             + (["the closing text names a year-to-date period or a period that ends on or before the financial data date"]
                if re.search(r"기간 어긋남: 닫는 글(?:에 누계 기간 말|의 기간 끝)", why) else [])
@@ -427,9 +466,11 @@ def _between_event_lines(A: dict, root: str) -> list:
                        + ("; ".join(kinds) or "the value may not belong to the period between the two dates")
                        + f". Closed by reviewer: {reason}.")
             continue
+        refused = _closed_value_refused(root, y)
         out.append(f"- **Hand-closed line {y.get('번호')} may not be a between-dates value**: "
                    + ("; ".join(kinds) or "the kit's closed-value check warns")
-                   + ". The line stays closed; a person checks that the value belongs to the period between the two dates.")
+                   + ". The line stays closed; a person checks that the value belongs to the period between the two dates."
+                   + (f" A reason was written in the hand-off ledger but the kit refused it ({refused})." if refused else ""))
     return out
 
 
@@ -463,6 +504,30 @@ def _closed_value_reason(root: str, y: dict, cut: int = 160):
     return None
 
 
+def _closed_value_refused(root: str, y: dict):
+    """integration-49 (US fix 14): why the kit refused the reason written for this warning (`사유못닫음` in the hand-off
+    ledger), in English, or None when no reason was refused. The kit refuses a reason that names only periods ending on or
+    before the financial data date (사이자본거래.닫힘사유까닭)."""
+    ledger = _read_json(os.path.join(root, "_raw", "넘긴몫.json"))
+    if not isinstance(ledger, dict):
+        return None
+    key = _closed_value_key(y)
+    for x in ledger.get("줄") or []:
+        if not isinstance(x, dict) or x.get("키") != key or x.get("사유"):
+            continue
+        bad = x.get("사유못닫음")
+        if not isinstance(bad, dict):
+            continue
+        why = "%s" % (bad.get("까닭") or "")
+        if why.startswith("다시 열림"):
+            return "the line was reopened; write the reason again"
+        if "재무기준일" in why and "이하 기간만" in why:
+            return ("the reason names only a period that ends on or before the financial data date; name the (F, T] period "
+                    "or date, or say that the earlier value stands in as a proxy or upper bound")
+        return "see the hand-off ledger"
+    return None
+
+
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
     """One line on capital transactions between the financial data date (F) and the valuation date (T)."""
     meta = A.get("메타") or {}
@@ -474,15 +539,21 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
     src = A.get("원천") if isinstance(A.get("원천"), dict) else {}
     ev = A.get("원천근거") if isinstance(A.get("원천근거"), dict) else {}
     parts, status = [], {}
+    changed = _hand_changed_lines(A, root)
     for k, name in INTERIM_LINES:
         v = (src.get(k) or {}).get(col) if isinstance(src.get(k), dict) and col else None
         unit = "shares" if k in ("134", "135") else unit_en
         parts.append(f"{name} " + ((_fmt_num(v, 0) + " shares" if unit == "shares" else _fmt_num(v, 1))
                                    if isinstance(v, (int, float)) and not isinstance(v, bool) else "blank"))
         st = "blank, read as 0" if not isinstance(v, (int, float)) else _line_status(ev.get(k))
-        if st.endswith("by hand") and _hand_close_refused(A, k, col):
+        why = _hand_close_refused(A, k, col) if st.endswith("by hand") or k in changed else ""
+        if st.endswith("by hand") and why:
             # integration-46: the kit refuses a mark whose source negates it, is a test mark or hedges a no-event claim
-            st = "marked by hand but refused by the kit (the source is not accepted; see the hand-off ledger)"
+            st = f"marked by hand but refused by the kit ({_refusal_en(why)}; see the hand-off ledger)"
+        elif k in changed:
+            # integration-49: a value changed by hand is checked like a hand-closed line, whatever its first evidence mark
+            st = ("changed by hand but not closed with a hand-close mark"
+                  + (f" ({_refusal_en(why)})" if why else "") + "; see the hand-off ledger")
         status.setdefault(st, []).append(k)
     test = any(TEST_ONLY_MARK in t for k, _n in INTERIM_LINES for t in _strings(ev.get(k)))
     s = Ra.get("요약") or {}
