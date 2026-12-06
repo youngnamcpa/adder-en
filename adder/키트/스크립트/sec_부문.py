@@ -35,6 +35,7 @@
     python 스크립트/sec_부문.py --cik 0000000000 --접수번호 0000000000-26-000000 [--접수번호 …]
     python 스크립트/sec_부문.py --인스턴스 a.xml [--라벨 a_lab.xml] --접수번호 … --양식 10-Q --접수일 2026-08-04   # 받아 둔 파일(네트워크 0)
     python 스크립트/sec_부문.py … --보태기                          # 있던 부문매출.json 의 다른 공시 사실을 남기고 더한다
+    (--접수번호 · --인스턴스 로 고르면 있던 파일에 다른 공시가 있을 때 보태기가 기본이다. 새로 쓰려면 --덮어쓰기)
   · 보고부문 구조 대조(2026-12-05): 가장 늦은 연차 보고서와 그 뒤 가장 늦은 분기 보고서의 보고부문 멤버 집합이 다르면(부문 재편) `구조변경` 에
     두 층(멤버 · 덮는 기간)을 적고 경보를 낸다. 어느 층을 쓸지는 사람이 고른다(값은 고치지 않는다).
   · 멤버 이름 변경(2026-12-05 미국시험 4회 결함 5, TXN): 이름만 바뀐 같은 부문(AnalogMember 와 AnalogSegmentMember)은 `이음` 에 적고
@@ -1161,6 +1162,7 @@ def main(argv=None):
     ap.add_argument("--접수일")
     ap.add_argument("--다시받기", action="store_true", help="받아 둔 인스턴스가 있어도 다시 받는다")
     ap.add_argument("--보태기", action="store_true", help="있던 부문매출.json 의 다른 공시를 남긴다")
+    ap.add_argument("--덮어쓰기", action="store_true", help="--접수번호 · --인스턴스 로 고른 공시만으로 부문매출.json 을 새로 쓴다(있던 다른 공시를 버린다)")
     a = ap.parse_args(argv)
     출력 = a.출력 or os.path.join(a.raw, "부문매출.json")
     for 곳 in (a.raw, os.path.dirname(os.path.abspath(출력))):        # 본체(정본 키트)의 _raw 에 회차 원본을 쌓지 않는다 — sec_fetch 와 같은 가드
@@ -1245,7 +1247,17 @@ def main(argv=None):
         return 발견
     회사 = (sub or {}).get("name") or next((p["dei"].get("EntityRegistrantName") for _s, p, _l in 공시들 if p["dei"].get("EntityRegistrantName")), None)
     식별 = {"CIK": ("%010d" % int(cik)) if cik and ("%s" % cik).isdigit() else cik, "티커": ((sub or {}).get("tickers") or [None])[0]}
-    있던 = 읽기(출력) if a.보태기 else None
+    # 미국시험 12회 새 7(CAT). 원천 조립 안내대로 `--접수번호` 하나를 받으면 있던 부문매출.json 의 다른 공시 사실이 덮여 사라졌다.
+    #   공시를 골라 받을 때(--접수번호 · --인스턴스)는 있던 파일에 다른 공시가 있으면 보태기를 기본으로 하고 알린다. 새로 쓰려면 --덮어쓰기
+    보태기 = a.보태기
+    if not 보태기 and not a.덮어쓰기 and (a.접수번호 or a.인스턴스):
+        옛 = 읽기(출력)
+        새접수 = {s["접수번호"] for s, _p, _l in 공시들}
+        다른 = sorted({x.get("접수번호") for x in ((옛 or {}).get("사실") or []) if isinstance(x, dict)} - 새접수 - {None}) if isinstance(옛, dict) and 옛.get("형식") == 형식 else []
+        if 다른:
+            보태기 = True
+            print("알림: 있던 %s 에 다른 공시 %d건(%s)의 사실이 있어 덮지 않고 보탭니다. 고른 공시만으로 새로 쓰려면 --덮어쓰기" % (출력, len(다른), " · ".join(다른[:4])))
+    있던 = 읽기(출력) if 보태기 else None
     낸 = 모으기(공시들, 회사, 식별, 기준일, 있던=있던 if isinstance(있던, dict) and 있던.get("형식") == 형식 else None)
     os.makedirs(os.path.dirname(os.path.abspath(출력)), exist_ok=True)
     io.open(출력, "w", encoding="utf-8").write(json.dumps(낸, ensure_ascii=False, indent=1))

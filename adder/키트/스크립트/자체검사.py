@@ -13240,8 +13240,24 @@ def _현금보정표지읽기(글):
     """근거 글에서 현금 보정 표지를 읽는다. 「마침」, 「전」, 또는 None(표지 없음이거나 둘 다 적힘)."""
     import re                                                   # noqa: PLC0415
     글 = "%s" % (글 or "")
-    마 = re.search(r"현금\s*(?:비중\s*)?(?:보정|조정)(?:을|를)?\s*(?:마침|마친|마쳤|후|뒤|완료)", 글)
-    전 = re.search(r"현금\s*(?:비중\s*)?(?:보정|조정)\s*(?:전|이전|안\s*함|없음)(?!\s*[·/,]?\s*후)", 글)
+    # 미국시험 12회 새 7. 꼴은 판단값 `자체검사문턱.json` 현금보정표지꼴(한국어 · 영어). 파일에 없으면 종전 한국어 꼴
+    try:
+        꼴 = _문턱("현금보정표지꼴")
+    except (KeyError, OSError, ValueError):
+        꼴 = None
+    if not (isinstance(꼴, dict) and 꼴.get("마침") and 꼴.get("전")):
+        꼴 = {"마침": [r"현금\s*(?:비중\s*)?(?:보정|조정)(?:을|를)?\s*(?:마침|마친|마쳤|후|뒤|완료)"],
+             "전": [r"현금\s*(?:비중\s*)?(?:보정|조정)\s*(?:전|이전|안\s*함|없음)(?!\s*[·/,]?\s*후)"]}
+
+    def 맞(목):
+        for p in 목:
+            try:
+                if re.search(p, 글):
+                    return True
+            except re.error:
+                continue
+        return False
+    마, 전 = 맞(꼴["마침"]), 맞(꼴["전"])
     if bool(마) == bool(전):
         return None
     return "마침" if 마 else "전"
