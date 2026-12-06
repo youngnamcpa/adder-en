@@ -1196,13 +1196,17 @@ class US7TextTests(unittest.TestCase):
         unknown = "구조 단절. 처음 보는 단절 글"
         self.assertTrue(E.KO_RE.search(E.translate_text(unknown, self.B)))
 
+    @staticmethod
+    def old_note(잔, 경로, 구분=None):
+        """The note as 잔여기간.py wrote it before integration-42 (an em-dash and the tool name inside the brackets)."""
+        return "잔여 기간 열(%s)은 관측.잔여기간(%s%s \u2014 잔여기간.py)으로 환산한 회계연도 전년 대비 율" % (
+            잔, 경로, (", 구분 %d" % 구분) if 구분 else "")
+
     def test_remaining_period_note_on_a_growth_rate_line(self):
         for 경로, 구분, 잔, path_en in (("전년동기", 1, "4Q27E", "prior-year same-period path, segment 1"),
                                     ("누계연장", None, "2H26E", "year-to-date extension path"),
                                     ("금액", 12, "4Q30E", "amount path, segment 12")):
-            a = {}
-            self.R._근거덧(a, 30, 잔, 경로, 구분)
-            ko = a["근거"]["30"][2]
+            ko = self.old_note(잔, 경로, 구분)
             for cell in ("TEST ONLY: rough value · " + ko, self.F.대시빼기(ko), ko.replace(" \u2014 ", ", ")):
                 en = self.tr(cell)
                 self.assertIn("the remaining-period column (%s) holds the fiscal-year growth rate converted with "
@@ -1211,6 +1215,46 @@ class US7TextTests(unittest.TestCase):
 
     def test_remaining_period_path_is_not_held_as_author_text(self):
         # the path name also sits in the assumptions file (관측.잔여기간.경로), so it must not be held out as the author's word
+        import json  # noqa: PLC0415
+        a = {"관측": {"잔여기간": {"경로": "전년동기"}}, "근거": {"30": ["", "", self.old_note("4Q27E", "전년동기", 1), ""]}}
+        cell = "TEST ONLY: rough value · " + a["근거"]["30"][2]
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "가정_X.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(a, f, ensure_ascii=False)
+            en = E.Translator(self.B, E.AuthorText(path, self.B)).cell("12. 가정_시나리오", "Q39", cell)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertIn("(prior-year same-period path, segment 1; 잔여기간.py)", en)
+
+    def test_remaining_period_fixed_note(self):
+        for 경로, 구분, 잔, path_en in (("전년동기", 1, "4Q27E", "prior-year same-period path, segment 1"),
+                                    ("누계연장", None, "2H26E", "year-to-date extension path"),
+                                    ("금액", 12, "4Q30E", "amount path, segment 12")):
+            a = {}
+            self.R._근거덧(a, 30, 잔, 경로, 구분)
+            ko = a["근거"]["30"][2]
+            self.assertIn("관측.잔여기간(경로 %s" % 경로, ko)
+            for cell in ("TEST ONLY: rough value · " + ko, self.F.대시빼기(ko), ko):
+                en = self.tr(cell)
+                self.assertIn("the remaining-period column (%s) holds the fiscal-year growth rate converted with "
+                              "`관측.잔여기간` (%s)" % (잔, path_en), en)
+                self.assertNotIn("잔여기간.py", en)
+            self.assertTrue(E.TOOL_TEXT_RE.search(ko))
+            head = a["근거"]["30"][0]
+            self.assertEqual(head, self.R.원래근거머리)
+            for cell in (head, self.F.대시빼기(head)):
+                self.assertEqual(self.tr(cell), "[Judgment] Remaining-period column: `관측.잔여기간`")
+
+    def test_remaining_period_old_note_is_replaced_by_the_fixed_one(self):
+        a = {"근거": {"30": ["[판단] x", "", "TEST ONLY: rough value · " + self.old_note("4Q27E", "전년동기", 1), ""]}}
+        self.R._근거덧(a, 30, "4Q27E", "전년동기", 1)
+        en = self.tr(a["근거"]["30"][2])
+        self.assertEqual(en, "TEST ONLY: rough value; the remaining-period column (4Q27E) holds the fiscal-year growth rate "
+                             "converted with `관측.잔여기간` (prior-year same-period path, segment 1)")
+
+    def test_remaining_period_fixed_note_is_not_held_as_author_text(self):
         import json  # noqa: PLC0415
         a = {"관측": {"잔여기간": {"경로": "전년동기"}}}
         self.R._근거덧(a, 30, "4Q27E", "전년동기", 1)
@@ -1223,7 +1267,135 @@ class US7TextTests(unittest.TestCase):
             en = E.Translator(self.B, E.AuthorText(path, self.B)).cell("12. 가정_시나리오", "Q39", cell)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        self.assertIn("(prior-year same-period path, segment 1; 잔여기간.py)", en)
+        self.assertIn("(prior-year same-period path, segment 1)", en)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+
+
+class Sync42TextTests(unittest.TestCase):
+    """Kit text: dividends payable that a person moved to a bridge deduction line in the assumptions file (matched,
+    short, over, a class the bridge does not deduct), no trace on the deduction lines, other lines whose evidence names
+    dividends payable, the XBRL history path, the 300-character cut of the evidence cell, and a closing price that no
+    price file matched."""
+
+    F_DATE, T_DATE, PAYABLE = "2025-12-31", "2026-02-27", 718200000.0
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import json  # noqa: PLC0415
+        import 사이자본거래 as S  # noqa: PLC0415
+        import 공시채움 as F  # noqa: PLC0415
+        cls.S, cls.F = S, F
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+        with open(os.path.join(os.path.dirname(E.KIT_SCRIPTS), "가정_예시.json"), encoding="utf-8") as f:
+            cls.A0 = json.load(f)
+
+    def tr(self, ko):
+        en = E.translate_text(self.F.대시빼기(ko), self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def open_cell(self, reason, cut=300):
+        return "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길("133", "FY2025A"), reason.strip()[:cut])
+
+    def assumptions(self, value=718.2, cls="부채성차감", trace=True, other=None):
+        import copy  # noqa: PLC0415
+        a = copy.deepcopy(self.A0)
+        a["원천"]["42"] = {"FY2023A": 0, "FY2024A": 0, "FY2025A": value}
+        a["원천근거"]["42"] = ["TEST ONLY 10-K XBRL " + ("DividendsPayableCurrent" if trace else "OtherLiabilitiesCurrent"),
+                            self.F_DATE, "TEST ONLY", cls]
+        if other:
+            a["원천근거"][other] = ["TEST ONLY 10-K: accrued liabilities incl. dividends payable", self.F_DATE, "TEST ONLY", None]
+        return a
+
+    def payable(self, a, raw=None):
+        F미 = {"값": self.PAYABLE, "끝": self.F_DATE, "태그": "DividendsPayableCurrent"}
+        # a folder with no `원천_조립.json`: the placement comes from the assumptions file alone
+        return self.S._자리붙임(F미, raw or os.path.join(os.path.dirname(os.path.abspath(__file__)), "_no_raw_folder"), a)
+
+    def verdicts(self, F미):
+        out = []
+        for 결정일, 공시일 in (("2025-12-10", None), (None, "2026-01-29")):
+            out.append(self.S.배당판정(결정일, None, "2026-01-27", self.F_DATE, self.T_DATE, F미지급=F미, 총액=self.PAYABLE, 공시일=공시일))
+        return out
+
+    def test_moved_to_a_deduction_line_and_matched(self):
+        F미 = self.payable(self.assumptions())
+        self.assertTrue(F미["자리"]["차감"])
+        (ok1, _d, _w), (ok2, _d2, why) = self.verdicts(F미)
+        self.assertIs(ok1, False)
+        self.assertIsNone(ok2)
+        en = self.tr(self.open_cell(why, cut=None))
+        self.assertIn("If it was declared before F, it is an F dividend payable (the assumptions file shows the dividends "
+                      "payable moved to sheet 13 line 42 valuation-date column (FY2025A) 718,200,000 (account class "
+                      "debt-like deduction) (a trace in the source evidence or the source assembly). The amount deducted "
+                      "in the bridge, 718,200,000, matches the dividends payable at F (placed by a person): it is deducted "
+                      "in the bridge, so it is not entered on line 133); if after F, it is judged for (F, T]", en)
+        self.tr(self.open_cell(why))
+
+    def test_moved_but_the_amount_or_the_class_differs(self):
+        cases = [(500.0, "부채성차감", "differs from the dividends payable at F, 718,200,000, by 218,200,000 (a shortfall "
+                                       "left on a working capital line is not deducted anywhere)"),
+                 (900.0, "부채성차감", "by 181,800,000 (check whether the deduction line holds amounts other than the "
+                                       "dividends payable)"),
+                 (718.2, "운전자본", "(account class working capital, a class the bridge does not deduct)")]
+        for value, cls, want in cases:
+            F미 = self.payable(self.assumptions(value, cls, other="35"))
+            self.assertFalse(F미["자리"]["차감"])
+            for ok, _d, why in self.verdicts(F미):
+                self.assertIsNone(ok, why)
+                en = self.tr(self.open_cell(why, cut=None))
+                self.assertIn("the assumptions file shows the dividends payable moved to sheet 13 line 42", en.lower())
+                self.assertIn(want, en)
+                self.assertIn("Other lines whose source evidence mentions dividends payable: 35 (account class blank, read "
+                              "by sheet 9 working capital). A person decides whether to correct the value or the account "
+                              "class of the deduction line, or to enter the cash paid for the remaining amount on line 133", en)
+                self.assertTrue(self.tr(self.open_cell(why)).endswith("..."))
+
+    def test_no_trace_on_the_deduction_lines(self):
+        F미 = self.payable(self.assumptions(0, None, trace=False, other="43"))
+        self.assertFalse(F미["자리"]["차감"])
+        for ok, _d, why in self.verdicts(F미):
+            self.assertIsNone(ok, why)
+            en = self.tr(self.open_cell(why, cut=None))
+            self.assertIn("The source evidence of sheet 13 lines 42, 52 in the assumptions file shows no trace of moved "
+                          "dividends payable either. Other lines whose source evidence mentions dividends payable: 43 "
+                          "(account class blank, read by sheet 9 working capital)", en)
+            self.tr(self.open_cell(why))
+
+    def test_the_cut_falls_inside_the_other_lines(self):
+        F미 = self.payable(self.assumptions(0, None, trace=False, other="43"))
+        why = self.verdicts(F미)[0][2]
+        start = why.index("다른 행: ") + len("다른 행: ")
+        for cut in range(start, len(why)):
+            en = self.tr(self.open_cell(why, cut=cut))
+            self.assertIn("Reason: Unverifiable: declared 2025-12-10", en)
+
+    def test_xbrl_history_path_carries_the_placement(self):
+        for a, want in ((self.assumptions(), ": they are deducted in the bridge, so they are not entered again on line 133 "
+                                             "(only a new declaration after F goes on line 133)."),
+                        (self.assumptions(500.0), ". Either move that amount to a sheet 13 bridge deduction line (42 or 52) "
+                                                  "and leave it off line 133, or, if it stays in working capital, add the "
+                                                  "cash paid to line 133 (apart from any new declaration after F; a person "
+                                                  "decides).")):
+            F미 = self.payable(a)
+            why = ("확인 불가: XBRL 에 정기 배당 이력(분기 12 번, 끝 %s)이 있는데 (F, T] 배당 선언을 8-K · 정기보고서에서 찾지 못했다"
+                   "(보도자료로만 낼 수 있다). 사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다.%s 추정(참고, 값으로 넣지 않음): "
+                   "직전 분기 주당 1.25 USD(CommonStockDividendsPerShareDeclared · 2025-12-31 분기)" % (self.F_DATE, self.S._이력자리글(F미)))
+            en = self.tr(self.open_cell(why, cut=None))
+            self.assertIn("from the company announcement. The dividends payable at F, 718,200,000 (DividendsPayableCurrent, "
+                          "2025-12-31), were declared before F. The assumptions file shows", en)
+            self.assertIn(want + " Estimate (reference only, not entered as a value): latest quarter 1.25 USD per share", en)
+            self.tr(self.open_cell(why))
+
+    def test_unmatched_close_is_a_judgment(self):
+        ko = "[판단] 평가기준일 종가 350(시세 파일 대조 없음(조회처 · 조회일을 근거 첫 칸에 더한다)) · 회차실행.py --종가"
+        self.assertTrue(self.tr(ko).startswith("[Judgment] Closing price 350 as entered for the valuation date, not matched "
+                                               "to a price file"))
+        self.assertTrue(E.UNMATCHED_CLOSE_RE.match(ko))
+        self.assertFalse(E.UNMATCHED_CLOSE_RE.match("[판단] 평가기준일 종가 36.07(레터_주가.csv 2026-12-03 종가와 같음)"))
 
 
 if __name__ == "__main__":
