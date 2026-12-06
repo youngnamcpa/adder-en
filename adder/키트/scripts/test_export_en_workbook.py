@@ -1786,7 +1786,8 @@ class Sync44TextTests(unittest.TestCase):
     def test_preferred_history_only(self):
         with open(os.path.join(E.KIT_SCRIPTS, "사이자본거래.py"), encoding="utf-8") as f:
             text = f.read()
-        for frag in ("에 우선주 배당 분기 이력(분기 %d번, 직전 분기 %s USD, 끝 %s)이 있는데 (F, T] 배당 선언 문장에서 우선주 몫을 ",
+        # integration-45: an optional short history mark follows the last date ("끝 %s%s)")
+        for frag in ("에 우선주 배당 분기 이력(분기 %d번, 직전 분기 %s USD, 끝 %s%s)이 있는데 (F, T] 배당 선언 문장에서 우선주 몫을 ",
                      "이 배당을 품는지 보고 사람이 정한다(지금 갈래: %s). 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다"):
             self.assertIn(frag, text)
         en = E._tr_captx_reasons(" " + self.HISTORY_ONLY)
@@ -1824,6 +1825,94 @@ class Sync44TextTests(unittest.TestCase):
                      "- ResearchAndDevelopmentExpense(SG&A 안)(잔여와 일치)")
         self.assertIn("adjusted: sum + OtherSellingGeneralAndAdministrativeExpense - ResearchAndDevelopmentExpense (inside "
                       "SG&A) (matches the residual)", en)
+
+
+class Sync45TextTests(unittest.TestCase):
+    """Kit text from integration-45: the line 133 evidence cell with the reason before the way to close, 424B offerings
+    told apart by the cover, and a preferred dividend XBRL history shorter than the regular threshold."""
+
+    F_DATE, T_DATE, ROW, HIST = Sync44TextTests.F_DATE, Sync44TextTests.T_DATE, Sync44TextTests.ROW, Sync44TextTests.HIST
+    HISTORY_ONLY = Sync44TextTests.HISTORY_ONLY
+    setUpClass = classmethod(Sync44TextTests.setUpClass.__func__)
+    tr = Sync44TextTests.tr
+    reason = Sync44TextTests.reason
+
+    COVER_TEXT = ("Prospectus Supplement (To Prospectus dated May 1, 2026) 19,250,000 Depositary Shares Each Representing "
+                  "a 1/20th Interest in a Share of 6.25% Mandatory Convertible Preferred Stock")
+
+    def kit_text(self, name):
+        with open(os.path.join(E.KIT_SCRIPTS, name), encoding="utf-8") as f:
+            return f.read()
+
+    def open_cell(self, reasons, line="133"):
+        return "확인 불가: 빈칸(엔진은 0 으로 읽는다). 까닭: %s. 닫는 길: %s" % (reasons.strip()[:300], self.S.닫는길(line, "C"))
+
+    def test_reason_first_cell_from_the_kit_template(self):
+        self.assertIn('"확인 불가: 빈칸(엔진은 0 으로 읽는다). 까닭: %s. 닫는 길: %s" % (까닭[:300], 사.닫는길(번호, 열))',
+                      self.kit_text("공시채움.py"))
+        for reasons in (self.ROW["rcept_no"] + " " + self.reason(), " " + self.HISTORY_ONLY, ""):
+            en = self.tr(self.open_cell(reasons))
+            self.assertTrue(en.startswith("Unverifiable: left blank (the engine reads a blank as 0). Reason: "), en)
+            self.assertIn(". To close: enter the value from the company announcement or the next 10-Q", en)
+            if len(reasons.strip()) > 300:
+                self.assertIn(")... To close: ", en)
+                self.assertNotIn("....", en)
+
+    def test_both_orders_give_the_same_parts(self):
+        reasons = " " + self.HISTORY_ONLY[:200]
+        old = "확인 불가: 빈칸(엔진은 0 으로 읽는다). 닫는 길: %s. 까닭: %s" % (self.S.닫는길("133", "C"), reasons.strip())
+        en_old, en_new = self.tr(old), self.tr(self.open_cell(reasons))
+        why, how = en_new.split("Reason: ", 1)[1].split(" To close: ", 1)
+        self.assertIn("To close: " + how + ". Reason: " + why.rstrip("."), en_old)
+
+    def test_424b_cover_reasons(self):
+        text = self.kit_text("사이자본거래.py")
+        eq = "확인 불가: %s 표지가 지분 · 전환 증권(%s%s)을 판다(납입이 (F, T] 면 131 · 134 에 닿는다): 「%s」"
+        unk = "확인 불가: %s 표지에서 증권 종류(사채 · 지분)를 가리지 못했다. 사람이 보고 131 · 134 를 적는다: 「%s」"
+        debt = "참고(사람이 볼 사건: %s 사채 공모(표지 증권 %s%s). 현금과 부채가 함께 늘어 13번 131~135 에 닿지 않는다): 「%s」"
+        for t in (eq, unk, debt):
+            self.assertIn(t, text)
+        for cur in ("", " · 통화 $", " · 통화 C$ €"):
+            en = E._tr_captx_reasons("0001193125-26-467927 " + eq % ("424B5", "Depositary Shares", cur, self.COVER_TEXT))
+            self.assertIsNotNone(en)
+            self.assertTrue(en.startswith("0001193125-26-467927 Unverifiable: the cover of the 424B5 offering document offers "
+                                          "equity or convertible securities (Depositary Shares"), en)
+            if cur:
+                self.assertIn("; currency " + cur.split("통화 ")[1] + ") (if it settled", en)
+            self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        en = E._tr_captx_reasons("0001193125-26-467927 " + unk % ("424B2", self.COVER_TEXT[-120:]))
+        self.assertIn("424B2 offering document does not show the kind of security (debt or equity)", en)
+        # cut inside the security or the quote
+        cell = eq % ("424B5", "Depositary Shares", " · 통화 $", self.COVER_TEXT)
+        for n in range(len("확인 불가: 424B5 표지가 지분 · 전환 증권(") + 3, len(cell), 7):
+            en = E._tr_captx_reasons("0001193125-26-467927 " + cell[:n])
+            self.assertIsNotNone(en, cell[:n])
+            self.assertTrue(en.endswith("..."), en)
+            self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        for cur in ("", " · 통화 C$"):
+            en = self.tr(debt % ("424B2", "Notes", cur, "C$1,000,000,000 4.10% Senior Notes due 2031"))
+            self.assertTrue(en.startswith("Reference (an event for a person to review: 424B2 debt offering (cover security "
+                                          "Notes"), en)
+        en = self.tr("참고(사람이 볼 사건: 424B2 사채 공모. 현금과 부채가 함께 늘어 13번 131~135 에 닿지 않는다): 「4.10% Senior Notes」")
+        self.assertIn("424B2 debt offering. Cash and debt rise together", en)
+
+    def test_short_preferred_history(self):
+        short = dict(self.HIST, 분기수=1, 짧음=True)
+        ref = self.S._우선이력글(short)
+        self.assertIn("정기 문턱", ref)
+        d = {"주당": 1.0885, "문장": "x", "우선주": "함께", "지급일": "2026-11-14", "기준일": "2026-10-23", "결정일": "2026-10-13"}
+        verdict = (True, "2026-10-23", "(F, T] 결정 2026-10-13 · 배당기준일 2026-10-23 ≤ T: T 주가는 배당락 뒤다(뺀다)")
+        ko = self.S._우선주배당사건(d, self.ROW, self.F_DATE, self.T_DATE, verdict, short, "지분동등")["확인상태"]
+        en = E._tr_captx_reasons(ko)
+        self.assertIsNotNone(en, ko)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        self.assertIn("(quarter ended 2026-09-30, 1 quarters; fewer than the regular threshold of 3 quarters: the preferred "
+                      "stock may be newly issued)", en)
+        ko = self.HISTORY_ONLY.replace("끝 2026-09-30)이", "끝 2026-09-30, 정기 문턱 3 분기 미만)이").replace("분기 5번", "분기 1번")
+        en = E._tr_captx_reasons(" " + ko)
+        self.assertIsNotNone(en)
+        self.assertIn("(1 quarters, latest quarter 72,000,000 USD, last 2026-09-30; fewer than the regular threshold of 3 "
+                      "quarters), but no preferred amount", en)
 
 
 class Sync44LetterCallTests(US9LetterCallTests):
