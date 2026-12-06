@@ -420,10 +420,47 @@ def _between_event_lines(A: dict, root: str) -> list:
             + (["the closing text names the quarter of the financial data date"] if "분기 이름" in why else []) \
             + (["the closing text names a year-to-date period or a period that ends on or before the financial data date"]
                if re.search(r"기간 어긋남: 닫는 글(?:에 누계 기간 말|의 기간 끝)", why) else [])
+        reason = _closed_value_reason(root, y)
+        if reason is not None:
+            # the hand-off ledger line for this warning (넘긴몫 key 사이닫힘값:<line>:<value>) is closed with a written reason
+            out.append(f"- **Hand-closed line {y.get('번호')}, between-dates value warning closed by reviewer**: the kit warned that "
+                       + ("; ".join(kinds) or "the value may not belong to the period between the two dates")
+                       + f". Closed by reviewer: {reason}.")
+            continue
         out.append(f"- **Hand-closed line {y.get('번호')} may not be a between-dates value**: "
                    + ("; ".join(kinds) or "the kit's closed-value check warns")
                    + ". The line stays closed; a person checks that the value belongs to the period between the two dates.")
     return out
+
+
+def _closed_value_key(y: dict) -> str:
+    """The hand-off ledger key of one closed-value warning (넘긴몫.사이닫힘값키): line and value, so a changed value opens a
+    new line."""
+    try:
+        return importlib.import_module("넘긴몫").사이닫힘값키(y)
+    except Exception:                                       # noqa: BLE001: same format as the kit's function
+        v = y.get("값")
+        return "사이닫힘값:%s:%s" % (y.get("번호"), "{:.10g}".format(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+
+
+def _closed_value_reason(root: str, y: dict, cut: int = 160):
+    """The written reason that closed this warning in the hand-off ledger (`_raw/넘긴몫.json`), quoted and cut to `cut`
+    characters, or a plain note when the reason is not in English. None while the ledger line is open or missing
+    (the same rule as 넘긴몫.미결상태 and the self-check ⑳ list)."""
+    ledger = _read_json(os.path.join(root, "_raw", "넘긴몫.json"))
+    if not isinstance(ledger, dict):
+        return None
+    key = _closed_value_key(y)
+    for x in ledger.get("줄") or []:
+        if not isinstance(x, dict) or x.get("키") != key or not x.get("사유"):
+            continue
+        if ("%s" % (x.get("상태") or "")).startswith("다시 열림"):      # reopened: open again
+            continue
+        why = re.sub(r"\s+", " ", "%s" % x["사유"]).strip()
+        if KO_RE.search(why):
+            return "the reason is written in the hand-off ledger (not in English)"
+        return '"' + why[:cut] + ("..." if len(why) > cut else "") + '"'
+    return None
 
 
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
