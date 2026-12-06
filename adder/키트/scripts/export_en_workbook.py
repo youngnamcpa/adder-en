@@ -1196,6 +1196,17 @@ CAPTX_REASONS = [
     [_L("확인 불가: ", "Unverifiable: the first page of the "), _V(r"\S+", "{} offering document"),
      _L(" 공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다",
         " does not show whether it is an equity or a debt offering. Check by hand and enter lines 131 and 134")],
+    # us10 Alphabet: the 424B cover title and offering sentence name the security (equity stays unverifiable)
+    [_L("확인 불가: ", "Unverifiable: the cover of the "), _V(r"\S+", "{} offering document"),
+     _L(" 표지가 지분 · 전환 증권(", " offers equity or convertible securities ("),
+     _V(r"[^()]*?(?= · 통화 |\)을 판다)|[^()]*$"),
+     _O(_L(" · 통화 ", "; currency "), _V(r"[^()]*?(?=\)을 판다)|[^()]*$")),
+     _L(")을 판다(납입이 (F, T] 면 131 · 134 에 닿는다)", ") (if it settled in (F, T], it reaches lines 131 and 134)"),
+     _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
+    [_L("확인 불가: ", "Unverifiable: the cover of the "), _V(r"\S+", "{} offering document"),
+     _L(" 표지에서 증권 종류(사채 · 지분)를 가리지 못했다. 사람이 보고 131 · 134 를 적는다",
+        " does not show the kind of security (debt or equity). Check by hand and enter lines 131 and 134"),
+     _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
     # US dividend verdicts that read the F balance sheet dividends payable (사이자본거래.배당판정 with F미지급)
     [_L("확인 불가: ", "Unverifiable: "), *_DIV_HEAD,
      _L(" · 지급 ", "; payment "), _V(_DATE),
@@ -1372,6 +1383,12 @@ def _tr_pref_verdict_cut(x: str) -> str:
     return "; ".join(done) + "..."
 
 
+# us10 Alphabet: a preferred dividend XBRL history shorter than the regular threshold (`우선주배당최소분기`) is still
+# reported, marked as short
+_PREF_SHORT = _O(_L(", 정기 문턱 ", "; fewer than the regular threshold of "), _V(r"\d+", "{} quarters"), _L(" 분기 미만", ""))
+_PREF_SHORT_NOTE = _O(_L(", 정기 문턱 ", "; fewer than the regular threshold of "), _V(r"\d+", "{} quarters"),
+                      _L(" 분기 미만: 새로 낸 우선주일 수 있다", ": the preferred stock may be newly issued"))
+
 _PREF_HEAD = [
     _L("확인 불가: 우선주 배당. ", "Unverifiable: preferred dividend. "),
     _L("같은 선언 문장이 우선주에도 배당을 준다(주당 ",
@@ -1387,7 +1404,7 @@ CAPTX_REASONS += [
      _V(r".+?(?=\. 참고\(값으로 넣지 않음\):)", _tr_pref_verdict),
      _L(". 참고(값으로 넣지 않음): ", ". Reference (not entered as a value): "),
      _O(_L("XBRL ", "XBRL "), _V(_TAG), _L(" 직전 분기 ", " latest quarter "), _V(_NUM), _L(" USD(", " USD (quarter ended "),
-        _V(_DATE), _L(" 분기, 분기 ", ", "), _V(r"\d+", "{} quarters"), _L("번)", ")")),
+        _V(_DATE), _L(" 분기, 분기 ", ", "), _V(r"\d+", "{} quarters"), _L("번", ""), _PREF_SHORT_NOTE, _L(")", ")")),
      _O(_L("XBRL 우선주 배당 분기 이력 없음(문턱 우선주배당태그)",
            "no quarterly preferred dividend history in XBRL (none of the preferred dividend tags in the thresholds)")),
      _L(". ", ". "), _PREF_ENGINE,
@@ -1399,7 +1416,7 @@ CAPTX_REASONS += [
      _L(")", ")")],
     [_L("확인 불가: 우선주 배당. ", "Unverifiable: preferred dividend. "), _L("XBRL ", "XBRL "), _V(_TAG),
      _L(" 에 우선주 배당 분기 이력(분기 ", " shows a quarterly preferred dividend history ("), _V(r"\d+", "{} quarters"),
-     _L("번, 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD, 끝 ", " USD, last "), _V(_DATE),
+     _L("번, 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD, 끝 ", " USD, last "), _V(_DATE), _PREF_SHORT,
      _L(")이 있는데 (F, T] 배당 선언 문장에서 우선주 몫을 읽지 못했다(8-K · 정기보고서). ",
         "), but no preferred amount was read from an (F, T] dividend declaration (8-Ks and periodic reports). "),
      _L("사람이 회사 발표로 우선주 배당의 선언일 · 기준일 · 지급일 · 총액을 본다. ",
@@ -1518,6 +1535,33 @@ def _repl_open_captx(m):
             f"Reason: {reasons}")
 
 
+def _repl_open_captx_reason_first(m):
+    """us10 KO and GOOGL: the kit now writes the reason before the way to close, so the 300-character cut of the reason
+    no longer hides it behind the long closing text."""
+    reasons = _tr_captx_reasons(m.group(1)) if m.group(1).strip() else ""
+    if reasons is None:
+        return m.group(0)
+    close = CLOSE_PATH_RE.fullmatch(m.group(2))
+    if not close:
+        return m.group(0)
+    if reasons.endswith("..."):
+        # the reason was cut at 300 characters: one "..." and no full stop before the closing text
+        reasons, sep = reasons.rstrip(". ") + "...", " "
+    else:
+        sep = ". "
+    return (f"Unverifiable: left blank (the engine reads a blank as 0). Reason: {reasons}{sep}"
+            f"To close: {_tr_close_path(close)}")
+
+
+# 사이자본거래.py: a 424B debt offering kept as a reference event (not on lines 131 to 135)
+def _repl_debt_offer_ref(m):
+    cover = ""
+    if m.group(2) is not None:
+        cover = f" (cover security {m.group(2)}" + (f"; currency {m.group(3)}" if m.group(3) else "") + ")"
+    return (f"Reference (an event for a person to review: {m.group(1)} debt offering{cover}. Cash and debt rise together, so "
+            f'it does not reach sheet 13 lines 131 to 135): "{m.group(4)}"')
+
+
 def _repl_partly_unverifiable(m):
     reasons = _tr_captx_reasons(m.group(1))
     # a reason with no template stays Korean after the English head, so the check reports that cell
@@ -1595,6 +1639,10 @@ US3_REGEXES = [
      lambda m: f"[Unresolved] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: (F, T] events unverifiable, left blank; "
                f"{m.group(2)}; {m.group(3)}"),
     (re.compile(r"^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)\. 닫는 길: (.+?)\. 까닭: (.*)$", re.S), _repl_open_captx),
+    # the same cell with the reason first (integration-45 kit); the closing text holds no "닫는 길:" of its own
+    (re.compile(r"^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)\. 까닭: (.*)\. 닫는 길: (.+)$", re.S), _repl_open_captx_reason_first),
+    (re.compile(r"^참고\(사람이 볼 사건: (\S+) 사채 공모(?:\(표지 증권 ([^()]*?)(?: · 통화 ([^()]*))?\))?\. 현금과 부채가 함께 늘어 "
+                r"13번 131~135 에 닿지 않는다\): 「([^」]*)」$", re.S), _repl_debt_offer_ref),
     # 공시채움 ⑦: what a 0 rests on, a search that found no event or a line the US path does not search
     (re.compile(r"^도구 채움\s*·\s*확인한 사건 없음: \(F, T\] 공시 목록에 해당 사건 없음$"),
      "Auto-populated; no event found: no matching event in the (F, T] filings"),
