@@ -76,6 +76,8 @@
   "기말": "Year-end",
   "세율수렴": "Converge",
   "결손금행": "NOL_row",
+  "현금 보정 마침": "Cash adjustment done",
+  "현금 보정 전": "Before cash adjustment",
   "세율수렴_예측결손이월": "Converge_carry_losses",
   "원": "KRW",
   "엔": "JPY",

@@ -71,8 +71,8 @@ Open Claude Code and enter these two commands in order:
 
 ## Language
 
-- The workbook's sheet names, labels, formulas, dropdowns, check descriptions and the notes the kit's tools write are in American English. At workbook close the kit checks the exported workbook. The delivery gate (`납품관문`) does not pass while a cell the kit wrote is still in Korean, a cell differs from the kit's translation table, a link is broken, or the recalculated numbers differ from the internal copy.
-- Some Korean can remain, and the check lists it by cell address: text you write in Korean in the assumptions file, template guidance you leave unchanged, and titles quoted from Korean source documents.
+- The workbook's sheet names, labels, formulas, dropdowns, check descriptions and the notes the kit's tools write are in American English. At workbook close the kit checks the exported workbook. The delivery gate (`납품관문`) does not pass while a cell still holds a Korean word, a cell differs from the kit's translation table, a link is broken, or the recalculated numbers differ from the internal copy.
+- Only kit file names, command flags and setting keys (`공시채움.py`, `--종가`) stay in Korean, and the check lists them by cell address. Any other Korean word left in a cell fails the check: text you write in Korean in the assumptions file, template guidance you leave unchanged and quotes from Korean source documents too (the failure names the kind). Write the assumptions file's prose in English.
 - The kit itself is not fully translated. Script names, command flags, assumption-file keys and most tool console messages are in Korean, and so is most of the kit's `CLAUDE.md`.
 
 ---

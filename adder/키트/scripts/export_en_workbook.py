@@ -36,6 +36,12 @@ KO_RE = re.compile(r"[가-힣「」『』]")
 # A kit setting key in backticks (`거친범위.비현금편입문턱`, a key of the kit's settings JSON) is the same kind of name.
 IDENT_RE = re.compile(r"(?:[\w가-힣./-]*[가-힣][\w가-힣./-]*\.(?:py|json|md|txt|xlsx|csv)\b|스크립트/|--[가-힣][\w가-힣]*"
                       r"|`[\w가-힣]*[가-힣][\w가-힣]*(?:\.[\w가-힣]+)+`)")
+# a Korean word left in a cell (the check counts it); KO_RE also matches the corner brackets
+HANGUL_RE = re.compile(r"[가-힣ㄱ-ㆎ]")
+# the kind of a counted cell, shown in the check list so that a reader knows where the Korean came from
+KIND_TAG = {"author": " [text the author wrote in the assumptions file]",
+            "template": " [assumption-template guidance left in place]",
+            "quote": " [quoted from a Korean source]"}
 ROMAN_RE = re.compile(r"^([IVXLCDM]+)\.\s+(.+)$")
 
 VAR_CODE_MAP = {
@@ -1475,6 +1481,17 @@ CAPTX_REASONS += [
 ]
 
 
+def _cut_tail(s: str, pos: int, out: list):
+    """US test 12 (Caterpillar): the 300-character cut can end inside a value (`(끝 20` of a date, `1,048,` of a number,
+    an open bracket). When what is left of the text holds no Korean, it is the cut part of the value: it is kept as
+    written and the reason ends there (the caller adds "..."). Returns (len(s), True), or None when Korean is left."""
+    rest = s[pos:]
+    if not rest.strip() or KO_RE.search(rest):
+        return None
+    out.append(rest.rstrip())
+    return len(s), True
+
+
 def _run_frags(frags, s: str, pos: int, out: list):
     """Match `frags` from `pos`. Returns (pos, cut): cut is True when `s` ended inside a fragment. None if no match."""
     for kind, ko, en in frags:
@@ -1487,11 +1504,11 @@ def _run_frags(frags, s: str, pos: int, out: list):
             elif ko.startswith(s[pos:]):
                 return len(s), True
             else:
-                return None
+                return _cut_tail(s, pos, out)
         elif kind == "V":
             m = ko.match(s, pos)
             if not m or m.end() == pos:
-                return None
+                return _cut_tail(s, pos, out)
             out.append(en(m.group(0)) if callable(en) else en.format(m.group(0)))
             pos = m.end()
         else:
@@ -1715,6 +1732,9 @@ STRUCTURED_REGEXES = US3_REGEXES + STRUCTURED_REGEXES
 # overwriting (lines 95 and 96). Each piece is one of the share count forms above
 SHARE_JOIN_RE = re.compile(r" / ([A-Za-z][A-Za-z0-9]*): (?=\[(?:공시|기본값)\]|도구 채움 · 사람 확인|기본값 · 사람 확인 대기)")
 SHARE_FORM_RES = [rx for rx, _ in US3_REGEXES[-2:]]
+# US test 12 (Home Depot, Caterpillar): the same cell with the earlier text taken out by hand starts with the column head
+# (`FY2023A: [공시] 발행주식총수: ...`); it is read as an appended piece with nothing before it
+SHARE_HEAD_RE = re.compile(SHARE_JOIN_RE.pattern.replace(" / ", "^", 1))
 
 
 def _tr_share_joined(s: str, B: dict):
@@ -1722,13 +1742,14 @@ def _tr_share_joined(s: str, B: dict):
     The text before the first piece is either a share count form or the author's own earlier evidence (US test 9, P&G:
     `[Filing] TEST ONLY: not disclosed / not used / FY2024A: [공시] 발행주식총수: ...`); the latter is translated as a
     text of its own, and then every appended piece must be a share count form."""
-    parts = SHARE_JOIN_RE.split(s)
+    headed = bool(SHARE_HEAD_RE.match(s))
+    parts = SHARE_JOIN_RE.split(" / " + s if headed else s)
     if len(parts) < 3:
         return None
     if not any(rx.match(parts[0]) for rx in SHARE_FORM_RES) and \
             not all(any(rx.match(p) for rx in SHARE_FORM_RES) for p in parts[2::2]):
         return None
-    out = [translate_text(parts[0], B)]
+    out = [] if headed and not parts[0] else [translate_text(parts[0], B)]
     for col, piece in zip(parts[1::2], parts[2::2]):
         out.append(f"{col}: {translate_text(piece, B)}")
     return " / ".join(out)
@@ -2325,7 +2346,7 @@ def translate_text(s: str, B: dict) -> str:
             head = translate_text(cut[0], B)
             if not KO_RE.search(IDENT_RE.sub("", head)):
                 return f"{head}; {cut[1]}"
-    if " / " in s and KO_RE.search(s):
+    if (" / " in s or SHARE_HEAD_RE.match(s)) and KO_RE.search(s):
         joined = _tr_share_joined(s, B)
         if joined is not None:
             return joined
@@ -2995,7 +3016,9 @@ def _template_texts() -> set:
 AUTHOR_MIN = 4                # shorter assumptions strings (`기준`, `능력`) are too common to tell the author's words apart
 # `sec_원천.py` A2 tag notes (`… (소계 대조)`, `계산: …`, `보정: …`) are tool text even when the author copied them into
 # the assumptions file: the export translates them, and if it cannot they count as Korean
-TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+|\(소계 대조\)|계산: (?:CommonStock|매출 \u2212|자산총계|주식 클래스별|dei:|"
+# US test 12 (Caterpillar): the open-line note of 공시채움 ⑦ (`확인 불가: 빈칸(…)`) is tool text too; held as the author's words
+# it went through the export in Korean and the check let it pass
+TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+|^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)|\(소계 대조\)|계산: (?:CommonStock|매출 \u2212|자산총계|주식 클래스별|dei:|"
                           r"\*\*가중평균|67 이자수익)|보정: (?:OperatingExpenses|합산 )|관측\.잔여기간\(경로 |리스판정 --고치기: 금융리스 몫")
 QUOTE_RE = re.compile(r'"[^"]*"|「[^」]*」|『[^』]*』')
 
@@ -3138,14 +3161,18 @@ def table_translation(text, B: dict | None):
 def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check: bool = True, notes=(),
                B: dict | None = None, coupled=frozenset()) -> dict:
     """What the user receives, checked after the export:
-    korean_cells    text or formula cells with Korean characters that are not the author's own words (must be 0)
+    korean_cells    text or formula cells with a Korean word (Hangul) once kit file names, command flags and setting keys
+                    are taken out (must be 0). Since US test 12 this counts the author's own Korean, template guidance
+                    left in place and Korean quoted from a source too: the user receives an English workbook, and a kit
+                    tool's note held as the author's words (the open-line note of lines 132 and 135, Caterpillar) went
+                    through as "Korean cells left: 0". Each entry names the kind in brackets
     mistranslated   text cells whose Korean source has an entry in the kit tables (values, units, cells, kit labels)
                     but whose English is something else (must be 0). A formula fragment that wins over the table
                     (`배` as a unit becoming `x the bear value`) shows here. Cells a formula reads with LEFT or
                     SEARCH (`coupled`, {(Korean sheet name, coordinate)}) are left out: their text follows the formula.
-    kept_author     cells kept in Korean because they carry text the author wrote in the assumptions file (listed)
-    kept_template_guidance  cells that still carry the Korean guidance of the kit's assumption template (listed)
-    kept_quoted_source      cells whose only Korean is quoted from a Korean source document (「…」, a filing title)
+    kept_author     no longer filled (kept for readers of older results): author text is in korean_cells
+    kept_template_guidance  no longer filled: template guidance is in korean_cells
+    kept_quoted_source      cells whose only non-English characters are corner brackets (「…」) with no Hangul inside
     kept_kit_names          cells whose only Korean is kit file names, command flags and setting keys (`공시채움.py`)
     notes                   the translator's notes, then one `Kept in Korean (…)` note per kind above with every address
     korean_other    Korean in sheet names, defined names (workbook and sheet scope), font and cell style names,
@@ -3176,17 +3203,13 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
                 v = c.value
                 addr = f"'{ws.title}'!{c.coordinate}"
                 if isinstance(v, str):
-                    if KO_RE.search(IDENT_RE.sub("", v)):
+                    rest = IDENT_RE.sub("", v)
+                    if HANGUL_RE.search(rest) or (v.startswith("=") and KO_RE.search(rest)):
                         orig = sws[c.coordinate].value if sws is not None else None
                         kind = None if v.startswith("=") else author.kind(orig, v)
-                        if kind == "template":
-                            kept_tpl.append(addr)
-                        elif kind == "author":
-                            kept.append(addr)
-                        elif kind == "quote":
-                            kept_quote.append(addr)
-                        else:
-                            ko_cells.append(f"{addr}: {v[:90]!r}")
+                        ko_cells.append(f"{addr}{KIND_TAG.get(kind, '')}: {v[:90]!r}")
+                    elif KO_RE.search(rest):
+                        kept_quote.append(addr)
                     elif KO_RE.search(v) and not v.startswith("="):
                         kept_ident.append(addr)
                     if v.startswith("="):
@@ -3267,7 +3290,7 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
 KEPT_KINDS = [
     ("kept_author", "text the author wrote in the assumptions file"),
     ("kept_template_guidance", "assumption-template guidance the author left in place"),
-    ("kept_quoted_source", "quoted from a Korean source document"),
+    ("kept_quoted_source", "corner brackets only, no Korean word"),
     ("kept_kit_names", "kit file names, command flags and setting keys only"),
 ]
 KEPT_NOTE_HEAD = "Kept in Korean ("

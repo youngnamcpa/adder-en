@@ -2128,5 +2128,85 @@ class Sync46TextTests(unittest.TestCase):
         self.assertTrue(en is not None and en.endswith("..."), en)
 
 
+class US12CheckAndCutTests(unittest.TestCase):
+    """US test 12 (Caterpillar): the check passed "Korean cells left: 0" while lines 132 and 135 held a Korean note. The
+    note was held as the author's words (a kit tool writes it into the assumptions file) and its 300-character cut ended
+    inside a date. The check now counts every cell with a Korean word but kit names, and a cut value is kept as written."""
+
+    REASON = ("확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다. 근거: 10-Q "
+              "0000018230-26-000057 매입 표 F 직전 줄 「September 1-30, 2026 1,048,540 $ 802.34 1,048,540」 · XBRL 누계 "
+              "PaymentsForRepurchaseOfCommonStock 2026-01-01 ~ 2026-09-30 7,745,000,000 USD · XBRL PaymentsForRepurchaseOfCommonStock "
+              "분기 매입 5번(끝 2026-09-30, 직전 분기 2,000,000,000 USD)")
+    CLOSE = ("13번 132 기준일 열(9M26A)에 회사 발표 · 다음 10-Q 의 값을 적고(사건이 없으면 0) 원천근거.132 셋째 칸을 "
+             "「사람 확인: 출처」(사건이 없으면 「없음 확인: 출처」)로 적는다")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def test_reason_cut_anywhere_is_english(self):
+        full = E._tr_captx_reasons(self.REASON)
+        self.assertTrue(full and not E.HANGUL_RE.search(full), full)
+        for cut in range(120, len(self.REASON) + 1):
+            en = E._tr_captx_reasons(self.REASON[:cut])
+            self.assertTrue(en is not None and not E.HANGUL_RE.search(E.IDENT_RE.sub("", en)), (cut, self.REASON[cut - 12:cut], en))
+
+    def test_cut_inside_the_date_keeps_it(self):
+        cut = self.REASON[:self.REASON.index("(끝 ") + 5]           # ends "(끝 20", as on the Caterpillar workbook
+        cell = "확인 불가: 빈칸(엔진은 0 으로 읽는다). 까닭: " + cut + ". 닫는 길: " + self.CLOSE
+        en = E.translate_text(cell, self.B)
+        self.assertIn("repurchases in 5 quarters (last 20... To close: ", en)
+        self.assertFalse(E.HANGUL_RE.search(E.IDENT_RE.sub("", E.QUOTE_RE.sub("", en))), en)
+
+    def test_open_line_note_is_tool_text(self):
+        self.assertTrue(E.TOOL_TEXT_RE.search("확인 불가: 빈칸(엔진은 0 으로 읽는다). 까닭: x"))
+
+    def _check(self, cells, assumptions=None):
+        import json  # noqa: PLC0415
+        tmp = tempfile.mkdtemp(prefix="adder_en_test12_")
+        try:
+            p = os.path.join(tmp, "x.xlsx")
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "13. Source_financials"
+            for addr, v in cells.items():
+                ws[addr] = v
+            wb.save(p)
+            path = None
+            if assumptions is not None:
+                path = os.path.join(tmp, "가정_X.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(assumptions, f, ensure_ascii=False)
+            return E.self_check(p, p, E.AuthorText(path, self.B), recalc_check=False, B=self.B)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_check_counts_author_korean_and_keeps_kit_names(self):
+        note = "저자가 적은 우선주 메모입니다"
+        res = self._check({"H1": note, "H2": "[Unresolved] x; 사이자본거래.py; 공시채움.py", "H3": '"September 1-30"',
+                           "H4": "「September 1-30, 2026」"}, {"원천근거": {"98": [note, "", "", None]}})
+        self.assertFalse(res["ok"])
+        self.assertEqual(len(res["korean_cells"]), 1, res["korean_cells"])
+        self.assertIn("H1 [text the author wrote in the assumptions file]", res["korean_cells"][0])
+        self.assertEqual(res["kept_author"], [])
+        self.assertIn("'13. Source_financials'!H2", res["kept_kit_names"])
+        self.assertIn("'13. Source_financials'!H4", res["kept_quoted_source"])
+
+    def test_share_evidence_starting_with_the_column_head(self):
+        for ko, head in (("FY2023A: [공시] 발행주식총수: A2 원천_조립(sec_원천) us-gaap:CommonStockSharesIssued(재무상태표) / "
+                          "FY2023A 814,894,624(10-K 2023-12-31) / 공시채움.py", "FY2023A: [Filing] Total shares issued: "),
+                         ("FY2024A: 도구 채움 · 사람 확인 · 단위 주(환산배율로 나누지 않음). 빈칸만 채웠다. 다르면 사람이 13번 96 에 "
+                          "바로 적는다(공시채움은 적힌 값을 덮지 않는다)", "FY2024A: Auto-populated; for human review")):
+            en = E.translate_text(ko, self.B)
+            self.assertTrue(en.startswith(head), en)
+            self.assertFalse(E.HANGUL_RE.search(E.IDENT_RE.sub("", en)), en)
+        self.assertIsNone(E._tr_share_joined("FY2023A: [공시] 다른 글", self.B))
+
+    def test_cash_adjustment_marker(self):
+        self.assertEqual(E.translate_text("현금 보정 마침", self.B), "Cash adjustment done")
+        self.assertEqual(E.translate_text("현금 보정 전", self.B), "Before cash adjustment")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
