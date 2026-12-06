@@ -413,10 +413,13 @@ _기본문턱 = {
     "금융비대칭허용": (0.05,),
     "금융비대칭몫": (0.3,),
     "오십삼주최소이력": (3,),
+    "값고르기제외양식": ("DEF ", "DEFA", "DEFM", "DEFR", "DEFC", "PRE ", "PREM", "PRER", "PREC", "S-8", "SD"),
+    "열간급변배": (5,),
+    "차원차입확장축꼴": ("(?i):\\w*(?:segment|business|group|division|sector|operation)s?\\w*axis$",),
 }
 
 
-_수문턱 = ("기준일편입물음몫", "미배분물음몫", "미배분항목물음몫", "미배분항목물음수", "미분류항목물음수", "금융비대칭허용", "금융비대칭몫", "오십삼주최소이력", "원천물음금액허용", "분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음", "기타자산물음몫", "지분법시가차몫", "리스합계허용", "상각태그전환배", "오십삼주살필해수")
+_수문턱 = ("기준일편입물음몫", "미배분물음몫", "미배분항목물음몫", "미배분항목물음수", "미분류항목물음수", "금융비대칭허용", "금융비대칭몫", "오십삼주최소이력", "원천물음금액허용", "분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음", "기타자산물음몫", "지분법시가차몫", "리스합계허용", "상각태그전환배", "오십삼주살필해수", "열간급변배")
 
 
 def _문턱(키):
@@ -435,6 +438,15 @@ def _문턱(키):
 
 
 _미배분제외 = _문턱("미배분제외")
+_제외양식 = tuple(t for t in _문턱("값고르기제외양식") if isinstance(t, str) and t)
+
+
+def _재무양식밖(x):
+    """companyfacts 사실의 양식(form)이 재무제표 공시가 아닌 양식(위임장 DEF 14A · 등록 S-8 따위, 문턱 값고르기제외양식 앞머리)인가.
+    (2026-12-07 미국시험 14회 새 6, GM) 위임장의 pay-versus-performance 표가 NetIncomeLoss 를 지배 · 비지배 합 따위 다른 정의로 태깅해
+    같은 기간 10-K 값보다 늦게 접수됐다는 까닭으로 74 세 해(2,780 · 5,963 · 9,840, 10-K 는 2,697 따위)를 덮었다."""
+    f = "%s" % (x.get("form") or "")
+    return bool(f) and any(f.startswith(p) for p in _제외양식)
 _미배분제외말 = _문턱("미배분제외말")
 _분할띠 = _문턱("분할의심띠")
 _가중띠 = _문턱("주식수가중대조띠")
@@ -477,6 +489,7 @@ def _꼴들(키):
 
 _차원차입행 = tuple(int(r) for r in _문턱("차원차입행") if isinstance(r, int) and not isinstance(r, bool))
 _차원차입축 = tuple(t for t in _문턱("차원차입축") if isinstance(t, str) and t)
+_차원차입확장축꼴 = _꼴들("차원차입확장축꼴")
 _미배분물음몫 = float(_문턱("미배분물음몫")[0])
 _미배분항목물음몫 = float(_문턱("미배분항목물음몫")[0])
 _미배분항목물음수 = max(0, int(_문턱("미배분항목물음수")[0]))
@@ -710,13 +723,14 @@ def _차원파일들(폴더):
     return 낸
 
 
-def 차원잔액(폴더, 개념, 날, 축들, 곁축=(), 근접=10):
+def 차원잔액(폴더, 개념, 날, 축들, 곁축=(), 근접=10, 확장꼴=()):
     """받아 둔 인스턴스에서 us-gaap `개념` 의 그 날(없으면 ±근접일 안 가장 가까운 날) 잔액 사실 가운데 `축들` 의 한 축 멤버로만 가른 것.
     `곁축` 은 「축=멤버」 글 목록이다. 그 축 · 멤버는 함께 있어도 된다(부문 자산의 ConsolidationItemsAxis=OperatingSegmentsMember 따위).
     가장 늦은 파일(접수번호 차례)에서 처음 찾은 축으로 낸다: {"파일", "날", "축", "멤버": {정규 이름: (값, 멤버 QName)}, "엇갈림": [정규 이름]}
     (엇갈림 = 한 파일 안에서 같은 정규 이름에 값이 둘 이상. 그 멤버는 「멤버」 에 넣지 않는다). 못 찾으면 None.
     (2026-12-06 미국시험 12회 새 2, CAT) 금융 자회사를 둔 연결사가 차입을 제품 · 서비스 축(Machinery, Power & Energy · Financial Products)으로만
-    태그해 companyfacts(차원 없는 사실만)에서 유동성장기부채 · 10-Q 차입이 비었다."""
+    태그해 companyfacts(차원 없는 사실만)에서 유동성장기부채 · 10-Q 차입이 비었다.
+    `확장꼴` 은 회사 확장 축(us-gaap · srt · dei 밖 접두) 이름 꼴(정규식)이다. 맞는 축도 `축들` 뒤 차례로 본다(2026-12-07 미국시험 14회 새 2, GM gm:BusinessGroupAxis)."""
     try:
         import sec_부문 as _부                                   # noqa: PLC0415
     except Exception:                                        # noqa: BLE001
@@ -736,15 +750,15 @@ def 차원잔액(폴더, 개념, 날, 축들, 곁축=(), 근접=10):
                 continue
             if abs(_일수(c["끝"], 날)) > 근접:
                 continue
-            주 = [(a, m) for a, m in c["차원"].items() if a in 축들]
-            밖 = [(a, m) for a, m in c["차원"].items() if a not in 축들]
+            주 = [(a, m) for a, m in c["차원"].items() if a in 축들 or _확장축(a, 확장꼴)]
+            밖 = [(a, m) for a, m in c["차원"].items() if not (a in 축들 or _확장축(a, 확장꼴))]
             if len(주) != 1 or any(m not in 곁.get(a, ()) for a, m in 밖):
                 continue
             후.append((c["끝"], 주[0][0], 주[0][1], float(x["값"])))
         if not 후:
             continue
         끝 = min({d for d, _a, _m, _v in 후}, key=lambda d: (abs(_일수(d, 날)), d != 날))
-        for 축 in 축들:
+        for 축 in list(축들) + sorted({a for _d, a, _m, _v in 후 if a not in 축들}):
             본 = {}
             for d, a, m, v in 후:
                 if d == 끝 and a == 축:
@@ -755,6 +769,12 @@ def 차원잔액(폴더, 개념, 날, 축들, 곁축=(), 근접=10):
             return {"파일": 이름, "날": 끝, "축": 축, "엇갈림": 엇,
                     "멤버": {k: next(iter(vs.items())) for k, vs in sorted(본.items()) if len(vs) == 1}}
     return None
+
+
+def _확장축(축, 꼴들):
+    """회사 확장 축(접두가 us-gaap · srt · dei 가 아님)이고 이름이 `꼴들` 가운데 하나에 맞는가."""
+    접 = ("%s" % 축).partition(":")[0]
+    return bool(꼴들) and 접 not in ("us-gaap", "srt", "dei", "") and any(c.search("%s" % 축) for c in 꼴들)
 
 
 def 사업결합피취득(폴더, 시작, 끝):
@@ -1125,9 +1145,26 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                     가장 = x
         return 가장
 
+    양식뺀, 양식대신 = {}, {}     # 재무제표 공시가 아닌 양식의 사실: 값 고르기에서 뺀 수 · 재무제표 공시 값이 없어 대신 쓴 수(양식별). 2026-12-07 미국시험 14회 새 6
+
+    def _양식거름(후보, 맞음):
+        """그 날 · 기간에 맞는 재무제표 공시 사실이 있으면 다른 양식 사실을 뺀다. 없으면 그대로 두고(대신 쓴 수를 적는다) 주의로 알린다."""
+        밖 = [x for x in 후보 if _재무양식밖(x) and 맞음(x)]
+        if not 밖:
+            return 후보
+        안 = [x for x in 후보 if not _재무양식밖(x)]
+        안값 = {x.get("val") for x in 안 if 맞음(x)}
+        쪽 = 양식뺀 if 안값 else 양식대신
+        for x in 밖:
+            if x.get("val") in 안값:                    # 재무제표 공시 값과 같은 사실은 알리지 않는다
+                continue
+            쪽.setdefault(x.get("form"), set()).add((x.get("accn"), x.get("start"), x.get("end"), x.get("val")))
+        return 안 if 쪽 is 양식뺀 else 후보
+
     def 잔액뽑기(날):
         def f(arr):
             후보 = [x for x in arr if "start" not in x and x.get("end")]
+            후보 = _양식거름(후보, lambda x: abs(_일수(x.get("end"), 날)) <= 근접)
             정 = [x for x in 후보 if x.get("end") == 날]
             if 정:
                 정.sort(key=lambda x: (x.get("filed") or ""))
@@ -1142,6 +1179,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     def 흐름뽑기(시, 끝):
         def f(arr):
             후보 = [x for x in arr if x.get("start") and x.get("end")]
+            후보 = _양식거름(후보, lambda x: abs(_일수(x.get("start"), 시)) <= 근접 and abs(_일수(x.get("end"), 끝)) <= 근접)
             정 = [x for x in 후보 if x.get("start") == 시 and x.get("end") == 끝]
             if 정:
                 정.sort(key=lambda x: (x.get("filed") or ""))
@@ -1261,10 +1299,12 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
         for r in _차원차입행:
             if str(r) not in 원천 or r not in 잔액표:
                 continue
-            후보 = [t for t in 잔액표[r][1] if not (r == 38 and t in _유동차입총액)]
             for i in range(n):
+                # 38 의 총액 태그(DebtCurrent)는 단기차입을 품을 수 있어 그 열 37 이 비었을 때만 본다(2026-12-07 미국시험 14회 새 2, GM: 유동 차입을
+                #   DebtCurrent 하나로 부문 축에만 태깅해 37 · 38 이 모두 비었다). 채우면 주의 「38 을 총액 태그로 채운 열」 이 그 뜻을 적는다
+                후보 = [t for t in 잔액표[r][1] if not (r == 38 and t in _유동차입총액 and 원천.get("37", [None] * n)[i] is not None)]
                 for t in 후보:
-                    d = 차원잔액(_차폴더, t, 기준일들[i], _차원차입축)
+                    d = 차원잔액(_차폴더, t, 기준일들[i], _차원차입축, 확장꼴=_차원차입확장축꼴)
                     if not d:
                         continue
                     합 = sum(v for v, _m in d["멤버"].values())
@@ -2302,6 +2342,14 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
         주의.append("**날짜를 근접(±%d일)으로 잡은 자리가 있습니다** — %s. "
                    "52/53주 회계연도면 정상이고, 아니면 결산월 판정을 보십시오"
                    % (근접, " · ".join("%s→%s" % p for p in sorted(쓴날짜)[:6])))
+    if 양식뺀:
+        주의.append("**재무제표 공시가 아닌 양식의 사실을 값 고르기에서 뺐습니다**(%s). 위임장(DEF 14A) 보수 공시표 · 등록 서류의 금액은 같은 태그라도 정의가 "
+                   "다를 수 있어 10-K · 10-Q 값을 씁니다(판단값 sec_원천문턱.json 값고르기제외양식)"
+                   % " · ".join("%s %d건" % (k, len(v)) for k, v in sorted(양식뺀.items())))
+    if 양식대신:
+        주의.append("**재무제표 공시가 아닌 양식의 값을 그대로 쓴 칸이 있습니다**(%s). 그 날 · 기간에 10-K · 10-Q 사실이 없어 위임장 · 등록 서류 값을 썼습니다. "
+                   "같은 태그라도 정의(지배 · 비지배 합 따위)가 다를 수 있으니 10-K 손익 · 재무상태표 표면 줄과 맞는지 보십시오(값은 고치지 않았습니다, "
+                   "판단값 sec_원천문턱.json 값고르기제외양식)" % " · ".join("%s %d건" % (k, len(v)) for k, v in sorted(양식대신.items())))
 
     # ── **SIC 코드 신호 — 금융업(6000번대)은 관문 ① 부터 다시 본다** ─────────
     # 실측(JPM): `Revenues` 태그가 있어 매출이 잡히고, 산술 폴백이 「영업이익」까지
@@ -2493,6 +2541,53 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                   "%s열 %d %s 이 비었고 받아 둔 인스턴스 %s 에 %s 의 %s 멤버 값이 있지만 같은 멤버에 값이 엇갈립니다(%s). 멤버 합으로 채우지 않았습니다. "
                   "그 열의 재무상태표 표면 줄(부문별 차입 줄)로 값을 적고 근거에 태그와 멤버를 적거나, 실제로 0 이면 그 까닭을 사유로 적습니다"
                   % (x["열"], x["행"], 행이름.get(x["행"], ""), x["파일"], x["태그"], x["축"], " · ".join(x["엇갈림"])))
+    # 열 간 급변(2026-12-07 미국시험 14회 새 7, GM): 재무상태표 행의 이웃 열 값이 문턱 열간급변배 넘게 뛰고(큰 쪽이 자산총계의 미배분항목물음몫 이상)
+    #   그 행 태그의 같은 날 사실이 공시마다 값이 다르면(10-K 와 뒤 10-Q 비교 열 따위) 원천 물음을 세운다. 값은 고치지 않는다(어느 값이 표면 줄인지는 사람 몫).
+    #   GM 19 FY2025A 는 10-K 1,000 대신 뒤 10-Q 비교 열 33,686(운용리스 장비를 OperatingLeaseRightOfUseAsset 로 태깅)이 늦은 접수로 섰다(앞 열 919 의 36.7배)
+    _급배 = float(_문턱("열간급변배")[0])
+    _급자총 = _값(33, n - 1) if n else None
+    _급변들 = []
+    if us and n > 1 and _급배 > 1 and _급자총 and _급자총 > 0:
+        def _날값들(r, i):
+            """그 열 날(±근접 가운데 가장 가까운 날)의 행 태그 사실 값을 {값: [양식 접수일]} 로 낸다(재무제표 공시 양식만)."""
+            낸 = {}
+            for t in 태그.get(str(r)) or []:
+                arr = [x for x in (((us.get(t) or {}).get("units") or {}).get(통화) or [])
+                       if "start" not in x and x.get("end") and abs(_일수(x["end"], 기준일들[i])) <= 근접 and not _재무양식밖(x)]
+                if not arr:
+                    continue
+                끝 = min({x["end"] for x in arr}, key=lambda d: (abs(_일수(d, 기준일들[i])), d != 기준일들[i]))
+                for x in arr:
+                    if x["end"] == 끝 and x.get("val") is not None:
+                        낸.setdefault(float(x["val"]), []).append("%s %s" % (x.get("form") or "?", x.get("filed") or "?"))
+                if 낸:
+                    return 낸
+            return 낸
+        for r in sorted(int(k) for k in 원천 if k.isdigit()):
+            if not (7 <= r <= 59) or r in (16, 32, 33, 44, 54, 55, 56):
+                continue
+            for i in range(n - 1):
+                a, b = _값(r, i), _값(r, i + 1)
+                if not (a and b and a > 0 and b > 0) or max(a, b) / min(a, b) < _급배 or max(a, b) < _급자총 * _미배분항목물음몫:
+                    continue
+                엇 = []
+                for j in (i, i + 1):
+                    값들 = _날값들(r, j)
+                    if len(값들) > 1 and max(값들) - min(값들) > 0.01 * max(abs(v) for v in 값들):
+                        엇.append("%s열 %s" % (열글[j], " · ".join("%s(%s)" % (format(int(v), ","), " · ".join(sorted(set(f))[:3])) for v, f in sorted(값들.items()))))
+                if not 엇:
+                    continue
+                _급변들.append("%d %s %s열 %s 에서 %s열 %s(%.1f배)" % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","),
+                                                               max(a, b) / min(a, b)))
+                _물음더하기(r, b,
+                          "%d %s 이 %s열 %s 에서 %s열 %s 로 %.1f배 뜁니다. 같은 날 사실이 공시마다 값이 다릅니다(%s). 늦게 접수된 값이 섰습니다(뒤 10-Q 비교 열이 "
+                          "10-K 와 다른 줄을 같은 태그로 적은 꼴일 수 있습니다). 열마다 그 날 10-K · 10-Q 재무상태표 표면 줄로 값을 확인해 적고 근거에 출처를 적거나, "
+                          "지금 값이 맞으면 그 까닭을 사유로 적습니다(값은 고치지 않았습니다, 판단값 sec_원천문턱.json 열간급변배)"
+                          % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","), max(a, b) / min(a, b), " / ".join(엇)))
+                break
+    if _급변들:
+        주의.append("**재무상태표 행 값이 이웃 열에서 크게 뛰고 같은 날 사실이 공시마다 다릅니다**(%s). 원천 물음으로 올렸습니다(값은 고치지 않았습니다)"
+                   % " / ".join(_급변들))
     # 소계 미배분 물음(2026-12-06 미국시험 12회 새 2, CAT): 기준일 열 소계 차가 커도 같은 금액 태그가 없으면 주의 한 줄로만 남았다(금융채권 25,453 · 연금 3,610).
     #   기준일 열 소계 차가 자산총계의 미배분물음몫 이상이면, 어느 행에도 쓰이지 않은 잔액 태그 가운데 자산총계의 미배분항목물음몫 이상이고 차보다
     #   크지 않은 것(큰 차례로 미배분항목물음수)마다 값 · 소비처 물음을 세운다. 후보가 없으면 소계마다 하나. 어느 행 · 갈래인지는 사람 몫
@@ -2514,7 +2609,9 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                 continue
             후, 본값 = [], set()
             for t in (sorted(us) if _표면 else ()):              # 원문 재무상태표 표면 줄을 못 읽으면 태그 후보 없이 소계 물음 하나
-                if t in _쓴 or t in _본 or t in _미배분제외 or any(w in t for w in _미배분제외말):
+                # 표면 줄 태그는 순액 줄 이름(PropertyPlantAndEquipment…AfterAccumulatedDepreciation…)의 Accumulated 를 내역 표지로 보지 않는다(아래 표면 줄과 같게).
+                #   2026-12-07 미국시험 14회 새 7, GM: 유형자산 순액 54,798 이 「Accumulated」 로 빠졌다
+                if t in _쓴 or t in _본 or t in _미배분제외 or any(w in (re.sub(r"(After|NetOf)Accumulated", "", t) if t in _표면 else t) for w in _미배분제외말):
                     continue
                 if t not in _표면 or _표면[t] not in (None, x["소계"]):
                     continue
@@ -2533,8 +2630,13 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                     후.append((v, t))
             후.sort(key=lambda z: (-z[0], z[1]))
             고른 = []
+            # 그 소계 구획의 13번 행에 이미 같은 기준일 값이 든 줄은 빠진 줄이 아니다(같은 항목의 다른 태그 · 확장 태그). 2026-12-07 미국시험 14회 새 7, GM:
+            #   행 19 에 든 32,244 가 gm:OperatingLeaseRightOfUseAssetNoncurrent 로 다시 물음에 섰다
+            _구행 = {"유동자산": range(7, 16), "비유동자산": range(17, 32), "자산총계": range(7, 32),
+                    "유동부채": range(34, 44), "비유동부채": range(45, 54), "부채총계": range(34, 54)}.get(x["소계"], ())
+            _행값 = [_값(r, n - 1) for r in _구행 if str(r) in 원천 and _값(r, n - 1)]
             for v, t in 후:
-                if v in 본값:
+                if v in 본값 or any(abs(v - w) <= max(0.0005 * v, 1.0) for w in _행값):
                     continue
                 본값.add(v)
                 고른.append((v, t))

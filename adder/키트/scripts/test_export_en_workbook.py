@@ -2437,6 +2437,201 @@ class Sync48TextTests(unittest.TestCase):
         self.assertIn("names a year-to-date period", text)
         self.assertIsNone(re.search(r"[가-힣]", text))
 
+    def _ledger_lines(self, rows, value=900.0):
+        import json  # noqa: PLC0415
+        import types  # noqa: PLC0415
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "_raw"))
+        with open(os.path.join(tmp, "_raw", "사이자본거래.json"), "w", encoding="utf-8") as f:
+            json.dump({"사건": []}, f)
+        if rows is not None:
+            with open(os.path.join(tmp, "_raw", "넘긴몫.json"), "w", encoding="utf-8") as f:
+                json.dump({"줄": rows}, f, ensure_ascii=False)
+        fake = types.ModuleType("사이자본거래")
+        fake.닫힘값경보 = lambda A, raw: [{"번호": "132", "값": value, "까닭": "값 = F 전 누계: 900,000,000 는 누계와 같다"}]
+        saved = sys.modules.get("사이자본거래")
+        sys.modules["사이자본거래"] = fake
+        try:
+            return "\n".join(self.L._between_event_lines({}, tmp))
+        finally:
+            if saved is None:
+                sys.modules.pop("사이자본거래", None)
+            else:
+                sys.modules["사이자본거래"] = saved
+
+    def test_closed_value_warning_closed_by_reason(self):
+        """US test 14, defect 4: a closed-value warning closed with `--사유` in the hand-off ledger is marked closed."""
+        why = ("Kept at 900: the 10-Q statement of cash flows shows purchases of stock for treasury of 900 for the nine "
+               "months ended October 2, 2026; the (F, T] amount is not filed (2026-12-07)")
+        row = {"키": "사이닫힘값:132:900", "상태": "사유로 닫힘", "사유": why}
+        text = self._ledger_lines([row])
+        self.assertIn("Hand-closed line 132, between-dates value warning closed by reviewer", text)
+        self.assertIn('Closed by reviewer: "Kept at 900', text)
+        self.assertIn("...", text)
+        self.assertNotIn("may not be a between-dates value", text)
+        # open cases: no ledger, the line still open, reopened, a reason that was refused, or another value
+        for rows, value in ((None, 900.0), ([{"키": "사이닫힘값:132:900", "상태": "미결", "사유": None}], 900.0),
+                            ([dict(row, 상태="다시 열림(값 바뀜)")], 900.0),
+                            ([{"키": "사이닫힘값:132:900", "상태": "미결", "사유못닫음": {"사유": why}}], 900.0),
+                            ([row], 899.0)):
+            text = self._ledger_lines(rows, value)
+            self.assertIn("Hand-closed line 132 may not be a between-dates value", text, (rows, value))
+            self.assertNotIn("closed by reviewer", text)
+        text = self._ledger_lines([dict(row, 사유="사람 확인: 10-Q 누계 900 (2026-12-07)")])
+        self.assertIn("closed by reviewer", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+
+class SummaryRootOfCopiedWorkbook(unittest.TestCase):
+    """US test 14: a workbook copied out of the run folder finds the run's `_raw/` through `--assumptions`."""
+
+    def test_root_from_assumptions(self):
+        run = tempfile.mkdtemp()
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, out, ignore_errors=True)
+        os.makedirs(os.path.join(run, "_raw"))
+        a = os.path.join(run, "가정_X.json")
+        wb = os.path.join(out, "copy.xlsx")
+        self.assertIsNone(E._kit_root(wb))
+        self.assertEqual(E._kit_root(wb, a), run)
+        os.makedirs(os.path.join(out, "_raw"))
+        self.assertEqual(E._kit_root(wb, a), out)        # the workbook's own folder still comes first
+        _p, _a, note = E.summary_pairs(os.path.join(tempfile.gettempdir(), "nowhere", "x", "copy.xlsx"), E.load_bundle())
+        self.assertIn("--assumptions", note)
+
+
+class Sync49TextTests(unittest.TestCase):
+    """integration-49 (US fix 14): the exhausted authorization candidate in the line 132 reason, the Letter's names of the
+    new hand-close refusals and hand-changed lines, the one-quarter period that starts before F, and a refused reason on a
+    closed-value warning."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+        import importlib  # noqa: PLC0415
+        try:
+            cls.S = importlib.import_module("사이자본거래")
+        except Exception:                                   # noqa: BLE001
+            cls.S = None
+
+    SENTENCE = ("In 2025 our Board authorized repurchases up to an aggregate of $6.3 billion, which we fully utilized in "
+                "October 2026")
+
+    def _reason(self):
+        if self.S is None or not hasattr(self.S, "_소진후보"):
+            self.skipTest("kit layout only")
+        cand = self.S._소진후보(self.SENTENCE, "2026-09-30",
+                              ("2026-01-01", "2026-09-30", 4_100_000_000.0, "PaymentsForRepurchaseOfCommonStock"))
+        self.assertIsNotNone(cand)
+        return ("0001467858-26-000180 확인 불가: 자기주식취득 꼴 글이 (F, T] 를 가리키는데 금액 · 주식수를 세우지 못했다. %s: 「%s」"
+                % (cand, self.SENTENCE))
+
+    def test_exhausted_authorization_candidate(self):
+        en = E._tr_captx_reasons(self._reason())
+        self.assertIsNotNone(en)
+        self.assertIn("Candidate (reference only, not entered as a value): an authorization of 6,300,000,000 USD was used "
+                      "up in October 2026; repurchases up to F were 4,100,000,000 USD (PaymentsForRepurchaseOfCommonStock, "
+                      "2026-01-01 to 2026-09-30), so (F, T] repurchases may be about 2,200,000,000 USD.", en)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+
+    def test_exhausted_candidate_cut_anywhere_is_english(self):
+        ko = self._reason()
+        for n in range(ko.index(". 후보"), len(ko) + 1):
+            en = E._tr_captx_reasons(ko[:n])
+            self.assertIsNotNone(en, n)
+            self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), (n, en))
+
+    def test_refusal_names(self):
+        self.assertIn("a none mark on a nonzero value", self.L._refusal_en(
+            "없음 표지 「Confirmed none」 인데 기준일 열 값이 200 이다(사건이 없으면 0, 값이 있으면 「사람 확인: 출처」)"))
+        self.assertIn("does not name an event", self.L._refusal_en(
+            "표지 뒤 출처 「no change in policy」 의 없음 주장이 사건(매입 · 배당 · 발행 · 감자 · 분할 · 전환 · 행사 따위)에 대한 것이 "
+            "아니라 출처로 받지 않는다."))
+        self.assertIn("also says an event took place", self.L._refusal_en(
+            "표지 뒤 출처 「no buybacks; dividend declared」 가 없음 주장과 함께 사건 「dividend declared」 이 있다고 적어 출처로 받지 않는다"))
+        self.assertIn("ends open", self.L._refusal_en("표지 뒤 출처 「10-Q」 의 마디 「x」 끝이 열림(열림 「x」, 판단값 `y`)이라 출처로 받지 않는다"))
+
+    def test_none_mark_on_nonzero_value_in_the_bridge(self):
+        A = {"메타": {"평가기준일": "2026-12-04", "재무기준일": "2026-08-30"}, "원천": {"132": {"FY2026A": 200.0}},
+             "원천근거": {"132": ["[Filing] 10-Q", "", "Confirmed none: 10-Q 0000080424-26-000214 filed 2026-10-14", ""]}}
+        R = {"기간": {"자리": {"기준일": "FY2026A"}}, "요약": {}}
+        if self.S is None:
+            self.skipTest("kit layout only")
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        out = "\n".join(self.L._bridge_lines(A, R, tmp, "USD mn"))
+        self.assertIn("132 marked by hand but refused by the kit (a none mark on a nonzero value", out)
+        self.assertIsNone(re.search(r"[가-힣]", out.split("\n")[0]))
+
+    def test_hand_changed_line_status(self):
+        import types  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "_raw"))
+        with open(os.path.join(tmp, "_raw", "사이자본거래.json"), "w", encoding="utf-8") as f:
+            json.dump({"사건": []}, f)
+        fake = types.ModuleType("사이자본거래")
+        fake.열린칸 = lambda A, raw: [{"번호": "133", "손바뀜": True}]
+        fake.사람닫음까닭 = lambda A, k, col: None
+        fake.닫힘값경보 = lambda A, raw: []
+        saved = sys.modules.get("사이자본거래")
+        sys.modules["사이자본거래"] = fake
+        try:
+            A = {"메타": {"평가기준일": "2026-12-04", "재무기준일": "2026-08-30"}, "원천": {"133": {"FY2026A": 500.0}},
+                 "원천근거": {"133": ["[Filing] 8-K", "", "", ""]}}
+            out = "\n".join(self.L._bridge_lines(A, {"기간": {"자리": {"기준일": "FY2026A"}}, "요약": {}}, tmp, "USD mn"))
+        finally:
+            if saved is None:
+                sys.modules.pop("사이자본거래", None)
+            else:
+                sys.modules["사이자본거래"] = saved
+        self.assertIn("133 changed by hand but not closed with a hand-close mark; see the hand-off ledger", out)
+
+    def _closed(self, why, rows=None):
+        import types  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "_raw"))
+        with open(os.path.join(tmp, "_raw", "사이자본거래.json"), "w", encoding="utf-8") as f:
+            json.dump({"사건": []}, f)
+        if rows is not None:
+            with open(os.path.join(tmp, "_raw", "넘긴몫.json"), "w", encoding="utf-8") as f:
+                json.dump({"줄": rows}, f, ensure_ascii=False)
+        fake = types.ModuleType("사이자본거래")
+        fake.닫힘값경보 = lambda A, raw: [{"번호": "132", "값": 899.0, "까닭": why}]
+        saved = sys.modules.get("사이자본거래")
+        sys.modules["사이자본거래"] = fake
+        try:
+            return "\n".join(self.L._between_event_lines({}, tmp))
+        finally:
+            if saved is None:
+                sys.modules.pop("사이자본거래", None)
+            else:
+                sys.modules["사이자본거래"] = saved
+
+    def test_quarter_that_starts_before_f(self):
+        text = self._closed("기간 어긋남: 닫는 글의 한 분기 기간 「three months ended November 2, 2026」 이 재무기준일 2026-11-01 "
+                            "앞(2026-08-03 무렵)에서 시작한다(끝이 F 뒤여도 F 분기 값). 닫힘은 그대로 둔다")
+        self.assertIn("names a three-month period that starts before the financial data date", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+    def test_refused_reason_on_a_closed_value_warning(self):
+        bad = {"사유": "the 899 is the (F, T] amount, nine months ended October 2, 2026",
+               "까닭": "사유가 재무기준일 2026-10-02 이하 기간만 적었다(누계 기간 말 「nine months」). 닫힘값 경보는 …"}
+        text = self._closed("값 = F 전 누계: 899 는 누계와 같다", [{"키": "사이닫힘값:132:899", "상태": "미결", "사유못닫음": bad}])
+        self.assertIn("Hand-closed line 132 may not be a between-dates value", text)
+        self.assertIn("A reason was written in the hand-off ledger but the kit refused it (the reason names only a period "
+                      "that ends on or before the financial data date", text)
+        self.assertNotIn("closed by reviewer", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

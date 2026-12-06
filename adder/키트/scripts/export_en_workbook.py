@@ -1221,7 +1221,18 @@ CAPTX_REASONS = [
     [_L("확인 불가: ", "Unverifiable: "), _V(r"[가-힣]+", lambda x: "%s-type text" % _EVENT_KIND_EN.get(x, x)),
      _L(" 꼴 글이 (F, T] 를 가리키는데 금액 · 주식수를 세우지 못했다",
         " points to (F, T] but the amount and the share count could not be established"),
-     _O(_L("(후속사건 주석)", " (subsequent-events note)")), _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
+     _O(_L("(후속사건 주석)", " (subsequent-events note)")),
+     # integration-49 (US fix 14, General Motors): an authorization used up after F gives a repurchase candidate as text only
+     _O(_L(". 후보(참고, 값으로 넣지 않음): 한도 총액 ", ". Candidate (reference only, not entered as a value): an authorization of "),
+        _V(_NUM), _L(" USD 를 ", " USD was used up in "), _V(r"[A-Za-z]+"), _L(" ", " "), _V(r"\d{4}"),
+        _L(" 에 소진했다 · F 까지 누계 매입 ", "; repurchases up to F were "), _V(_NUM), _L(" USD(", " USD ("), _V(_TAG),
+        _L(" ", ", "), _V(_DATE), _L(" ~ ", " to "), _V(_DATE), _L(")라 (F, T] 매입은 약 ", "), so (F, T] repurchases may be about "),
+        _V(_NUM), _L(" USD 일 수 있다. ", " USD. "),
+        _L("한도가 누계 시작 앞에 이미 쓰였으면 맞지 않는다. ",
+           "This does not hold if part of the authorization was used before the year-to-date period began. "),
+        _L("사람이 다음 10-Q · 매입 표로 132 · 135 를 적는다",
+           "A person enters lines 132 and 135 from the next 10-Q and its repurchase table")),
+     _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')],
     [_L("확인 불가: 주당 ", "Unverifiable: "), _V(_NUM, "{} USD per share was read but there is no cover share count"),
      _L(" 달러는 읽었으나 표지 주식수가 없다(총액을 못 셈)", " (total not computed)")],
     [_L("확인 불가: 같은 배당을 ", "Unverifiable: "), _V(r"\S+"), _L(" 와 ", " and "), _V(r"\S+"),
@@ -2877,10 +2888,14 @@ def _read_json(p):
         return None
 
 
-def _kit_root(src_path: str):
-    """The working folder of the run (the one holding `_raw/`): the workbook's folder or its parent (`짓기/`)."""
+def _kit_root(src_path: str, assumptions: str | None = None):
+    """The working folder of the run (the one holding `_raw/`): the workbook's folder or its parent (`짓기/`), else
+    the folder of the assumptions file given with `--assumptions` (a workbook copied out of the run folder)."""
     d = os.path.dirname(os.path.abspath(src_path))
-    for cand in (d, os.path.dirname(d)):
+    cands = [d, os.path.dirname(d)]
+    if assumptions:
+        cands.append(os.path.dirname(os.path.abspath(assumptions)))
+    for cand in cands:
         if os.path.isdir(os.path.join(cand, "_raw")):
             return cand
     return None
@@ -2944,10 +2959,13 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
     summary record the workbook was poured from (`_raw/요약글.json`) and an English record of the same
     assumptions: `summary_en`, else `_raw/요약글.en.json` when its assumptions hash matches, else one built
     now with `요약글.py --언어 en`. Returns (pairs, assumptions path, note)."""
-    root = _kit_root(src_path)
+    root = _kit_root(src_path, assumptions)
     ko = _read_json(os.path.join(root, "_raw", "요약글.json")) if root else None
     if not isinstance(ko, dict):
-        return _summary_label_pairs(), assumptions, "no Korean summary record (_raw/요약글.json) next to the workbook"
+        return _summary_label_pairs(), assumptions, (
+            "no Korean summary record (_raw/요약글.json) next to the workbook" + (
+                "" if root else "; for a workbook copied out of the run folder, give the run's assumptions file "
+                "with --assumptions so the record is read from that folder"))
     want = ko.get("가정해시")
     assumptions = assumptions or find_assumptions(root, want)
     en, note = None, None
@@ -3504,7 +3522,7 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
         B["summary_pairs"], assumptions, summary_note = summary_pairs(src_path, B, assumptions, summary_en)
         global _CURRENT_B
         _CURRENT_B = B
-        root = _kit_root(src_path)
+        root = _kit_root(src_path, assumptions)
         author = AuthorText(assumptions, B, [os.path.join(root, "_raw", "요약원고.ko.json")] if root else ())
         T = Translator(B, author)
         wb = openpyxl.load_workbook(src_copy)
