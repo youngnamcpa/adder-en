@@ -1127,5 +1127,104 @@ class Sync41TextTests(unittest.TestCase):
         self.assertEqual(self.tr("(−) 순확정급여부채 · 부채성 차감"), "(−) Net defined benefit liability and debt-like deductions")
 
 
+
+class US7TextTests(unittest.TestCase):
+    """Kit text the US test 7 runs left in Korean: the 리스판정.py --고치기 note with real assumptions column names, the
+    156 range source with an acquisition year left out and its structural break note, and the 잔여기간.py note on a
+    growth rate line. The Korean text is built with the kit's own functions where they can be called."""
+
+    @classmethod
+    def setUpClass(cls):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 공시채움 as F  # noqa: PLC0415
+        import 동인진단 as D  # noqa: PLC0415
+        import 잔여기간 as R  # noqa: PLC0415
+        cls.F, cls.D, cls.R = F, D, R
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def tr(self, ko):
+        en = E.translate_text(ko, self.B)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        return en
+
+    def test_lease_fix_note_with_assumptions_column_names(self):
+        fmt = "[계산] 리스판정 --고치기: 금융리스 몫 %s %s(원천 조립 리스구분 · %s 행과 맞바꿈)"
+        self.assertIn('"%s"' % fmt, open(os.path.join(E.KIT_SCRIPTS, "리스판정.py"), encoding="utf-8").read())
+        cases = [(("더함", "FY2024A +11 · FY2025A +23", "39"), "added (FY2024A +11, FY2025A +23; "),
+                 (("빼고", "FY2024A -1770 · FY2025A -2329 · 9M26A -2329", "45"), "taken out (FY2024A -1770, FY2025A -2329, 9M26A -2329; "),
+                 (("빼고", "1H26A -%.6g" % 1234567.0, "38"), "taken out (1H26A -1.23457e+06; "),
+                 (("더함", "FY2027E +5 · 4Q27E +1.5", "47"), "added (FY2027E +5, 4Q27E +1.5; ")]
+        for args, want in cases:
+            ko = "[공시] SEC XBRL companyfacts LongTermDebtNoncurrent · " + fmt % args
+            en = self.tr(ko)
+            self.assertIn("finance lease amount " + want, en)
+            self.assertIn("swapped with line %s)" % args[2], en)
+            self.assertTrue(E.TOOL_TEXT_RE.search(ko))
+
+    def _source(self, obs, acq, reason, brk):
+        src = "579(감가상각 · 사용권 · 무형 상각 합, 유형 몫을 못 갈랐다) ÷ (기초 순장부 + 취득 ÷ 2). %s%s" % (
+            " · ".join("%s %.1f%%" % (c, v * 100) for c, v in sorted(obs.items())), acq)
+        return ", ".join([src, reason] + (["구조 단절. " + brk] if brk else []))
+
+    def test_depreciation_source_with_structural_break(self):
+        편 = {"FY2026A": "FY2026A 사업결합(현금 취득 10,088, 전년 매출의 5% 이상. 판단값 `거친범위.비현금편입문턱`)"}
+        reason = "156 은 관측 상각률을 넣는다(1 ÷ 내용연수가 아니다). 신규 투자가 큰 회사는 상각률 판이 새 투자를 혼합 관측률로 상각해 앞당긴다, 빈티지를 본다"
+        for 관, 누, want in (({"FY2024A": .093, "FY2025A": .093, "FY2026A": .12}, None, "acquisition years left out: "),
+                            ({"FY2025A": .093, "FY2026A": .12}, ("1H27A", 0.081), "acquisition years not left out (1 years would remain): ")):
+            남, 편글, 단절, 끝 = self.D._편입가름(관, 편)
+            self.assertTrue(단절)
+            en = self.tr(self._source(남, 편글, reason, self.D._단절글(끝, 편, 누)))
+            self.assertTrue(en.startswith("Line 579"), en)
+            self.assertIn("Structural break. The range was measured on the pre-acquisition structure (FY2026A business "
+                          "combination (cash paid for acquisitions 10,088; ", en)
+            self.assertIn(want + "FY2026A business combination", en)
+            self.assertIn("does not by itself mean the current value is wrong", en)
+            if 누:
+                self.assertIn("after the acquisition 1H27A annualized 8.1%", en)
+        # the column-only item, the 가정 원천 form with the right-of-use note, and the bare break note in 거친바퀴 notes
+        brk = self.D._단절글("FY2026A", {}, None) + (". 다만 FY2024A · FY2025A 은 579 - 78 이 소유 유형자산 상각(유형자산 주석 종류별 합)과 "
+                                                     "거의 같아 분자에 사용권 상각이 빠졌다. 밑에는 사용권(19)이 들어 있어 이 범위는 낮게 "
+                                                     "잡힌다. 리스 주석의 사용권 상각을 분자에 더해 다시 잰다")
+        en = self.tr("가정 원천 (579 - 78) ÷ (기초(17 + 19) + 80 ÷ 2). FY2024A 11.8% · FY2025A 11.6%, 156 은 관측 상각률을 넣는다"
+                     "(1 ÷ 내용연수가 아니다). 사용권자산이 큰 회사는 유형 몫 자(사용권 제외)로 재면 상각이 절반 아래로 잡힌다, 구조 단절. " + brk)
+        self.assertIn("pre-acquisition structure (FY2026A)", en)
+        self.assertIn("for FY2024A, FY2025A line 579 - 78", en)
+        self.assertEqual(self.tr("구조 단절. 범위가 편입 전 구조로 잰 값이다"),
+                         "Structural break. The range was measured on the pre-acquisition structure")
+        unknown = "구조 단절. 처음 보는 단절 글"
+        self.assertTrue(E.KO_RE.search(E.translate_text(unknown, self.B)))
+
+    def test_remaining_period_note_on_a_growth_rate_line(self):
+        for 경로, 구분, 잔, path_en in (("전년동기", 1, "4Q27E", "prior-year same-period path, segment 1"),
+                                    ("누계연장", None, "2H26E", "year-to-date extension path"),
+                                    ("금액", 12, "4Q30E", "amount path, segment 12")):
+            a = {}
+            self.R._근거덧(a, 30, 잔, 경로, 구분)
+            ko = a["근거"]["30"][2]
+            for cell in ("TEST ONLY: rough value · " + ko, self.F.대시빼기(ko), ko.replace(" \u2014 ", ", ")):
+                en = self.tr(cell)
+                self.assertIn("the remaining-period column (%s) holds the fiscal-year growth rate converted with "
+                              "`관측.잔여기간` (%s; 잔여기간.py)" % (잔, path_en), en)
+            self.assertTrue(E.TOOL_TEXT_RE.search(ko))
+
+    def test_remaining_period_path_is_not_held_as_author_text(self):
+        # the path name also sits in the assumptions file (관측.잔여기간.경로), so it must not be held out as the author's word
+        import json  # noqa: PLC0415
+        a = {"관측": {"잔여기간": {"경로": "전년동기"}}}
+        self.R._근거덧(a, 30, "4Q27E", "전년동기", 1)
+        cell = "TEST ONLY: rough value · " + a["근거"]["30"][2]
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "가정_X.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(a, f, ensure_ascii=False)
+            en = E.Translator(self.B, E.AuthorText(path, self.B)).cell("12. 가정_시나리오", "Q39", cell)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertIn("(prior-year same-period path, segment 1; 잔여기간.py)", en)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -322,6 +322,17 @@ def _TR(x: str) -> str:
 
 _CURRENT_B: dict = {}
 
+# 잔여기간.py `--경로` choices named in the remaining-period note
+REMAINING_PATH_EN = {"전년동기": "prior-year same-period path", "누계연장": "year-to-date extension path",
+                     "금액": "amount path", "연간": "annual path"}
+
+
+def _repl_remaining_note(m):
+    cols = ", ".join(x.strip() for x in re.split(r"\s*[·,]\s*", m.group(1)))
+    path = m.group(2).strip()
+    return (f"the remaining-period column ({cols}) holds the fiscal-year growth rate converted with `관측.잔여기간` "
+            f"({REMAINING_PATH_EN.get(path) or _TR(path)}" + (f", segment {m.group(3)}" if m.group(3) else "") + "; 잔여기간.py)")
+
 STRUCTURED_REGEXES += [
     # Sheet 14
     (re.compile(r"^가감 %p:\s*(.+)$"), r"Shift (pp): \1"),
@@ -356,10 +367,17 @@ STRUCTURED_REGEXES += [
     (re.compile(r"계산: 67 이자수익 \u2212 이자 순액\(([^()]*), 수익이 양수인 순액\)"),
      lambda m: f"computed: line 67 interest income \u2212 net interest ({m.group(1).replace(' · ', ', ')}, net with income positive)"),
     # 리스판정.py --고치기: the finance lease amounts moved between paired lines, added to the first evidence cell
-    (re.compile(r"\[계산\] 리스판정 --고치기: 금융리스 몫 (빼고|더함) ([A-Z]+ [+-][\d.e+-]+(?: · [A-Z]+ [+-][\d.e+-]+)*)"
+    # The column token is the assumptions column name (FY2024A, 9M26A, 1H26A, FY2027E, 4Q27E) or a sheet letter
+    (re.compile(r"\[계산\] 리스판정 --고치기: 금융리스 몫 (빼고|더함) ((?:[A-Za-z0-9]+ [+-][\d.e+-]+)(?: · [A-Za-z0-9]+ [+-][\d.e+-]+)*)"
                 r"\(원천 조립 리스구분 · (\d+) 행과 맞바꿈\)"),
      lambda m: (f"[Calculated] 리스판정.py --고치기: finance lease amount {'taken out' if m.group(1) == '빼고' else 'added'} "
                 f"({m.group(2).replace(' · ', ', ')}; lease split in the source assembly, swapped with line {m.group(3)})")),
+    # 잔여기간.py `_근거덧`: the note added to the third evidence cell of a growth rate line when the remaining-period column
+    # holds the converted fiscal-year rate. The column names, the path and the segment number vary; the separator before
+    # `잔여기간.py` is an em-dash in the assumptions file and `, ` or `: ` once the kit has dropped the dash
+    (re.compile(r"잔여 기간 열\(([A-Za-z0-9]+(?:\s*[·,]\s*[A-Za-z0-9]+)*)\)은 관측\.잔여기간\(([^(),:\u2014]+?)(?:,\s*구분 (\d+))?"
+                r"(?:\s*\u2014\s*|,\s*|:\s*|\s+-\s+)잔여기간\.py\)으로 환산한 회계연도 전년 대비 율"),
+     lambda m: _repl_remaining_note(m)),
     (re.compile(r"보정: OperatingExpenses\(잔여와 일치\)"), "adjusted: OperatingExpenses (matches the residual)"),
     (re.compile(r"보정: 합산 ([^()]+?)\(잔여와 일치\)"), r"adjusted: sum \1 (matches the residual)"),
     # Sheet 17 column F (동인지도짓기.py): `<assumption path> · A-n(<line label>)`. The label is a kit label (`기타 매출액
@@ -648,7 +666,7 @@ def _repl_dep_source(m):
     tail = m.group(7).strip()
     tail_en = (" " + _TR(tail)) if tail else ""
     reason = m.group(8).strip()
-    reason_en = _TR(reason)
+    reason_en = _tr_dep_reason(reason)
     return (f"Assumptions source ({m.group(1)} - {m.group(2)}) ÷ (opening ({m.group(3)} + {m.group(4)}) + {m.group(5)} ÷ 2). "
             f"{obs}{tail_en}. {reason_en}")
 
@@ -674,8 +692,60 @@ DEP_SOURCE_REST_RE = re.compile(
     r"((?:\S+ -?[\d.]+%)(?:\s*·\s*\S+ -?[\d.]+%)*)\s*[,.]\s*(156 은 관측 상각률을 넣는다.*)$", re.S)
 
 
+# 동인진단 `_단절글`: the 156 range measured on the pre-acquisition structure. 설계시트 adds it to the sheet 17 source cell
+# as `구조 단절. <text>` (거친바퀴 writes the same head into its notes). The item in brackets is `<FY> 사업결합(…)` or a column
+BREAK_HEAD_RE = re.compile(r"^(.*?)(?:\s*\u2014|,|:)?\s*구조 단절\.\s*(.+)$", re.S)
+BREAK_TEXT_RE = re.compile(
+    r"^범위는 편입 전 구조로 잰 값이다\((.+)\)\.\s*편입 뒤 기초 순장부에 편입 자산이 들어 상각률의 자가 바뀌었다"
+    r"(?:\s*·\s*편입 뒤 ([A-Za-z0-9]+) 연환산 (-?[\d.]+)%)?\.\s*범위 밖이어도 지금 값이 틀렸다는 뜻이 아니다"
+    r"(?:\.\s*다만 (.+?) 은 579 - 78 이 소유 유형자산 상각\(유형자산 주석 종류별 합\)과 거의 같아 분자에 사용권 상각이 빠졌다\.\s*"
+    r"밑에는 사용권\(19\)이 들어 있어 이 범위는 낮게 잡힌다\.\s*리스 주석의 사용권 상각을 분자에 더해 다시 잰다)?\.?$", re.S)
+
+
+def _tr_break_text(text: str):
+    """The structural break note (동인진단 `_단절글`, 거친바퀴 default) in English, or None."""
+    text = text.strip()
+    if re.fullmatch(r"범위가 편입 전 구조로 잰 값이다\.?", text):
+        return "The range was measured on the pre-acquisition structure"
+    m = BREAK_TEXT_RE.match(text)
+    if not m:
+        return None
+    item = m.group(1).strip()
+    item_en = item if re.fullmatch(r"[A-Za-z0-9]+", item) else _tr_acq_item(item)
+    if item_en is None:
+        return None
+    out = (f"The range was measured on the pre-acquisition structure ({item_en}). After the acquisition the opening net book "
+           f"value includes the acquired assets, so the base of the depreciation rate changed")
+    if m.group(2):
+        out += f"; after the acquisition {m.group(2)} annualized {m.group(3)}%"
+    out += ". A value outside the range does not by itself mean the current value is wrong"
+    if m.group(4):
+        cols = ", ".join(x.strip() for x in re.split(r"\s*·\s*", m.group(4)))
+        out += (f". However, for {cols} line 579 - 78 is close to owned PP&E depreciation (the sum by class in the PP&E note), "
+                f"so the numerator leaves out right-of-use depreciation while the base includes right-of-use assets (19); "
+                f"this range is understated. Add right-of-use depreciation from the lease note to the numerator and measure again")
+    return out
+
+
+def _tr_with_break(reason: str, tr):
+    """`<reason>, 구조 단절. <break text>`: the reason through `tr`, the break note through `_tr_break_text`. None if no break."""
+    m = BREAK_HEAD_RE.match(reason)
+    if not m:
+        return None
+    br = _tr_break_text(m.group(2))
+    if br is None:
+        return None
+    head = m.group(1).strip()
+    return (f"{tr(head)}. " if head else "") + f"Structural break. {br}"
+
+
 def _tr_dep_reason(reason: str) -> str:
-    """The reason sentence after a 156 range source. The kit table holds it with an em-dash; the cell may carry `, ` or `: ` instead."""
+    """The reason sentence after a 156 range source. The kit table holds it with an em-dash; the cell may carry `, ` or `: ` instead.
+    A structural break note (`, 구조 단절. …`) after it is translated on its own."""
+    if "구조 단절" in reason:
+        both = _tr_with_break(reason, _tr_dep_reason)
+        if both is not None:
+            return both
     en = _TR(reason)
     if KO_RE.search(en):
         for sep in (", ", ": "):
@@ -712,6 +782,8 @@ def _repl_reverse_why(m):
 
 EARLY_REGEXES = [
     (REVERSE_WHY_RE, _repl_reverse_why),
+    (re.compile(r"^구조 단절\.\s*(.+)$", re.S), lambda m: (lambda en: m.group(0) if en is None else "Structural break. " + en)(
+        _tr_break_text(m.group(1)))),
     (re.compile(r"^(?:유형 몫 상각|579)\(.*156 은 관측 상각률을 넣는다.*$", re.S), lambda m: _tr_dep_source(m.group(0)) or m.group(0)),
     # 13. Source_financials, 공시채움 ⑦ (사이자본거래): `[공시] 배당 지급 현금: SEC <acc> · 사이자본거래.py · 공시채움.py`
     (re.compile(r"^\[공시\]\s*(.+?)\s*(?:—|:|,)\s*((?:SEC|DART) \S+(?:\s*·\s*(?:SEC|DART) \S+)*)\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
@@ -2430,6 +2502,7 @@ def _kit_vocabulary(B: dict) -> list:
     for pair in list(B.get("suffix_rules") or []) + list(B.get("prefix_rules") or []):
         out.append(pair[0])
     out += [k for k, _ in DYNAMIC_SUBS] + list(NODE_KEY_MAP) + list(VAR_CODE_MAP)
+    out += list(REMAINING_PATH_EN)        # 잔여기간.py path names also sit in the assumptions file (관측.잔여기간.경로)
     return out
 
 
