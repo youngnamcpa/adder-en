@@ -1133,7 +1133,24 @@ def _tr_div_verdict(s: str) -> str:
             continue
         out.append(p)
     return "; ".join(out)
+# 사이자본거래.매입요약 (integration-48, US fix 13 for Caterpillar): one summary piece put first in the line 132 and 135 reason
+# when an (F, T] ASR settlement candidate and an unverifiable regular repurchase stand together
+_SUM_ASR = [_L("ASR 정산 후보 ", "ASR settlement candidate "), _V(r".+?(?= 약 | 약$|\s?$)"), _L(" 약 ", ", about "), _V(_NUM, "{} shares"),
+            _L("주(", " received ("), _V(r"\S+", _form_en), _L(" ", " "), _V(r"[^,\s]+"), _L(", 135 후보", ", line 135 candidate"),
+            _O(_L(", 현금 없음", ", no cash in the sentence")), _O(_L(", 현금 ", ", settlement cash "), _V(_NUM), _L(" USD", " USD")),
+            _L(")", ")")]
+CAPTX_SUMMARY = [_L("요약: ", "Summary: ")] + _SUM_ASR + [_O(_L(" · ", "; "), *_SUM_ASR), _O(_L(" · ", "; "), *_SUM_ASR)] + [
+    _L(" · 정기 매입 이어짐 후보(", "; regular repurchases may have continued ("),
+    _O(_V(r"[^\s가-힣]+?(?= 표|\s?$)"), _L(" 표 F 직전 줄 「", ' repurchase table, last row before F: "'), _V(r"[^」]*"), _L("」", '"')),
+    _O(_L(", ", ", ")),
+    _O(_L("XBRL 분기 매입 ", "XBRL quarterly repurchases in "), _V(_NUM, "{} quarters"), _L("번, 직전 분기 ", ", last quarter "),
+       _V(_NUM), _L(" USD", " USD")),
+    _O(_L(", ", ", ")),
+    _O(_L("표지 주식수 감소 ", "cover share count down: "), _V(_NUM), _L(" 대 ", " against "), _V(_NUM), _L("", " at F")),
+    _L(")", ")"), _L(". 둘 다 132 · 135 에 사람이 확인해 적는다", ". A person checks both and enters lines 132 and 135")]
+
 CAPTX_REASONS = [
+    CAPTX_SUMMARY,
     # 사이자본거래.py 미국모으기: regular dividend history in XBRL, no (F, T] declaration found
     [_L("확인 불가: XBRL 에 정기 배당 이력(분기 ", "Unverifiable: XBRL shows a regular dividend history ("), _V(r"\d+", "{} quarters"),
      _L(" 번, 끝 ", ", last "), _V(_DATE),

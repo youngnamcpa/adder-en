@@ -2364,5 +2364,79 @@ class DeereLetterPeriodTests(unittest.TestCase):
                         "FY2025A": {"실제종료일": "2025-12-31"}}
         self.assertEqual(self._lines(), "")
 
+class Sync48TextTests(unittest.TestCase):
+    """integration-48 (US fix 13): the line 132 and 135 summary piece (사이자본거래.매입요약) and the closed-value warning
+    reasons for the quarter that ends at F (사이자본거래.닫힘값경보) in English."""
+
+    SUMMARY = ("요약: ASR 정산 후보 October 2026 약 400,000주(10-Q 0000018230-26-000057, 135 후보, 현금 없음) · 정기 매입 이어짐 "
+               "후보(0000018230-26-000057 표 F 직전 줄 「September 1-30, 2026 1,048,540 $ 802.34 1,048,540」, XBRL 분기 매입 5번, "
+               "직전 분기 1,223,000,000 USD). 둘 다 132 · 135 에 사람이 확인해 적는다")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def test_summary_piece(self):
+        en = E._tr_captx_reasons(self.SUMMARY)
+        self.assertEqual(en, "Summary: ASR settlement candidate October 2026, about 400,000 shares received (10-Q "
+                             "0000018230-26-000057, line 135 candidate, no cash in the sentence); regular repurchases may "
+                             "have continued (0000018230-26-000057 repurchase table, last row before F: \"September 1-30, "
+                             "2026 1,048,540 $ 802.34 1,048,540\", XBRL quarterly repurchases in 5 quarters, last quarter "
+                             "1,223,000,000 USD). A person checks both and enters lines 132 and 135")
+        cover = self.SUMMARY.replace(", 현금 없음", ", 현금 250,000,000 USD").replace(
+            "0000018230-26-000057 표 F 직전 줄 「September 1-30, 2026 1,048,540 $ 802.34 1,048,540」, XBRL 분기 매입 5번, "
+            "직전 분기 1,223,000,000 USD", "표지 주식수 감소 467,000,000 대 468,000,000")
+        en = E._tr_captx_reasons(cover)
+        self.assertIn("settlement cash 250,000,000 USD", en)
+        self.assertIn("(cover share count down: 467,000,000 against 468,000,000 at F)", en)
+
+    def test_summary_cut_anywhere_is_english(self):
+        for n in range(5, len(self.SUMMARY) + 1):
+            en = E._tr_captx_reasons(self.SUMMARY[:n])
+            self.assertIsNotNone(en, n)
+            self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), (n, en))
+
+    def _warn_lines(self, why):
+        import json  # noqa: PLC0415
+        import types  # noqa: PLC0415
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "_raw"))
+        with open(os.path.join(tmp, "_raw", "사이자본거래.json"), "w", encoding="utf-8") as f:
+            json.dump({"사건": []}, f)
+        fake = types.ModuleType("사이자본거래")
+        fake.닫힘값경보 = lambda A, raw: [{"번호": "133", "까닭": why}]
+        saved = sys.modules.get("사이자본거래")
+        sys.modules["사이자본거래"] = fake
+        try:
+            return "\n".join(self.L._between_event_lines({}, tmp))
+        finally:
+            if saved is None:
+                sys.modules.pop("사이자본거래", None)
+            else:
+                sys.modules["사이자본거래"] = saved
+
+    def test_closed_value_quarter_reasons(self):
+        text = self._warn_lines("값 = F 분기 값: 436,793,167 는 XBRL PaymentsOfDividendsCommonStock 2026-08-02 에 끝난 분기 값 "
+                                "436,793,167 와 같고 닫는 글에 (F, T] 날짜 · 선언 표지가 없다. 닫힘은 그대로 둔다. "
+                                "(2026-08-02, 2026-12-04] 값인지 사람이 다시 본다")
+        self.assertIn("Hand-closed line 133 may not be a between-dates value", text)
+        self.assertIn("it equals the value of the quarter that ends at the financial data date", text)
+        self.assertNotIn("year-to-date period", text)
+        text = self._warn_lines("기간 어긋남: 닫는 글의 한 분기 기간 끝 「three months ended August 2, 2026」 이 재무기준일 "
+                                "2026-08-02 이하다(F 분기 값). 닫힘은 그대로 둔다")
+        self.assertIn("names a three-month period that ends on or before the financial data date", text)
+        self.assertNotIn("year-to-date period", text)
+        text = self._warn_lines("기간 어긋남: 닫는 글의 분기 이름 「in the third quarter」 이 재무기준일 2026-08-02 의 분기다"
+                                "(F 분기 값). 닫힘은 그대로 둔다")
+        self.assertIn("names the quarter of the financial data date", text)
+        text = self._warn_lines("기간 어긋남: 닫는 글에 누계 기간 말 「nine months」 이 있다. 닫힘은 그대로 둔다")
+        self.assertIn("names a year-to-date period", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

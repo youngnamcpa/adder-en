@@ -411,9 +411,15 @@ def _between_event_lines(A: dict, root: str) -> list:
         warn = []
     for y in warn or []:
         why = "%s" % (y.get("까닭") or "")
+        # 사이자본거래.닫힘값경보 까닭 (integration-47, and integration-48 for the quarter that ends at F)
         kinds = (["it equals the year-to-date value that ends at the financial data date"] if "F 전 누계" in why else []) \
+            + (["it equals the value of the quarter that ends at the financial data date, and the closing text has no "
+                "between-dates date or declaration mark"] if "값 = F 분기 값" in why else []) \
+            + (["the closing text names a three-month period that ends on or before the financial data date"]
+               if "한 분기 기간 끝" in why else []) \
+            + (["the closing text names the quarter of the financial data date"] if "분기 이름" in why else []) \
             + (["the closing text names a year-to-date period or a period that ends on or before the financial data date"]
-               if "기간 어긋남" in why else [])
+               if re.search(r"기간 어긋남: 닫는 글(?:에 누계 기간 말|의 기간 끝)", why) else [])
         out.append(f"- **Hand-closed line {y.get('번호')} may not be a between-dates value**: "
                    + ("; ".join(kinds) or "the kit's closed-value check warns")
                    + ". The line stays closed; a person checks that the value belongs to the period between the two dates.")
@@ -510,8 +516,8 @@ def _week53_record(root: str, A: dict, P: dict):
     rule (sec_원천.오십삼주) from `_raw/companyfacts.json`. Returns (record, why): why is None for the assembly's record,
     "absent" when the kit rule reads the facts as they are (an assembly made before the kit recorded the year), and
     "mixed" when only the latest run of year ends on one weekday (at least 3 years) reads as 52/53 weeks. Deere's facts
-    before fiscal 2017 carry calendar month-ends (2015-10-31, 2016-10-31) next to Sunday year ends, so the weekdays differ
-    and the kit records nothing."""
+    before fiscal 2017 carry calendar month-ends (2015-10-31, 2016-10-31) next to Sunday year ends, so the weekdays differ;
+    assemblies made before integration-48 record nothing, later ones record the latest run."""
     src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
     w = src.get("오십삼주") if isinstance(src, dict) else None
     if isinstance(w, dict):
@@ -535,12 +541,12 @@ def _week53_record(root: str, A: dict, P: dict):
         if KO_SCRIPTS not in sys.path:
             sys.path.insert(0, KO_SCRIPTS)
         src_mod = importlib.import_module("sec_원천")
-        w = src_mod.오십삼주(facts(ends), month, cols)
-        if isinstance(w, dict):
-            return w, "absent"
+        if len({d.weekday() for d in ends}) == 1:
+            w = src_mod.오십삼주(facts(ends), month, cols)
+            return (w, "absent") if isinstance(w, dict) else (None, None)
         if len(run) < 3:
             return None, None
-        w = src_mod.오십삼주(facts(run), month, cols)
+        w = src_mod.오십삼주(facts(run), month, cols)     # integration-48 kits read the latest run themselves; older kits need it
     except Exception:                                      # noqa: BLE001: a period note only, never blocks the memo
         return None, None
     return (w, "mixed") if isinstance(w, dict) else (None, None)
