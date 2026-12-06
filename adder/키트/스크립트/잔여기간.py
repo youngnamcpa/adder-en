@@ -179,8 +179,10 @@ def 전년동기재료(가정, 가정경로=None):
             낸["합계"] = v / 배
             낸["기준일"] = a2기준 or None
             낸["구분"] = {s: _수(원.get("%d" % 구분원천(s))) / 배 for s in range(1, 7) if _수(원.get("%d" % 구분원천(s))) is not None}
-            낸["출처"] = "A2 %s 전년동기.원천.62(반기보고서 frmtrm_add_amount) ÷ 환산배율 %g%s" % (
-                os.path.basename(p), 배, (" · 기준일 %s = %s" % (a2기준, 날말)) if a2기준 else "")
+            # 미국 A2(sec_원천, 「흐름기간」 칸이 있다)는 DART 용어가 아니라 SEC 용어로 적는다(미국시험 8회 결함 8, LOW)
+            원글 = ("10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts" if "흐름기간" in d else "반기보고서 frmtrm_add_amount")
+            낸["출처"] = "A2 %s 전년동기.원천.62(%s) ÷ 환산배율 %g%s" % (
+                os.path.basename(p), 원글, 배, (" · 기준일 %s = %s" % (a2기준, 날말)) if a2기준 else "")
             if 낸["구분"]:
                 낸["출처"] += " · 구분별 %s" % " · ".join("%d" % s for s in sorted(낸["구분"]))
             return 낸

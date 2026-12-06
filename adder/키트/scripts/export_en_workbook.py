@@ -393,6 +393,14 @@ STRUCTURED_REGEXES += [
     # 잔여기간.원래근거머리: the first evidence cell when 잔여기간.py --적기 starts the evidence of a growth rate line
     (re.compile(r"^\[판단\] 잔여 기간 열(?:\s*\u2014\s*|:\s*|\s+-\s+)관측\.잔여기간$"),
      "[Judgment] Remaining-period column: `관측.잔여기간`"),
+    # 잔여기간.py: the source of the prior-year same-period amount (`관측.잔여기간.출처`). From integration-43 a US A2 is named
+    # in SEC terms; the Korean half-year report field stays for Korean filers
+    (re.compile(r"A2 (\S+) 전년동기\.원천\.62\((10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts|반기보고서 frmtrm_add_amount)\) "
+                r"÷ 환산배율 (\S+)"),
+     lambda m: (f"A2 {m.group(1)} prior-year same period line 62 ("
+                + ("10-Q prior-year year-to-date, SEC XBRL companyfacts" if m.group(2).startswith("10-Q")
+                   else "half-year report frmtrm_add_amount") + f") / conversion factor {m.group(3)}")),
+    (re.compile(r"10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts"), "10-Q prior-year year-to-date, SEC XBRL companyfacts"),
     (re.compile(r"보정: OperatingExpenses\(잔여와 일치\)"), "adjusted: OperatingExpenses (matches the residual)"),
     (re.compile(r"보정: 합산 ([^()]+?)\(잔여와 일치\)"), r"adjusted: sum \1 (matches the residual)"),
     # Sheet 17 column F (동인지도짓기.py): `<assumption path> · A-n(<line label>)`. The label is a kit label (`기타 매출액
@@ -1260,6 +1268,66 @@ CAPTX_REASONS = [
 ]
 
 
+# 사이자본거래.자리머리: the head the kit puts first in the line 133 blank reason (US runs), so that the placement of the
+# dividends payable at F survives the 300-character cut of the evidence cell. One fixed form per placement state; the
+# variable parts are amounts, a tag, a date and line numbers
+def _rows_en(x: str) -> str:
+    rows = x.split(" · ")
+    return ("line " if len(rows) == 1 else "lines ") + (rows[0] if len(rows) == 1 else ", ".join(rows[:-1]) + " and " + rows[-1])
+
+
+_ROWS = r"\d+(?: · \d+)*"
+_HEAD_PAYABLE = [_L("F 미지급배당 ", "the dividends payable at F, "), _V(_NUM), _L("(", " ("), _V(_TAG), _L(" · ", ", "),
+                 _V(_DATE), _L(")", ")")]
+_HEAD_DECIDE = _L("차감 행으로 가를지 133 에 지급 현금을 더할지 사람이 정한다",
+                  "A person decides whether to move them to a deduction line or to add the cash paid to line 133")
+
+
+def _head(state_ko, state_en, *frags):
+    return [_L("미지급배당 자리 「%s」: " % state_ko, 'Placement of the dividends payable "%s": ' % state_en), *frags]
+
+
+CAPTX_REASONS += [
+    _head("모름", "unknown",
+          _L("F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음). 133 은 사람이 F 재무상태표 · 다음 10-Q 로 정한다",
+             "the dividends payable on the F balance sheet were not read (no companyfacts). A person sets line 133 from the "
+             "F balance sheet and the next 10-Q")),
+    _head("F 잔액 없음", "no balance at F",
+          _L("F 재무상태표에 미지급배당이 없다(", "the F balance sheet carries no dividends payable ("),
+          _V(r"[A-Za-z][\w:-]*(?:/[A-Za-z][\w:-]*)*", lambda x: x.replace("/", " or ")),
+          _L(" 가 F 에 없거나 0). 133 에는 F 뒤 선언 몫의 지급 현금만 적는다",
+             " absent at F or 0). Line 133 takes only the cash paid for dividends declared after F")),
+    _head("차감 행에 있음", "on a deduction line", *_HEAD_PAYABLE,
+          _L("이 13번 ", ", are deducted in the bridge on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에서 브리지 차감된다. 133 에 다시 넣지 않는다(F 뒤 새 선언 몫만 적는다)",
+             ". They are not entered again on line 133 (only a new declaration after F is entered)")),
+    _head("모자람", "short", *_HEAD_PAYABLE,
+          _L(" 가운데 13번 ", ": the amount deducted in the bridge on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에서 브리지 차감되는 몫 ", " is "), _V(_NUM), _L(", 남는 몫 ", ", and the remaining "), _V(_NUM),
+          _L(": 어디서도 빠지지 않을 수 있다. 차감 행을 고칠지 133 에 지급 현금을 더할지 사람이 정한다",
+             " may not be deducted anywhere. A person decides whether to correct the deduction line or to add the cash paid "
+             "to line 133")),
+    _head("넘침", "over",
+          _L("13번 ", "the amount deducted in the bridge on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에서 브리지 차감되는 몫 ", " is "), _V(_NUM), _L(", ", ", above "), *_HEAD_PAYABLE,
+          _L(" 보다 많은 몫 ", " by "), _V(_NUM),
+          _L(": 차감 행에 다른 몫이 섞였는지 사람이 본다",
+             ". A person checks whether the deduction line holds other amounts")),
+    _head("차감 행 밖", "outside the deduction lines", *_HEAD_PAYABLE,
+          _L("이 13번 ", ", sit on sheet 13 "), _V(_ROWS, _rows_en),
+          _L(" 에 실렸다(차감 행 ", " (outside the deduction "), _V(_ROWS, _rows_en),
+          _L(" 밖). 운전자본에 남으면 어디서도 빠지지 않는다. ",
+             "). If they stay in working capital, they are not deducted anywhere. "), _HEAD_DECIDE),
+    _head("흔적 없음", "no trace", *_HEAD_PAYABLE,
+          _L("이 13번 차감 행(", ", are not on a sheet 13 deduction line ("), _V(_ROWS, lambda x: x.replace(" · ", ", ")),
+          _L(")에 없다(원천 조립 태그", "; source assembly tags"), _O(_L(" · 가정 원천근거", " and the assumptions source evidence")),
+          _L("). 운전자본에 남으면 어디서도 빠지지 않는다. ",
+             "). If they stay in working capital, they are not deducted anywhere. "), _HEAD_DECIDE),
+    _head("모름", "unknown", *_HEAD_PAYABLE,
+          _L("이 13번 어느 행에 있는지 보지 못했다. ", ": the sheet 13 line that carries them was not checked. "), _HEAD_DECIDE),
+]
+
+
 def _run_frags(frags, s: str, pos: int, out: list):
     """Match `frags` from `pos`. Returns (pos, cut): cut is True when `s` ended inside a fragment. None if no match."""
     for kind, ko, en in frags:
@@ -1468,6 +1536,136 @@ def _tr_share_joined(s: str, B: dict):
     return " / ".join(out)
 
 
+
+
+# 공시채움 ④ (sheet 12 line 220, non-controlling interest adjustment rate), ③ (lease pair defaults on sheet 13 lines 47
+# and 39) and ⑤ (share pair on lines 95 and 96). The tool writes the line 220 evidence as is (an em dash between the parts) and
+# the sheet 13 evidence after `대시빼기` (the em dash becomes `: `), so both separators are read, and a comma or middle dot too.
+_FS = r"\s*(?:\u2014|:|,|;|·)\s*"
+_FS_SPLIT_RE = re.compile(r"\s*(?:\u2014|;|·)\s*|(?<!\d),\s*|:\s+")
+_KIT_PY = r"(\S+\.py)"
+NCI_PIECES = [
+    (re.compile(r"^(\d+(?:\.\d+)?)\s*%\s*장부가\s*차감$"), lambda m: f"{m.group(1)}% of book value deducted"),
+    (re.compile(r"^13번\s*57\s*(?:0|없음|값 없음)$"), lambda m: "sheet 13 line 57 is 0"),
+    (re.compile(r"^13번\s*57\s*(?:줄 없음|줄이 없음|줄이 없다)$"), lambda m: "no sheet 13 line 57"),
+    (re.compile(rf"^13번\s*57\s+([A-Za-z0-9]+)\s+({_NUM})$"), lambda m: f"sheet 13 line 57 {m.group(1)} {m.group(2)}"),
+    (re.compile(r"^13번\s*57\s+([A-Za-z0-9]+)$"), lambda m: f"sheet 13 line 57 {m.group(1)}"),
+    (re.compile(rf"^비지배지분\s*장부(?:가)?\s*({_NUM})$"), lambda m: f"non-controlling interest book value {m.group(1)}"),
+    (re.compile(r"^비지배지분\s*(?:의\s*)?시가\s*(?:·|,|또는|이나)?\s*배수가 있으면\s*조정률을 바꾼다\.?$"),
+     lambda m: "change the rate if a market value or a multiple for the non-controlling interest is available"),
+    (re.compile(r"^(?:기본값|규칙의 기본)\s*(?:\u2014|:|·)?\s*사람 확인 대기$"), lambda m: "Default; awaiting human review"),
+    (re.compile(r"^사람 확인 대기$"), lambda m: "awaiting human review"),
+    (re.compile(r"^기본값$"), lambda m: "Default"),
+    (re.compile(r"^빈칸\s*\(\s*조정 없음\s*\)$"), lambda m: "blank (no adjustment)"),
+    (re.compile(r"^조정 없음$"), lambda m: "no adjustment"),
+    (re.compile(r"^세 시나리오 같음$"), lambda m: "same in all three scenarios"),
+]
+
+
+def _tr_nci_pieces(s: str):
+    """The parts of a 공시채움 ④ note in English, or None when a part is not a known form."""
+    out = []
+    for p in _FS_SPLIT_RE.split(s.strip()):
+        p = p.strip()
+        if not p:
+            continue
+        for rx, rep in NCI_PIECES:
+            m = rx.match(p)
+            if m:
+                out.append(rep(m))
+                break
+        else:
+            return None
+    return "; ".join(out)
+
+
+def _tr_nci_body(s: str):
+    """`비지배지분 조정률 1(…)` / `비지배지분 없음(…)` / `비지배지분 장부 2,161(…)` in English, or None."""
+    m = re.match(rf"^비지배지분\s*조정률\s*({_NUM})\s*\((.+)\)$", s.strip())
+    if m:
+        inner = _tr_nci_pieces(m.group(2))
+        return None if inner is None else f"Non-controlling interest adjustment rate {m.group(1)} ({inner})"
+    m = re.match(r"^비지배지분\s*없음\s*\((.+)\)$", s.strip())
+    if m:
+        inner = _tr_nci_pieces(m.group(1))
+        return None if inner is None else f"No non-controlling interest ({inner})"
+    m = re.match(rf"^비지배지분\s*장부(?:가)?\s*({_NUM})\s*\((.+)\)(?:{_FS}(.+))?$", s.strip())
+    if m:
+        inner = _tr_nci_pieces(m.group(2))
+        tail = _tr_nci_pieces(m.group(3)) if m.group(3) else ""
+        if inner is None or tail is None:
+            return None
+        return f"Non-controlling interest book value {m.group(1)} ({inner})" + (f"; {tail}" if tail else "")
+    return None
+
+
+def _repl_nci_first(m):
+    body = _tr_nci_body(m.group(2))
+    if body is None:
+        return m.group(0)
+    return f"[{'Default' if m.group(1) == '기본값' else 'Filing'}] {body}; {m.group(3)}"
+
+
+def _repl_nci_note(m):
+    tail = "change the rate if a market value or a multiple for the non-controlling interest is available"
+    return f"Default; awaiting human review; {tail}" if m.group(1) else tail[:1].upper() + tail[1:]
+
+
+def _repl_nci_source(m):
+    en = _tr_nci_body(m.group(0))
+    return m.group(0) if en is None else en
+
+
+def _tr_lease_candidates(s: str) -> str:
+    return " / ".join(_TR(x.strip()) for x in s.split(" / "))
+
+
+US8_REGEXES = [
+    # 공시채움 ④: first evidence cell of line 220, `[기본값] 비지배지분 조정률 1(100% 장부가 차감: 13번 57 9M26A 2,161): 공시채움.py`
+    # or `[공시] 비지배지분 없음(13번 57 0): 공시채움.py`
+    (re.compile(rf"^\[(기본값|공시)\]\s*(비지배지분.+?\)){_FS}{_KIT_PY}$"), _repl_nci_first),
+    # 공시채움 ④: third evidence cell, `기본값: 사람 확인 대기 · 비지배지분의 시가 · 배수가 있으면 조정률을 바꾼다` or `빈칸(조정 없음)`
+    (re.compile(r"^((?:기본값|규칙의 기본)\s*(?:\u2014|:|·)\s*사람 확인 대기\s*(?:·|,|;|:|\u2014)\s*)?"
+                r"비지배지분\s*(?:의\s*)?시가\s*(?:·|,|또는|이나)?\s*배수가 있으면\s*조정률을 바꾼다\.?$"), _repl_nci_note),
+    (re.compile(r"^빈칸\s*\(\s*조정 없음\s*\)$"), lambda m: "blank (no adjustment)"),
+    # 공시채움 ④: the source note in the tool's list, `비지배지분 장부 2,161(13번 57 9M26A): 100% 장부가 차감`
+    (re.compile(rf"^비지배지분\s*(?:장부(?:가)?\s*{_NUM}|없음)\s*\(.+$"), _repl_nci_source),
+    # 공시채움 ③: lease pair defaults (sheet 13 lines 47 and 39), first and third evidence cells
+    (re.compile(rf"^\[(기본값|공시)\]\s*리스부채\s*\(비유동\)\s*=\s*사용권자산\s*장부\s*\(13번 19\){_FS}{_KIT_PY}$"),
+     lambda m: f"[{'Default' if m.group(1) == '기본값' else 'Filing'}] Lease liabilities (non-current) = right-of-use "
+               f"asset book value (sheet 13 line 19); {m.group(2)}"),
+    (re.compile(rf"^\[(기본값|공시)\]\s*리스부채\s*\(유동\)\s*0{_FS}비유동\s*\(47\)\s*에\s*전액{_FS}{_KIT_PY}$"),
+     lambda m: f"[{'Default' if m.group(1) == '기본값' else 'Filing'}] Lease liabilities (current) 0; all of it in "
+               f"non-current (line 47); {m.group(2)}"),
+    (re.compile(r"^(?:기본값|규칙의 기본)\s*(?:\u2014|:|·)\s*사람 확인 대기\s*·\s*IFRS 16 최초 인식 등식의 근사\s*"
+                r"\(\s*리스부채\s*≈\s*사용권자산\s*\)\s*(?:\u2014|:|·|,)\s*유동\s*·\s*비유동 미확인\s*·\s*"
+                r"주석\s*[「\"']?리스[」\"']?\s*표로 고친다(?:\s*·\s*A2 기타 후보:\s*(.+))?$"),
+     lambda m: ("Default; awaiting human review; approximation of the IFRS 16 initial recognition identity (lease "
+                "liabilities ≈ right-of-use assets); current and non-current split unconfirmed; correct it from the "
+                "lease note table" + (f"; other A2 candidates: {_tr_lease_candidates(m.group(1))}" if m.group(1) else ""))),
+    (re.compile(r"^(?:기본값|규칙의 기본)\s*(?:\u2014|:|·)\s*사람 확인 대기\s*·\s*유동 몫은 주석\s*[「\"']?리스[」\"']?\s*의\s*"
+                r"만기 표에서 가른다$"),
+     lambda m: "Default; awaiting human review; split out the current portion from the maturity table in the lease note"),
+    # 공시채움 ⑤: share pair (sheet 13 lines 95 and 96) when the A2 table gives issued and outstanding shares only
+    (re.compile(rf"^\[(공시|기본값)\]\s*자기주식수\s*=\s*발행주식총수\s*\(95\)\s*[−-]\s*유통주식수\s*\(97\){_FS}{_KIT_PY}$"),
+     lambda m: f"[{'Filing' if m.group(1) == '공시' else 'Default'}] Treasury shares = total shares issued (95) - shares "
+               f"outstanding (97); {m.group(2)}"),
+    (re.compile(r"^도구 채움\s*·\s*13번 97 = 95 [−-] 96 식의 되풀이\s*\(A2 가 발행\s*·\s*유통을 주고 자기주식 줄이 없는 서식\)$"),
+     "Auto-populated; restates the sheet 13 formula 97 = 95 - 96 (the A2 table gives issued and outstanding shares and "
+     "no treasury share line)"),
+    (re.compile(rf"^\[(공시|기본값)\]\s*발행주식총수\s*=\s*보고서 표지 유통주식수\s*\(97\){_FS}{_KIT_PY}$"),
+     lambda m: f"[{'Filing' if m.group(1) == '공시' else 'Default'}] Total shares issued = shares outstanding on the "
+               f"report cover (97); {m.group(2)}"),
+    (re.compile(r"^도구 채움\s*·\s*그 기준일에는 표지 유통주식수뿐이다\s*\(10-Q\s*·\s*분기 표지\)\s*(?:\u2014|:|·|,)\s*"
+                r"자기주식 0 으로\s*\(96\)$"),
+     "Auto-populated; on that date the cover gives shares outstanding only (10-Q or quarterly cover); treasury shares "
+     "set to 0 (96)"),
+    (re.compile(rf"^\[(공시|기본값)\]\s*자기주식수 0{_FS}표지 유통주식수를 발행으로 둠{_FS}{_KIT_PY}$"),
+     lambda m: f"[{'Filing' if m.group(1) == '공시' else 'Default'}] Treasury shares 0; cover shares outstanding taken "
+               f"as shares issued; {m.group(2)}"),
+    (re.compile(r"^도구 채움\s*·\s*표지에는 자기주식 줄이 없다$"), "Auto-populated; the cover has no treasury share line"),
+]
+STRUCTURED_REGEXES = US8_REGEXES + STRUCTURED_REGEXES
 
 
 def _tr_cost_diag(line_no: str, body: str) -> str:
