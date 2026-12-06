@@ -61,13 +61,21 @@ sys.path.insert(0, 여기)
 콜부정꼴 = (r"(?i)\b(?:no|not|n't|without|neither|nor)\b[^.]{0,40}?(?:conference\s+call|earnings\s+call|call|web\s?cast)|"
          r"\b(?:call|web\s?cast)(?:\s+\w+){0,2}\s+(?:not|no\s+longer)\b|"
          r"(?:콜|웹캐스트|발표회|설명회)[^.。]{0,40}?(?:없|않|미개최|아니)")
-# 고침 45회. 콜 판정 꼴은 판단값이라 `IR묶음문턱.json` 에 {값, 뜻, 근거} 로 둔다. 위 셋은 파일이 없거나 칸의 꼴이 틀릴 때의 기본값이다
+# 미국 고침 11회. `해당없음 --콜있음` 까닭 글이 담아야 할 셋(무엇을 못 읽었나 · 전사를 찾은 출처 · 찾은 날짜). 하나라도 없으면 받지 않는다
+콜있음못읽음꼴 = (r"(?i)\b(?:transcripts?|recordings?|replay|webcast|audio|prepared\s+remarks)\b|전사|녹취|녹음|다시\s?듣기|웹캐스트|발표\s?자료")
+콜있음출처꼴 = (r"(?i)https?://|\bwww\.|\b(?:investor\s+relations|IR\s+(?:site|page|website|events?)|company\s+(?:website|site)|events?\s+(?:page|calendar)|"
+          r"8-K|EX-99(?:\.\d)?|exhibit\s+99|press\s+release|earnings\s+release|webcast\s+(?:page|link|site|archive|portal))\b|"
+          r"IR\s?(?:사이트|페이지|홈페이지|일정)|홈페이지|누리집|보도자료|공시|웹캐스트\s?(?:주소|페이지|링크)")
+콜있음날짜꼴 = (r"(?i)\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{4}/\d{1,2}/\d{1,2}\b|\b\d{1,2}/\d{1,2}/\d{4}\b|"
+          r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|"
+          r"\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{4}\b|\d{4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일|\d{4}\.\s?\d{1,2}\.\s?\d{1,2}")
+# 고침 45회. 콜 판정 꼴은 판단값이라 `IR묶음문턱.json` 에 {값, 뜻, 근거} 로 둔다. 위 꼴들은 파일이 없거나 칸의 꼴이 틀릴 때의 기본값이다
 문턱파일 = os.path.join(여기, "IR묶음문턱.json")
 
 
 def _문턱읽기(p=None):
     """`IR묶음문턱.json` 의 콜 판정 꼴. 빈 글이거나 정규식이 깨진 칸은 모듈 기본값으로 둔다(조용히 비지 않는다)."""
-    낸 = {"콜꼴": 콜꼴, "콜행사꼴": 콜행사꼴, "콜부정꼴": 콜부정꼴}
+    낸 = {"콜꼴": 콜꼴, "콜행사꼴": 콜행사꼴, "콜부정꼴": 콜부정꼴, "콜있음못읽음꼴": 콜있음못읽음꼴, "콜있음출처꼴": 콜있음출처꼴, "콜있음날짜꼴": 콜있음날짜꼴}
     try:
         with io.open(p or 문턱파일, encoding="utf-8") as f:
             d = json.load(f)
@@ -85,6 +93,7 @@ def _문턱읽기(p=None):
 
 _문턱 = _문턱읽기()
 콜꼴, 콜행사꼴, 콜부정꼴 = _문턱["콜꼴"], _문턱["콜행사꼴"], _문턱["콜부정꼴"]
+콜있음못읽음꼴, 콜있음출처꼴, 콜있음날짜꼴 = _문턱["콜있음못읽음꼴"], _문턱["콜있음출처꼴"], _문턱["콜있음날짜꼴"]
 콜문장최대 = 3            # 첨부 하나에서 적는 콜 문장 수
 콜문장글자 = 220          # 콜 문장 하나를 적는 길이
 
@@ -720,6 +729,17 @@ def 전사측정넣기(가정경로, 출처, 글자수, 화자수, 질의응답,
     return 칸
 
 
+def 콜있음까닭빠짐(까닭):
+    """미국 고침 11회. `해당없음 --콜있음` 까닭 글에서 빠진 것 [(한국어 이름, 영어 이름)]. 판단 꼴은 `IR묶음문턱.json` 의
+    콜있음못읽음꼴(무엇을 못 읽었나) · 콜있음출처꼴(전사를 찾은 출처) · 콜있음날짜꼴(찾은 날짜)."""
+    글 = "%s" % (까닭 or "")
+    return [(k, e) for 꼴, k, e in ((콜있음못읽음꼴, "무엇을 못 읽었나(전사 · 녹취 · 웹캐스트 다시 듣기)", "what was not read (transcript, recording, webcast replay)"),
+                                   (콜있음출처꼴, "전사를 찾은 출처(회사 IR 페이지 · 웹캐스트 주소 · 8-K EX-99 · 보도자료)",
+                                    "where the transcript was sought (company IR page, webcast URL, 8-K EX-99, press release)"),
+                                   (콜있음날짜꼴, "찾은 날짜(2026-12-04 꼴)", "the date it was sought (e.g. 2026-12-04)"))
+            if not re.search(꼴, 글)]
+
+
 def 해당없음(가정경로, 까닭, 분기="이번", 콜있음=False):
     """콜 전사 해당없음. 받아 둔 보도자료 · 8-K 본문 · 까닭 글에 콜 문장(`콜근거`)이 있으면 「콜 없음」 으로 받지 않는다(미국시험 9회 새 결함 4).
     콜이 있었는데 전사를 받을 길이 없으면 `콜있음` 으로 적는다: 상태는 해당없음이되 「콜 있음 · 전사 못 읽음」 표지(콜있음 · 콜근거)가 남고
@@ -728,6 +748,15 @@ def 해당없음(가정경로, 까닭, 분기="이번", 콜있음=False):
     판 = _읽기(p) or 받기(가정경로)
     if len((까닭 or "").strip()) < 10:
         raise SystemExit("까닭은 10자 이상 — 무엇을 확인했고 왜 콜이 없나(회사 IR 일정 · 공시)")
+    if 콜있음:
+        빠 = 콜있음까닭빠짐(까닭)
+        if 빠:
+            raise SystemExit("해당없음 --콜있음 을 적지 않았다: 까닭에 %s 이(가) 없다. 콜 있음 · 전사 못 읽음은 까닭이 Letter 와 검토에 그대로 실리므로 "
+                             "무엇을 못 읽었나 · 어디서 찾았나 · 언제 찾았나를 함께 적는다. 예: --까닭 \"Transcript not posted on the company IR events page "
+                             "(webcast replay behind registration), checked 2026-12-04\"\nNot recorded: the --콜있음 reason lacks %s. State what was not read, "
+                             "where it was sought and when, e.g. --까닭 \"Transcript not posted on the company IR events page (webcast replay behind "
+                             "registration), checked 2026-12-04\""
+                             % (" · ".join(k for k, _ in 빠), "; ".join(e for _, e in 빠)))
     근거, n = 콜근거(판, 회차, 분기, 까닭)
     if 근거 and not 콜있음:
         raise SystemExit("해당없음(콜 없음)을 적지 않았다: %s 분기에 콜이 있었다는 문장이 있다. %s. 전사를 받아 `IR묶음.py 전사` 로 넣는다. "

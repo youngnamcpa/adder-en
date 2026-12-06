@@ -5438,13 +5438,55 @@ def 미국기능별원천(cf, 모, 구, 배, 누계=None):
                 모.주의.append("57%d %s — companyfacts 에 %s~%s 누계(10-Q YTD) 값이 없다(연간만 채움)" % (k, ID, 시작, 끝))
 
 
-def 미국모으기(cf, 모, 구, 단위, 누계=None):
+def _미국579범위(모, 태그579, raw):
+    """579 는 감가상각 · 사용권 · 무형 상각 합이다. 고른 태그의 라벨 · 원문 줄 이름이 무형상각을 뺀 상각이면(sec_원천.상각범위, 꼴은 sec_원천문턱.json
+    상각제외꼴 · 상각포함꼴) 같은 해 무형상각(10-K)을 더하고 주의를 적는다. 무형상각이 없는 해는 그대로 두고 적는다. 가리지 못하면 값은 그대로 두고 주의.
+    미국시험 11회 새 1(HD): DepreciationDepletionAndAmortization 이 「excluding amortization of intangible assets」 줄이라 579 가 FY2026A 3,514(무형 607 빠짐)였다."""
+    if not 태그579 or not 모.원천.get("579"):
+        return
+    try:
+        import sec_원천 as _A2                                    # noqa: PLC0415
+    except Exception:                                        # noqa: BLE001: 없으면 가리지 않는다
+        return
+    판정 = []
+    for t in 태그579.split(":", 1)[-1].split("+"):
+        판정.append((t,) + tuple(_A2.상각범위(t, raw=raw)))
+    뜻 = {x[1] for x in 판정}
+    근글 = " / ".join("%s 「%s」" % (a, b[:100]) for _t, _p, 근 in 판정 for a, b in 근[:2]) or "라벨 · 원문 줄 못 찾음"
+    # 이은 태그(「A+B」)는 겹친 해 값이 맞아 이었으므로 같은 범위다. 라벨 · 줄 이름을 못 찾은 태그(옛 해만 가진 태그)는 판정에서 뺀다
+    if len(뜻) > 1 and "모름" in 뜻 and not any(x[1] == "모름" and x[2] for x in 판정):
+        뜻 = 뜻 - {"모름"}
+    if 뜻 == {"제외"}:
+        더한, 못 = [], []
+        for 열 in sorted(모.원천["579"]):
+            m = (모.무형상각 or {}).get(열)
+            if m is None:
+                못.append(열)
+                continue
+            모.원천["579"][열] = 모.원천["579"][열] + m
+            옛 = 모.출처.get("579", {}).get(열)
+            if 옛:
+                모.출처["579"][열] = (옛[0] + " + 무형상각(태그가 무형상각을 뺀 상각)", 옛[1])
+            더한.append(열)
+        모.주의.append("579 상각 태그 %s 는 라벨 · 원문 줄 이름이 무형자산상각을 뺀 상각이다(%s). 579(유형 · 사용권 · 무형 합)에 같은 해 무형상각을 더했다: %s%s"
+                     % (태그579, 근글, " · ".join(더한) or "없음",
+                        (". 무형상각이 없어 그대로 둔 해: %s(579 가 무형상각만큼 작을 수 있다)"
+                         % (" · ".join(못) if len(못) <= 4 else "%s~%s %d해" % (못[0], 못[-1], len(못)))) if 못 else ""))
+    elif "모름" in 뜻 or len(뜻) > 1:
+        모.주의.append("579 상각 태그 %s 가 무형자산상각을 담는지 라벨 · 원문 줄 이름으로 가리지 못했다(%s). 합계로 보고 그대로 두었다. "
+                     "원문 현금흐름표 상각 줄로 확인한다(무형상각을 뺀 줄이면 579 에 무형상각을 더한다)" % (태그579, 근글))
+
+
+def 미국모으기(cf, 모, 구, 단위, 누계=None, raw=None):
     배 = 1.0 / {"원": 1.0, "천원": 1e3, "백만원": 1e6, "달러": 1.0, "천달러": 1e3, "백만달러": 1e6}.get(단위, 1e6)
+    태그579 = None
     for 행, 태그들 in 미국태그.items():
         v, 태그 = _미국연간(cf, 태그들, 흐름=행 not in ("567",))
         if not v:
             모.확인불가.setdefault(행, "companyfacts 에 %s 없음" % " · ".join(태그들))
             continue
+        if 행 == "579":
+            태그579 = 태그
         for y, x in v.items():
             모.넣기(행, 기간ID(FY실적, y), x * 배 * 단위배[모.단위], "원", "SEC companyfacts %s(10-K)" % 태그, 3)
     # S5-10 · S5-15 · S5-17 — 유형 몫 상각(us-gaap:Depreciation — PP&E 만) · 무형 상각(인수 무형 포함) · 사용권 신규(새 리스로 얻은 사용권)
@@ -5456,6 +5498,7 @@ def 미국모으기(cf, 모, 구, 단위, 누계=None):
         v, 태그 = _미국연간(cf, 태그들)
         if v:
             setattr(모, 속, {기간ID(FY실적, y): round(x * 배 * 단위배[모.단위] / 단위배[모.단위], 6) for y, x in sorted(v.items())})
+    _미국579범위(모, 태그579, raw)
     if (모.미국본문 or {}).get("내용연수"):
         모.내용연수 = 모.미국본문["내용연수"]
     v, 태그 = _미국연간(cf, ("EntityNumberOfEmployees",), 흐름=False)
@@ -5932,7 +5975,7 @@ def 조립(a):
             _n = 미원["누계"]
             if _n.get("기간ID") and _n.get("시작") and _n.get("끝"):
                 누계 = (_n["기간ID"], _n["시작"], _n["끝"])                # 가정 없이도 기준일 누계 열(10-Q YTD)을 세운다
-        해 = 미국모으기(cf, 모, 구, a.원천통화단위, 누계)
+        해 = 미국모으기(cf, 모, 구, a.원천통화단위, 누계, raw=os.path.dirname(os.path.abspath(a.미국)))
         if 미원 and isinstance(미원.get("인원"), dict) and isinstance(미원["인원"].get("값"), (int, float)) and not 모.원천.get("541"):
             # FX2-A R5(2026-10-25) — 인원의 기준일이 비면(본문 「Human Capital」 절 — 기준일 없이 10-K 파일 이름만 남는다) 출처 파일 이름의 결산월 ·
             # 미국원천 공시 목록의 가장 늦은 연차 보고서 기간 끝에서 회계연도를 잡는다(종전엔 기준일이 비면 버려 541 · 사업지표.직원수가 「확인 불가」)

@@ -14,5 +14,20 @@
   "값": "(?i)\\b(?:no|not|n't|without|neither|nor)\\b[^.]{0,40}?(?:conference\\s+call|earnings\\s+call|call|web\\s?cast)|\\b(?:call|web\\s?cast)(?:\\s+\\w+){0,2}\\s+(?:not|no\\s+longer)\\b|(?:콜|웹캐스트|발표회|설명회)[^.。]{0,40}?(?:없|않|미개최|아니)",
   "뜻": "콜 문장 판정에서 빼는 부정 꼴(no · not · without 뒤 40자 안 call · webcast, 「call … no longer」, 콜 · 설명회 뒤 40자 안 없 · 않 · 미개최). 이 꼴이 있는 문장은 콜 문장이 아니다(「No conference call held」 는 콜 없음을 말한다). 정규식. 판단값",
   "근거": "미국시험 9회 새 결함 4: 까닭 글 「No conference call held」 자체를 콜 문장으로 세지 않으려고 둔 꼴. us9-div 모듈 상수를 그대로 옮겼다(고침 45회)"
+ },
+ "콜있음못읽음꼴": {
+  "값": "(?i)\\b(?:transcripts?|recordings?|replay|webcast|audio|prepared\\s+remarks)\\b|전사|녹취|녹음|다시\\s?듣기|웹캐스트|발표\\s?자료",
+  "뜻": "`해당없음 --콜있음` 까닭에 있어야 하는 「무엇을 못 읽었나」 낱말(transcript · recording · replay · webcast · 전사 · 녹취 따위). 없으면 받지 않는다. 정규식. 판단값",
+  "근거": "미국시험 10 · 11회(GOOGL): `--콜있음` 이 못 읽은 까닭이 없는 글(「see the filings folder」)을 받아 Letter 콜 줄에 그대로 실렸다(고침 11회)"
+ },
+ "콜있음출처꼴": {
+  "값": "(?i)https?://|\\bwww\\.|\\b(?:investor\\s+relations|IR\\s+(?:site|page|website|events?)|company\\s+(?:website|site)|events?\\s+(?:page|calendar)|8-K|EX-99(?:\\.\\d)?|exhibit\\s+99|press\\s+release|earnings\\s+release|webcast\\s+(?:page|link|site|archive|portal))\\b|IR\\s?(?:사이트|페이지|홈페이지|일정)|홈페이지|누리집|보도자료|공시|웹캐스트\\s?(?:주소|페이지|링크)",
+  "뜻": "`해당없음 --콜있음` 까닭에 있어야 하는 「전사를 찾은 출처」 꼴(주소 · 회사 IR 페이지 · 웹캐스트 주소 · 8-K EX-99 · 보도자료 · 공시 따위). 없으면 받지 않는다. 정규식. 판단값",
+  "근거": "미국시험 11회 갈래 보고(GOOGL · KO · HD): 까닭 글이 어디서 전사를 찾았는지 적지 않아도 받혔다. 사람이 다시 찾아갈 자리가 남게 한다(고침 11회)"
+ },
+ "콜있음날짜꼴": {
+  "값": "(?i)\\b\\d{4}-\\d{1,2}-\\d{1,2}\\b|\\b\\d{4}/\\d{1,2}/\\d{1,2}\\b|\\b\\d{1,2}/\\d{1,2}/\\d{4}\\b|\\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2},?\\s+\\d{4}\\b|\\b\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\s+\\d{4}\\b|\\d{4}\\s*년\\s*\\d{1,2}\\s*월\\s*\\d{1,2}\\s*일|\\d{4}\\.\\s?\\d{1,2}\\.\\s?\\d{1,2}",
+  "뜻": "`해당없음 --콜있음` 까닭에 있어야 하는 「찾은 날짜」 꼴(2026-12-04 · Dec. 4, 2026 · 4 December 2026 · 2026년 12월 4일 따위). 없으면 받지 않는다. 정규식. 판단값",
+  "근거": "전사는 콜 뒤 며칠 지나 올라오거나 내려간다. 언제 찾았는지 없으면 「못 읽음」 이 지금도 맞는지 가릴 수 없다(고침 11회)"
  }
 }

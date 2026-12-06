@@ -61,7 +61,13 @@ except ImportError:                                           # pragma: no cover
 
 형식 = "납품관문 1"
 언어들 = ("ko", "en")
-언어말 = {"ko": "한국어판", "en": "영어판"}
+# 고침 46회: 영문판 키트(버전.json edition en)의 ko 워크북은 마감에서 영문으로 바뀐다. 관문 줄도 사슬 화면(회차실행 언어말)과 같게 적는다
+try:
+    with io.open(os.path.join(여기, os.pardir, "버전.json"), encoding="utf-8") as _f:
+        _판 = json.load(_f).get("edition")
+except (OSError, ValueError, AttributeError):
+    _판 = None
+언어말 = {"ko": "영문 변환 본판" if _판 == "en" else "한국어판", "en": "영어판"}
 시나리오들 = ("비관", "기준", "낙관")
 엔진키 = ("주당가치", "영업가치", "주주가치")
 붓기치명 = ("빠짐", "남음", "수식 길이 초과", "지문 미확인")
