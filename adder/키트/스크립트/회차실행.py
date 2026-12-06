@@ -2001,7 +2001,7 @@ def _미국주가(판, 쓰기):
 #   (KO · MCD · PG c2~c6). 같은 날 같은 입력으로 한도에 걸렸으면 다시 부르지 않고 그 실패를 그대로 적는다. 날이 바뀌거나 입력이 바뀌면 다시 부른다.
 #   기록은 `_raw/` 맨 위가 아니라 아래 폴더에 둔다(맨 위 파일은 다른 단계의 `_raw/*` 입력 해시에 든다)
 지수실패기록 = "_raw/지수받기/한도실패.json"
-_지수한도꼴 = r"하루 한도|25 requests per day|(?i:rate limit|daily limit|API call frequency)"
+_지수한도꼴 = r"하루 한도|25 requests per day|(?i:rate limit|daily limit|API call frequency)"   # 판단값은 회차실행설정.json 지수한도실패꼴. 이것은 파일에 없을 때 기본값
 
 
 def _지수입력(판, 가):
@@ -2058,7 +2058,7 @@ def _종목필요(판):
 
 
 요약원고 = {"en": "_raw/요약원고.en.json"}      # 영어 저자 글(갈래 W_요약원고 가 쓴다). 없으면 영어판을 짓지 않는다
-언어말 = {"ko": "한국어판", "en": "영어판"}
+언어말 = {"ko": "영문 변환 본판" if (_읽기(os.path.join(여기, os.pardir, "버전.json")) or {}).get("edition") == "en" else "한국어판", "en": "영어판"}  # us10: 영문판 키트(버전.json edition en)의 ko 워크북은 마감에서 영문으로 바뀐다
 
 
 def _언해당(판, 언어):

@@ -723,6 +723,12 @@ _전체말 = re.compile(r"(?:as of|we (?:had|employed|employ)|employed|workforce
 _직원뒤꼴 = re.compile(r"(?:employee headcount|headcount|total workforce|workforce|full-time employees|employees)\s+(?:[a-z]+\s+){0,3}?"
                     r"(?:was|were|of|totaled|totalled|numbered|consisted of)\s+(?:approximately\s+|about\s+|over\s+|more than\s+)?" + _직원수, re.I)
 
+# 두 해의 수를 한 문장에 적는 꼴(미국시험 10회 새 5, KO 「As of December 31, 2025 and 2024, our Company had approximately 65,900 and 69,700 employees,
+#   respectively」). 앞 「as of」 절의 해 차례로 가장 최근 해의 수를 고르고, 둘째 수가 따로 후보가 되지 않게 그 자리를 뺀다. 해 차례를 못 가리면 둘 다 뺀다
+_직원짝꼴 = re.compile(r"as of ([^.]{0,80}?)(?:[A-Za-z]+\s+){0,3}?(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
+                    r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,7})\s+and\s+(?:approximately\s+|about\s+)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,7})\s+"
+                    r"(?:[A-Za-z\-]+\s+){0,2}?(?:employees|team members|associates|people|persons|workers|staff)\b", re.I)
+
 
 def 본문직원(htm):
     """10-K · 20-F 본문 → (직원 수 | None, 자리, 근거 글). 「Human Capital」(없으면 「employees」 낱말) 절에서 수 + 직원 낱말 꼴을 찾고,
@@ -735,7 +741,15 @@ def 본문직원(htm):
     후 = []
     for i in 자리들:
         창 = t[i:i + 8000]
+        뺄 = []
+        for m in _직원짝꼴.finditer(창):
+            뺄.append((m.start(), m.end()))
+            해 = [int(x) for x in re.findall(r"\b(?:19|20)\d{2}\b", m.group(1))]
+            if len(해) >= 2 and 해[0] != 해[-1]:
+                후.append((2, int((m.group(2) if 해[0] > 해[-1] else m.group(3)).replace(",", "")), m.group(0)[:160]))
         for m in _직원꼴.finditer(창):
+            if any(a <= m.start() < b for a, b in 뺄):
+                continue
             g = m.group(1).lower().replace(",", "").strip()
             try:
                 n = int(float(g.replace("million", "").strip()) * 1_000_000) if "million" in g else int(float(g))

@@ -4984,10 +4984,28 @@ def _항목1(글):
 
 
 _직원re = (re.compile(r"(?i)headcount[^.]{0,60}?(?:was|of|totaled)\s+(?:approximately\s+|about\s+)?(\d{1,3}(?:,\d{3})+|\d{4,})"),
-          re.compile(r"(?i)as of [^.]{0,60}?(?:we|the company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
+          re.compile(r"(?i)as of [^.]{0,60}?(?:we|(?:the|our) company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
                      r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?(?:employees|people|team members|associates)"),
-          re.compile(r"(?i)(?:we|the company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
+          re.compile(r"(?i)(?:we|(?:the|our) company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
                      r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?(?:employees|people|team members|associates)"))
+# 두 해의 수를 한 문장에 적는 꼴(미국시험 10회 새 5, KO 「As of December 31, 2025 and 2024, our Company had approximately 65,900 and 69,700 employees,
+#   respectively」). 앞 「as of」 절의 해 차례로 가장 최근 해의 수를 고른다. 해 차례를 못 가리면 고르지 않고 541 확인 불가에 문장을 적는다
+_직원짝re = re.compile(r"(?i)as of ([^.]{0,80}?)(?:we|(?:the|our) company)\s+(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
+                     r"(\d{1,3}(?:,\d{3})+|\d{4,})\s+and\s+(?:approximately\s+|about\s+)?(\d{1,3}(?:,\d{3})+|\d{4,})\s+(?:full[- ]time\s+)?"
+                     r"(?:employees|people|team members|associates)")
+
+
+def _직원짝(창):
+    """두 해 직원 수 문장에서 (수 | None, 맞은 자리)를 낸다. 수가 None 이면 해 차례를 못 가린 것이다."""
+    m = _직원짝re.search(창)
+    if not m:
+        return None, None
+    해 = [int(x) for x in re.findall(r"\b(?:19|20)\d{2}\b", m.group(1))]
+    if len(해) >= 2 and 해[0] != 해[-1]:
+        return float((m.group(2) if 해[0] > 해[-1] else m.group(3)).replace(",", "")), m
+    return None, m
+
+
 _수량re = {   # 이름 → (정규식 · 단위) — 판매량 · 사업지표 문장(회사 이름 없이 일반 꼴)
     "판매량": (re.compile(r"(?i)\b(delivered|shipped|sold)\s+(?:approximately\s+|about\s+|over\s+)?([\d.,]+)\s*(million|thousand)?\s+"
                        r"(?:[a-z-]+\s+){0,2}(vehicles|units|cars|aircraft|homes|devices|systems)"), "대"),
@@ -5135,10 +5153,15 @@ def 미국본문읽기(폴더):
         창들 = [글[x.start(): x.start() + 6000] for x in re.finditer(
             r"(?i)human capital|employees and labor relations|\bour employees\b|\bemployees\s*(?:\||:)", 글)] + [글]
         for 창 in 창들:
-            m = next((r.search(창) for r in _직원re if r.search(창)), None)
+            짝, m = _직원짝(창)
+            if m is not None and 짝 is None:
+                낸.setdefault("직원물음", {})[y] = "%s 「%s」" % (os.path.basename(p), m.group(0)[:200])
+                continue
+            if m is None:
+                m = next((r.search(창) for r in _직원re if r.search(창)), None)
             if m:
-                낸["직원"][y] = float(m.group(1).replace(",", ""))
-                낸["직원출처"][y] = "%s 「%s」" % (os.path.basename(p), _문장조각(창, m))
+                낸["직원"][y] = 짝 if 짝 is not None else float(m.group(1).replace(",", ""))
+                낸["직원출처"][y] = "%s 「%s」" % (os.path.basename(p), _문장조각(창, m) if 짝 is None else m.group(0)[:200])
                 break
         for 이름, (r, u) in _수량re.items():
             m = r.search(글)
@@ -5448,6 +5471,10 @@ def 미국모으기(cf, 모, 구, 단위, 누계=None):
     for y, x in (본.get("직원") or {}).items():
         if not v.get(y):
             모.넣기(541, 기간ID(FY실적, y), x, "명", "10-K 본문 Human Capital 문장 %s(연결)" % 본["직원출처"].get(y, ""), 2)
+    짝물 = 본.get("직원물음") or {}
+    if not v and not 본.get("직원") and 짝물:
+        모.확인불가.setdefault("541", "companyfacts 에 dei:EntityNumberOfEmployees 없음. 10-K 본문에 두 해 직원 수를 적은 문장은 있으나 어느 수가 가장 최근 해인지 "
+                                    "가리지 못했다: %s. 사람이 옮긴다" % " / ".join(짝물[k] for k in sorted(짝물, reverse=True)))
     if not v and not 본.get("직원"):
         모.확인불가.setdefault("541", "companyfacts 에 dei:EntityNumberOfEmployees 없음 · 10-K 본문 「Human Capital」에서도 직원 수 문장을 못 찾았다"
                                     "%s — 사람이 옮긴다" % ("" if 본 else "(폴더에 10-K 원문이 없다 — sec_fetch.py 가 받는다)"))

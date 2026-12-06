@@ -2427,6 +2427,35 @@ import re as _세re  # noqa: E402
 _마디꼴 = _세re.compile(r"[·(),.\n—–;]")
 
 
+def _세상태칸(칸):
+    """⑭-② 근거 196 셋째 칸이 확인상태 칸인가(고침 45회 R31-1). 토막(판단값 세율까닭상태칸가름으로 뗌)이 모두 상태 낱말(세율까닭상태칸)이면
+    상태 칸이다. 괄호 안이 상태 낱말이면 토막으로 세고, 미결 · 부정 꼴이 없는 글(「(사업보고서)」 같은 출처)이면 빼고 센다. 미결 · 부정 꼴이 있으면 상태 칸이 아니다"""
+    상 = _문턱("세율까닭상태칸")
+
+    def 토막(x):
+        return [t for t in _세re.split(_문턱("세율까닭상태칸가름"), x) if t]
+
+    def 미결(x):
+        if _세re.search(_문턱("세율까닭묶음뒤꼴"), x, _세re.I):
+            return True
+        for w_ in _문턱("세율까닭부정마디") or []:
+            if w_ in 상:
+                continue
+            if (w_.lower() in x.lower()) if _세re.fullmatch(r"[\x00-\x7f]+", w_) else (_세re.sub(r"[\s:：]+", "", w_) in _세re.sub(r"[\s:：]+", "", x)):
+                return True
+        return False
+    글 = "%s" % (칸 or "")
+    괄 = r"[(（\[]([^()（）\[\]]*)[)）\]]"
+    토 = 토막(_세re.sub(괄, " ", 글))
+    for m in _세re.findall(괄, 글):
+        안 = 토막(m)
+        if 안 and all(t.lower() in 상 for t in 안):
+            토 += 안
+        elif 미결(m):
+            return False
+    return bool(토) and all(t.lower() in 상 for t in 토)
+
+
 def _세율까닭(근글, 갈래):
     """근거 196 글에 ⑭ 까닭 낱말(`자체검사문턱.json` 세율까닭낱말.<갈래>)이 있나. 부정 낱말이 든 마디는 빼고 본다.
     한글 낱말은 조각으로, 로마자 낱말은 대소문자 없이 단어 경계로 찾는다(미국시험 5회 결함 6: 영어 근거가 경보를 닫지 못함)."""
@@ -2447,8 +2476,13 @@ def _세율까닭(근글, 갈래):
         칸들 = ["%s" % x for x in 근글 if x] if isinstance(근글, (list, tuple)) else ["%s" % (근글 or "")]
         # 고침 44회 P30-1. 근거 [출처, 기준일, 확인상태, 비고] 의 셋째 칸이 상태 낱말 하나(판단값 세율까닭상태칸: 추정 따위)면 까닭 칸이 아니다.
         # 부정 묶음(세율까닭미결부정꼴: 추정치 아님 · not an estimate)은 미결이 아니므로 지운 뒤 읽는다
-        if isinstance(근글, (list, tuple)) and len(근글) >= 3 and _세re.sub(r"[\s\[\]()]+", "", "%s" % (근글[2] or "")).lower() in _문턱("세율까닭상태칸"):
+        # 고침 45회 R31-1. 상태 낱말이 둘 이상(「추정 · 확인완료」)이거나 상태 낱말 + 미결 없는 괄호 출처(「추정 (사업보고서)」)여도 상태 칸이다
+        if isinstance(근글, (list, tuple)) and len(근글) >= 3 and _세상태칸(근글[2]):
             칸들 = ["%s" % x for i_, x in enumerate(근글) if x and i_ != 2]
+        # 고침 45회 R31-1. 묶음을 지운 칸에 부정 · 미결이 남으면(이중 부정 · 「not estimated yet」 · 「추정 아님이나 회신 대기」) 까닭이 아니다
+        if any(_세re.search(_문턱("세율까닭묶음뒤꼴"), _세re.sub(_문턱("세율까닭미결부정꼴"), " ", x, flags=_세re.I), _세re.I)
+               for x in 칸들 if _세re.search(_문턱("세율까닭미결부정꼴"), x, _세re.I)):
+            return False
         칸들 = [_세re.sub(_문턱("세율까닭미결부정꼴"), " ", x, flags=_세re.I) for x in 칸들]
         글 = " ".join(칸들)
         대 = list(_세re.finditer(_문턱("세율까닭대조꼴"), 글))
@@ -5299,7 +5333,18 @@ def 가치브리지검사(가정, 라벨):
         _금융뺌 = []
     if _금융뺌:
         _지몫 = dict(_지몫, 금융=(_지몫.get("금융") or 0.0) - sum(d for _r, _l, d in _금융뺌))
-    if _지몫.get("금융"):
+    # 미국시험 10회 새 6(GOOGL 29): 원천 조립(A2)이 비시장 지분증권(측정대안 · 원가법) 장부를 적었으면 그 몫을 「시가 ≈ 장부」 로 적지 않는다(엔진 값 · 몫은 그대로)
+    try:
+        _비시 = (_원천조립() or {}).get("비시장지분") or {}
+    except Exception:                                           # noqa: BLE001
+        _비시 = {}
+    _비시값 = (_수(_비시.get("기준일값")) or 0.0) / (_수((가정.get("메타") or {}).get("환산배율")) or 1.0) if isinstance(_비시, dict) else 0.0
+    if _지몫.get("금융") and _비시값:
+        목록.append("  금융상품 성격 비영업자산(FVOCI · FVPL · 기타금융자산 · 장기금융상품) 장부 %s: 교차 보유 몫 · R-165 에서 뺐다(S10R1-N5). "
+                    "원천 조립의 비시장 지분증권 %s(%s, 측정대안 · 원가법)는 시가가 없어 장부(원가 - 손상 ± 관측 가격 조정)가 공정가치와 다를 수 있다. "
+                    "시가 ≈ 장부로 보는 것은 시장성 몫뿐이다. 장부대로 더한 까닭이나 평가조정(214~216)을 근거에 적는다"
+                    % (_금액(_지몫["금융"]), _금액(_비시값), _비시.get("태그") or "A2"))
+    elif _지몫.get("금융"):
         목록.append("  금융상품 성격 비영업자산(FVOCI · FVPL · 기타금융자산 · 장기금융상품) 장부 %s — 현금성에 가까운 비영업으로 시가 ≈ 장부로 본다"
                     "(교차 보유 몫 · R-165 에서 뺐다 — S10R1-N5)" % _금액(_지몫["금융"]))
     if _금융뺌:
@@ -5725,6 +5770,13 @@ def _우선주말(글):
     return any(isinstance(w, str) and w and w.lower() in g for w in 낱)
 
 
+def _98확인(가정):
+    """원천근거.98 셋째 칸(확인상태)에 사람이 적은 글이 있나. 「[기본값]」 딱지 · 빈칸은 없음으로 본다."""
+    v = ((가정.get("원천근거") or {}).get("98")) or []
+    글 = ("%s" % (v[2] if isinstance(v, (list, tuple)) and len(v) > 2 and v[2] else "")).strip()
+    return bool(글) and "[기본값]" not in 글
+
+
 def _우선주대조(가정, 오류, 경보, 목록):
     """⑳-⑥(S7-04) — 원천 98(우선주)은 **금액**(워크북 금액 단위) 칸이다. 엔진은 브리지에서 빼고(2번 62), 주식수 칸(95 · 96 · 99)과 다르다.
     갈래 `구조.가치조정.우선주` — 없음(98 = 0) · 시가차감(98 = 우선주 시가) · 부채성(D 에 넣고 98 = 0) · 지분동등(98 = 0 · 보통주 환산 수를 956 에).
@@ -5817,6 +5869,14 @@ def _우선주대조(가정, 오류, 경보, 목록):
         경보.append("  **원천 조립(A2)이 우선주 장부 %s(%s)를 찾았는데 98 = 0 이고 `구조.가치조정.우선주` 가 「없음」 입니다 / The filing shows preferred stock but line 98 is 0 "
                     "and no branch is chosen.** 시가차감 · 부채성 · 지분동등 중 하나를 고르고 근거를 적습니다 / Choose 시가차감, 부채성 or 지분동등 and state the basis"
                     % (_금액(_수(A2우["기준일값"]) / 배, 가정), A2우.get("태그") or "A2"))
+    # 미국시험 10회 새 1(GOOGL): 장부 태그가 없어도 A2 가 우선주 신호(주식수 · 발행 현금 · 우선주 배당)를 적었으면 같은 경보를 세운다(조용한 길을 막는다)
+    #   기준일 전에 모두 상환 · 전환됐으면 사람이 원천근거.98 셋째 칸(확인상태)에 그 사실을 적어 닫는다(템플릿 출처 글은 닫음으로 치지 않는다)
+    elif A2우.get("신호") and not v98 and 갈래 == "없음" and not _98확인(가정):
+        경보.append("  **원천 조립(A2)이 우선주 신호를 찾았는데(%s) 98 = 0 이고 `구조.가치조정.우선주` 가 「없음」 입니다 / The filing shows preferred stock signals but line 98 is 0 "
+                    "and no branch is chosen.** 기준일에 우선주가 남아 있으면 시가차감 · 부채성 · 지분동등 중 하나를 고르고 근거를 적습니다. 모두 상환 · 전환됐으면 "
+                    "원천근거.98 셋째 칸(확인상태)에 그 사실과 출처를 적습니다 / If preferred stock is outstanding, choose 시가차감, 부채성 or 지분동등 and state the basis; "
+                    "if it was redeemed or converted, write that and the source in the third cell of 원천근거.98"
+                    % " · ".join("%s %s" % (x.get("열") or "", x.get("태그") or "") for x in A2우["신호"] if isinstance(x, dict)))
     if v98 or 갈래 != "없음":
         목록.append("  우선주 — 갈래 %s · 원천 98 %s" % (갈래, _금액(v98, 가정) if v98 else "0"))
 
@@ -5895,6 +5955,26 @@ def _지분세효과대조(가정, 오류, 경보, 목록):
 _현가정 = {}      # 검사 한 벌을 도는 동안 걸어 두는 현재 가정 (아래 _금액 이 되짚는다)
 
 
+def _금액단위배(가정):
+    """외화 회차의 금액단위 한 칸이 통화 몇 단위인가. 미국시험 10회 새 2: 영어 템플릿 기본값 「백만달러」 를 맵(천 · 백만 · 십억)에서 못 찾아
+    곱 1 로 찍었다(시가총액 347,667 백만달러가 「347,667 USD」). 금액단위에서 통화 낱말(달러 · 원 · USD 따위)을 떼고 앞 자릿수 말로 읽는다.
+    못 읽으면 `메타.환산배율`(금액단위에서 주당단위로 가는 배수), 그것도 없으면 1."""
+    import re as _re
+    메 = (가정.get("메타") or {}) if isinstance(가정, dict) else {}
+    단위 = _re.sub(r"\s+", "", "%s" % (메.get("금액단위") or ""))
+    통화말 = ("%s" % (메.get("표시통화") or "")).strip()
+    for w in sorted({통화말, 통화말.upper(), "달러", "원", "유로", "엔", "위안", "파운드", "USD", "KRW", "EUR", "JPY", "CNY", "GBP", "$"} - {""}, key=len, reverse=True):
+        if 단위.endswith(w):
+            단위 = 단위[:-len(w)]
+            break
+    배 = {"": 1.0, "천": 1e3, "만": 1e4, "백만": 1e6, "억": 1e8, "십억": 1e9, "조": 1e12}.get(단위)
+    if 배 is None:
+        배 = {"thousand": 1e3, "thousands": 1e3, "million": 1e6, "millions": 1e6, "billion": 1e9, "billions": 1e9}.get(단위.lower())
+    if 배 is None:
+        배 = _수(메.get("환산배율")) or 1.0
+    return 배
+
+
 def _금액(x, 가정=None):
     """큰 금액을 읽기 좋게. **통화를 본다** — 원이면 억·조, 아니면 m·bn.
 
@@ -5914,9 +5994,7 @@ def _금액(x, 가정=None):
     if isinstance(가정, dict):
         통화 = ("%s" % ((가정.get("메타") or {}).get("표시통화") or "KRW")).upper()
     if 통화 != "KRW":
-        단위 = ("%s" % ((가정.get("메타") or {}).get("금액단위") or "")).strip()
-        곱 = {"천": 1e3, "백만": 1e6, "십억": 1e9}.get(단위, 1.0)
-        v = x * 곱
+        v = x * _금액단위배(가정)
         if abs(v) >= 1e9:
             return "%.2fbn %s" % (v / 1e9, 통화)
         if abs(v) >= 1e6:

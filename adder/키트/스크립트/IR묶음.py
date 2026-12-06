@@ -61,6 +61,30 @@ sys.path.insert(0, 여기)
 콜부정꼴 = (r"(?i)\b(?:no|not|n't|without|neither|nor)\b[^.]{0,40}?(?:conference\s+call|earnings\s+call|call|web\s?cast)|"
          r"\b(?:call|web\s?cast)(?:\s+\w+){0,2}\s+(?:not|no\s+longer)\b|"
          r"(?:콜|웹캐스트|발표회|설명회)[^.。]{0,40}?(?:없|않|미개최|아니)")
+# 고침 45회. 콜 판정 꼴은 판단값이라 `IR묶음문턱.json` 에 {값, 뜻, 근거} 로 둔다. 위 셋은 파일이 없거나 칸의 꼴이 틀릴 때의 기본값이다
+문턱파일 = os.path.join(여기, "IR묶음문턱.json")
+
+
+def _문턱읽기(p=None):
+    """`IR묶음문턱.json` 의 콜 판정 꼴. 빈 글이거나 정규식이 깨진 칸은 모듈 기본값으로 둔다(조용히 비지 않는다)."""
+    낸 = {"콜꼴": 콜꼴, "콜행사꼴": 콜행사꼴, "콜부정꼴": 콜부정꼴}
+    try:
+        with io.open(p or 문턱파일, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return 낸
+    for k in 낸:
+        v = (d.get(k) or {}).get("값") if isinstance(d, dict) and isinstance(d.get(k), dict) else None
+        try:
+            if isinstance(v, str) and v and re.compile(v):
+                낸[k] = v
+        except re.error:
+            pass
+    return 낸
+
+
+_문턱 = _문턱읽기()
+콜꼴, 콜행사꼴, 콜부정꼴 = _문턱["콜꼴"], _문턱["콜행사꼴"], _문턱["콜부정꼴"]
 콜문장최대 = 3            # 첨부 하나에서 적는 콜 문장 수
 콜문장글자 = 220          # 콜 문장 하나를 적는 길이
 
