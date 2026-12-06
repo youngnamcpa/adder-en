@@ -322,6 +322,24 @@ def _TR(x: str) -> str:
 
 _CURRENT_B: dict = {}
 
+# 잔여기간.py `--경로` choices named in the remaining-period note
+REMAINING_PATH_EN = {"전년동기": "prior-year same-period path", "누계연장": "year-to-date extension path",
+                     "금액": "amount path", "연간": "annual path"}
+
+
+def _repl_remaining_note(m):
+    cols = ", ".join(x.strip() for x in re.split(r"\s*[·,]\s*", m.group(1)))
+    path = m.group(2).strip()
+    return (f"the remaining-period column ({cols}) holds the fiscal-year growth rate converted with `관측.잔여기간` "
+            f"({REMAINING_PATH_EN.get(path) or _TR(path)}" + (f", segment {m.group(3)}" if m.group(3) else "") + "; 잔여기간.py)")
+
+
+def _repl_remaining_note_fixed(m):
+    cols = ", ".join(x.strip() for x in re.split(r"\s*[·,]\s*", m.group(1)))
+    path = m.group(2).strip()
+    return (f"the remaining-period column ({cols}) holds the fiscal-year growth rate converted with `관측.잔여기간` "
+            f"({REMAINING_PATH_EN.get(path) or _TR(path)}" + (f", segment {m.group(3)}" if m.group(3) else "") + ")")
+
 STRUCTURED_REGEXES += [
     # Sheet 14
     (re.compile(r"^가감 %p:\s*(.+)$"), r"Shift (pp): \1"),
@@ -356,10 +374,25 @@ STRUCTURED_REGEXES += [
     (re.compile(r"계산: 67 이자수익 \u2212 이자 순액\(([^()]*), 수익이 양수인 순액\)"),
      lambda m: f"computed: line 67 interest income \u2212 net interest ({m.group(1).replace(' · ', ', ')}, net with income positive)"),
     # 리스판정.py --고치기: the finance lease amounts moved between paired lines, added to the first evidence cell
-    (re.compile(r"\[계산\] 리스판정 --고치기: 금융리스 몫 (빼고|더함) ([A-Z]+ [+-][\d.e+-]+(?: · [A-Z]+ [+-][\d.e+-]+)*)"
+    # The column token is the assumptions column name (FY2024A, 9M26A, 1H26A, FY2027E, 4Q27E) or a sheet letter
+    (re.compile(r"\[계산\] 리스판정 --고치기: 금융리스 몫 (빼고|더함) ((?:[A-Za-z0-9]+ [+-][\d.e+-]+)(?: · [A-Za-z0-9]+ [+-][\d.e+-]+)*)"
                 r"\(원천 조립 리스구분 · (\d+) 행과 맞바꿈\)"),
      lambda m: (f"[Calculated] 리스판정.py --고치기: finance lease amount {'taken out' if m.group(1) == '빼고' else 'added'} "
                 f"({m.group(2).replace(' · ', ', ')}; lease split in the source assembly, swapped with line {m.group(3)})")),
+    # 잔여기간.py `_근거덧`: the note added to the third evidence cell of a growth rate line when the remaining-period column
+    # holds the converted fiscal-year rate. The column names, the path and the segment number vary; the separator before
+    # `잔여기간.py` is an em-dash in the assumptions file and `, ` or `: ` once the kit has dropped the dash
+    (re.compile(r"잔여 기간 열\(([A-Za-z0-9]+(?:\s*[·,]\s*[A-Za-z0-9]+)*)\)은 관측\.잔여기간\(([^(),:\u2014]+?)(?:,\s*구분 (\d+))?"
+                r"(?:\s*\u2014\s*|,\s*|:\s*|\s+-\s+)잔여기간\.py\)으로 환산한 회계연도 전년 대비 율"),
+     lambda m: _repl_remaining_note(m)),
+    # the fixed form the kit writes from integration-42: `(경로 <path>[, 구분 <n>])`, no dash and no tool name. The old form
+    # above stays so that assumptions files written by an older kit still read
+    (re.compile(r"잔여 기간 열\(([A-Za-z0-9]+(?:\s*[·,]\s*[A-Za-z0-9]+)*)\)은 관측\.잔여기간\(경로 ([^(),:\u2014]+?)(?:,\s*구분 (\d+))?\)"
+                r"으로 환산한 회계연도 전년 대비 율"),
+     lambda m: _repl_remaining_note_fixed(m)),
+    # 잔여기간.원래근거머리: the first evidence cell when 잔여기간.py --적기 starts the evidence of a growth rate line
+    (re.compile(r"^\[판단\] 잔여 기간 열(?:\s*\u2014\s*|:\s*|\s+-\s+)관측\.잔여기간$"),
+     "[Judgment] Remaining-period column: `관측.잔여기간`"),
     (re.compile(r"보정: OperatingExpenses\(잔여와 일치\)"), "adjusted: OperatingExpenses (matches the residual)"),
     (re.compile(r"보정: 합산 ([^()]+?)\(잔여와 일치\)"), r"adjusted: sum \1 (matches the residual)"),
     # Sheet 17 column F (동인지도짓기.py): `<assumption path> · A-n(<line label>)`. The label is a kit label (`기타 매출액
@@ -388,9 +421,11 @@ STRUCTURED_REGEXES += [
     (re.compile(r"^\[공시\]\s*손익계산서 매출액\(13번\s*(\d+)\)\s*[·;]\s*(.+)$"),
      r"[Filing] Income statement revenue (sheet 13 line \1); \2"),
     # 회차실행.py 종가채우기: `--종가` without a price file. The date next to it is the valuation date, not a checked trading date
-    (re.compile(r"^\[관측\]\s*평가기준일 종가\s*([\d.,]+)\(시세 파일 대조 없음\(조회처\s*[·;]\s*조회일을 근거 첫 칸에 더한다\)\)\s*[·;]\s*(.+)$"),
-     r"[Observed] Closing price \1 as entered for the valuation date, not matched to a price file, so its trading date "
-     r"is not checked (add the source and the date to the first evidence cell); \2"),
+    # (`[관측]` from an older kit; `[판단]` from integration-42 on, since the value is the one a person entered)
+    (re.compile(r"^\[(관측|판단)\]\s*평가기준일 종가\s*([\d.,]+)\(시세 파일 대조 없음\(조회처\s*[·;]\s*조회일을 근거 첫 칸에 더한다\)\)\s*[·;]\s*(.+)$"),
+     lambda m: (f"[{'Observed' if m.group(1) == '관측' else 'Judgment'}] Closing price {m.group(2)} as entered for the valuation "
+                f"date, not matched to a price file, so its trading date is not checked (add the source and the date to the "
+                f"first evidence cell); {m.group(3)}")),
     # 회차실행.py 종가채우기: the price file has no row for the valuation date, so the close is that of the last trading day before it
     (re.compile(r"^\[관측\]\s*평가기준일 (\d{4}-\d{2}-\d{2}) 앞 마지막 거래일 (\d{4}-\d{2}-\d{2}) 종가\(시세 파일에 평가기준일 행 없음\)\s*"
                 r"([\d.,]+)\((\S+\.(?:csv|json)) (\d{4}-\d{2}-\d{2}) 종가와 같음\)\s*[·;]\s*(.+)$"),
@@ -648,7 +683,7 @@ def _repl_dep_source(m):
     tail = m.group(7).strip()
     tail_en = (" " + _TR(tail)) if tail else ""
     reason = m.group(8).strip()
-    reason_en = _TR(reason)
+    reason_en = _tr_dep_reason(reason)
     return (f"Assumptions source ({m.group(1)} - {m.group(2)}) ÷ (opening ({m.group(3)} + {m.group(4)}) + {m.group(5)} ÷ 2). "
             f"{obs}{tail_en}. {reason_en}")
 
@@ -674,8 +709,60 @@ DEP_SOURCE_REST_RE = re.compile(
     r"((?:\S+ -?[\d.]+%)(?:\s*·\s*\S+ -?[\d.]+%)*)\s*[,.]\s*(156 은 관측 상각률을 넣는다.*)$", re.S)
 
 
+# 동인진단 `_단절글`: the 156 range measured on the pre-acquisition structure. 설계시트 adds it to the sheet 17 source cell
+# as `구조 단절. <text>` (거친바퀴 writes the same head into its notes). The item in brackets is `<FY> 사업결합(…)` or a column
+BREAK_HEAD_RE = re.compile(r"^(.*?)(?:\s*\u2014|,|:)?\s*구조 단절\.\s*(.+)$", re.S)
+BREAK_TEXT_RE = re.compile(
+    r"^범위는 편입 전 구조로 잰 값이다\((.+)\)\.\s*편입 뒤 기초 순장부에 편입 자산이 들어 상각률의 자가 바뀌었다"
+    r"(?:\s*·\s*편입 뒤 ([A-Za-z0-9]+) 연환산 (-?[\d.]+)%)?\.\s*범위 밖이어도 지금 값이 틀렸다는 뜻이 아니다"
+    r"(?:\.\s*다만 (.+?) 은 579 - 78 이 소유 유형자산 상각\(유형자산 주석 종류별 합\)과 거의 같아 분자에 사용권 상각이 빠졌다\.\s*"
+    r"밑에는 사용권\(19\)이 들어 있어 이 범위는 낮게 잡힌다\.\s*리스 주석의 사용권 상각을 분자에 더해 다시 잰다)?\.?$", re.S)
+
+
+def _tr_break_text(text: str):
+    """The structural break note (동인진단 `_단절글`, 거친바퀴 default) in English, or None."""
+    text = text.strip()
+    if re.fullmatch(r"범위가 편입 전 구조로 잰 값이다\.?", text):
+        return "The range was measured on the pre-acquisition structure"
+    m = BREAK_TEXT_RE.match(text)
+    if not m:
+        return None
+    item = m.group(1).strip()
+    item_en = item if re.fullmatch(r"[A-Za-z0-9]+", item) else _tr_acq_item(item)
+    if item_en is None:
+        return None
+    out = (f"The range was measured on the pre-acquisition structure ({item_en}). After the acquisition the opening net book "
+           f"value includes the acquired assets, so the base of the depreciation rate changed")
+    if m.group(2):
+        out += f"; after the acquisition {m.group(2)} annualized {m.group(3)}%"
+    out += ". A value outside the range does not by itself mean the current value is wrong"
+    if m.group(4):
+        cols = ", ".join(x.strip() for x in re.split(r"\s*·\s*", m.group(4)))
+        out += (f". However, for {cols} line 579 - 78 is close to owned PP&E depreciation (the sum by class in the PP&E note), "
+                f"so the numerator leaves out right-of-use depreciation while the base includes right-of-use assets (19); "
+                f"this range is understated. Add right-of-use depreciation from the lease note to the numerator and measure again")
+    return out
+
+
+def _tr_with_break(reason: str, tr):
+    """`<reason>, 구조 단절. <break text>`: the reason through `tr`, the break note through `_tr_break_text`. None if no break."""
+    m = BREAK_HEAD_RE.match(reason)
+    if not m:
+        return None
+    br = _tr_break_text(m.group(2))
+    if br is None:
+        return None
+    head = m.group(1).strip()
+    return (f"{tr(head)}. " if head else "") + f"Structural break. {br}"
+
+
 def _tr_dep_reason(reason: str) -> str:
-    """The reason sentence after a 156 range source. The kit table holds it with an em-dash; the cell may carry `, ` or `: ` instead."""
+    """The reason sentence after a 156 range source. The kit table holds it with an em-dash; the cell may carry `, ` or `: ` instead.
+    A structural break note (`, 구조 단절. …`) after it is translated on its own."""
+    if "구조 단절" in reason:
+        both = _tr_with_break(reason, _tr_dep_reason)
+        if both is not None:
+            return both
     en = _TR(reason)
     if KO_RE.search(en):
         for sep in (", ", ": "):
@@ -712,6 +799,8 @@ def _repl_reverse_why(m):
 
 EARLY_REGEXES = [
     (REVERSE_WHY_RE, _repl_reverse_why),
+    (re.compile(r"^구조 단절\.\s*(.+)$", re.S), lambda m: (lambda en: m.group(0) if en is None else "Structural break. " + en)(
+        _tr_break_text(m.group(1)))),
     (re.compile(r"^(?:유형 몫 상각|579)\(.*156 은 관측 상각률을 넣는다.*$", re.S), lambda m: _tr_dep_source(m.group(0)) or m.group(0)),
     # 13. Source_financials, 공시채움 ⑦ (사이자본거래): `[공시] 배당 지급 현금: SEC <acc> · 사이자본거래.py · 공시채움.py`
     (re.compile(r"^\[공시\]\s*(.+?)\s*(?:—|:|,)\s*((?:SEC|DART) \S+(?:\s*·\s*(?:SEC|DART) \S+)*)\s*·\s*(\S+\.py)\s*·\s*(\S+\.py)$"),
@@ -865,6 +954,62 @@ _F_PAYABLE = [
     _O(_L(": 선언 총액을 못 세워 견주지 못했다", ": the declared total could not be set, so it was not compared")),
     _O(_L(": 선언 총액 ", ": below the declared total "), _V(_NUM), _L(" 보다 작다", "")),
 ]
+# 사이자본거래.가정자리 · _딴행글: account classes (noa.계정분류) named in the placement sentences
+_ACCT_BLANK = {"비어 있음": "blank", "비어 있음, 9번 운전자본이 읽는다": "blank, read by sheet 9 working capital",
+               "비어 있음, 스캐폴드 기본": "blank, scaffold default"}
+_ASM_ROW = r"13번 \d+ 기준일 열\([^()]+\) (?:빈칸|-?\d[\d,]*(?:\.\d+)?)\(계정 분류 [^()]*\)"
+# the evidence cell keeps the first 300 characters of the reasons (공시채움 사이채움), so the last item may be cut
+_OTHER_ROW = r"\d+(?:\([^()]*\)?)?"
+
+
+def _acct_class_en(x: str, cut: bool = False) -> str:
+    x = x.strip()
+    if x in _ACCT_BLANK:
+        return _ACCT_BLANK[x]
+    if cut:
+        # a class name cut at the 300-character limit: the English of the shortest known name it starts
+        known = sorted([k for k in _ACCT_BLANK if k.startswith(x)], key=len)
+        if known:
+            return _ACCT_BLANK[known[0]]
+    t = _TR(x)
+    return t[:1].lower() + t[1:] if t != x else t
+
+
+def _tr_asm_rows(s: str) -> str:
+    """`13번 42 기준일 열(FY2026A) 718,200,000(계정 분류 부채성차감) · …` in English."""
+    out = []
+    for p in s.split(" · "):
+        m = re.fullmatch(r"13번 (\d+) 기준일 열\(([^()]+)\) (\S+)\(계정 분류 (.*?)(: 브리지에서 빼지 않는 분류)?\)", p)
+        if not m:
+            return s
+        out.append(f"line {m.group(1)} valuation-date column ({m.group(2)}) {'blank' if m.group(3) == '빈칸' else m.group(3)} "
+                   f"(account class {_acct_class_en(m.group(4))}" + (", a class the bridge does not deduct" if m.group(5) else "") + ")")
+    return " and ".join(out)
+
+
+def _tr_other_rows(s: str) -> str:
+    """`35(계정 분류 비어 있음, 9번 운전자본이 읽는다) · 43` in English."""
+    out = []
+    for p in s.rstrip(" ·").split(" · "):
+        m = re.fullmatch(r"(\d+)(?:\((.*?)(\))?)?", p)
+        if not m:
+            return s
+        inner, closed = m.group(2), bool(m.group(3))
+        if inner is None:
+            out.append(m.group(1))
+        elif inner.startswith("계정 분류 "):
+            out.append(f"{m.group(1)} (account class {_acct_class_en(inner[6:], not closed)}" + (")" if closed else ""))
+        elif "계정 분류 ".startswith(inner) or not inner:
+            out.append(f"{m.group(1)} (account class")
+        else:
+            return s
+    return ", ".join(out)
+
+
+_OTHER_ROWS = _O(_L(". 원천근거에 미지급배당 말이 있는 다른 행: ", ". Other lines whose source evidence mentions dividends payable: "),
+                 _V(_OTHER_ROW + r"(?: · " + _OTHER_ROW + r")*(?: (?:· ?)?$)?", lambda x: _tr_other_rows(x)))
+
+
 # 사이자본거래.미지급배당자리: which sheet 13 line carries the F dividends payable (only lines 42 and 52 leave the bridge)
 def _div_place(cap: bool):
     """The placement sentence options; `cap` starts each English sentence with a capital (after a full stop)."""
@@ -890,6 +1035,30 @@ _DIV_PLACE = [
           "the bridge")),
     _O(_L("미지급배당이 13번 브리지 차감 행에 따로 실렸는지 보지 못했다",
           "it was not checked whether the dividends payable are carried separately on a sheet 13 bridge deduction line")),
+    # the source assembly carries the tag on a bridge deduction line
+    _O(_L("미지급배당이 13번 ", "the dividends payable sit separately on sheet 13 line "), _V(r"\d+"),
+       _L(" 에 따로 실렸다(문턱 미지급배당차감행)", " (a bridge deduction line in `사이자본거래문턱.미지급배당차감행`)")),
+    # 사이자본거래.가정자리: a person moved the F dividends payable to a deduction line (42, 52) in the assumptions file
+    _O(_L("가정 ", "the assumptions file shows the dividends payable moved to sheet 13 "),
+       _V(_ASM_ROW + r"(?: · " + _ASM_ROW + r")*", lambda x: _tr_asm_rows(x)),
+       _L(" 에 미지급배당을 옮긴 흔적(원천근거 · 원천 조립)이 있다", " (a trace in the source evidence or the source assembly)"),
+       _O(_L(". 브리지에서 빠지는 몫 ", ". The amount deducted in the bridge, "), _V(_NUM),
+          _L(" 이 F 미지급배당과 맞는다(사람이 옮긴 자리)", ", matches the dividends payable at F (placed by a person)")),
+       _O(_L(". 그러나 브리지에서 빠지는 몫 ", ". However, the amount deducted in the bridge, "), _V(_NUM),
+          _L(" 이 F 미지급배당 ", ", differs from the dividends payable at F, "), _V(_NUM), _L(" 와 ", ", by "), _V(_NUM),
+          _L(" 차이 난다(", " ("),
+          _O(_L("모자란 몫이 운전자본 행에 남으면 그만큼은 어디서도 빠지지 않는다",
+                "a shortfall left on a working capital line is not deducted anywhere")),
+          _O(_L("차감 행에 미지급배당 밖의 몫이 섞였는지 본다",
+                "check whether the deduction line holds amounts other than the dividends payable")),
+          _L(")", ")"), _OTHER_ROWS,
+          _L(". 차감 행의 값 · 계정 분류를 고치거나 남은 몫의 지급 현금을 133 에 적는 것은 사람이 정한다",
+             ". A person decides whether to correct the value or the account class of the deduction line, or to enter the cash "
+             "paid for the remaining amount on line 133"))),
+    # 사이자본거래._자리붙임: the assumptions file was read and shows no trace on the deduction lines
+    _O(_L(". 가정 13번 ", ". The source evidence of sheet 13 lines "), _V(r"\d+(?: · \d+)*", lambda x: x.replace(" · ", ", ")),
+       _L(" 원천근거에도 미지급배당을 옮긴 흔적이 없다", " in the assumptions file shows no trace of moved dividends payable either")),
+    _OTHER_ROWS,
 ]
 # the head of a dividend verdict (사이자본거래._T판정 머리)
 _DIV_HEAD = [
@@ -931,8 +1100,19 @@ CAPTX_REASONS = [
      _L(" 번, 끝 ", ", last "), _V(_DATE),
      _L(")이 있는데 (F, T] 배당 선언을 8-K · 정기보고서에서 찾지 못했다(보도자료로만 낼 수 있다). ",
         ") but no (F, T] dividend declaration was found in 8-Ks or periodic reports (it may be announced by press release only). "),
-     _L("사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다. ",
-        "Enter the declaration, record and payment dates and the total from the company announcement. "),
+     _L("사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다.",
+        "Enter the declaration, record and payment dates and the total from the company announcement."),
+     _O(_L(" F 미지급배당 ", " The dividends payable at F, "), _V(_NUM), _L("(", " ("), _V(_TAG), _L(" · ", ", "), _V(_DATE),
+        _L(")은 F 앞에 선언한 몫이다. ", "), were declared before F. "), *_div_place(True),
+        _O(_L(": 브리지에서 빠지므로 133 에 다시 넣지 않는다(F 뒤 새 선언 몫만 133 에 적는다).",
+              ": they are deducted in the bridge, so they are not entered again on line 133 (only a new declaration after F "
+              "goes on line 133).")),
+        _O(_L(". 그 몫을 13번 브리지 차감 행(", ". Either move that amount to a sheet 13 bridge deduction line ("),
+           _V(r"\d+(?: · \d+)*", lambda x: x.replace(" · ", " or ")),
+           _L(")으로 가르고 133 에 넣지 않거나, 운전자본에 남기면 그 지급 현금을 133 에 더한다(F 뒤 새 선언 몫과 따로, 사람이 정한다).",
+              ") and leave it off line 133, or, if it stays in working capital, add the cash paid to line 133 (apart from any "
+              "new declaration after F; a person decides)."))),
+     _L(" ", " "),
      _L("추정(참고, 값으로 넣지 않음): ", "Estimate (reference only, not entered as a value): "),
      _L("직전 분기 주당 ", "latest quarter "), _V(_NUM), _L(" USD(", " USD per share ("), _V(_TAG), _L(" · ", ", quarter ended "),
      _V(_DATE), _L(" 분기)", ")"),
@@ -1043,9 +1223,11 @@ CAPTX_REASONS = [
     [_L("확인 불가: 결정일(선언일)을 원문에서 못 읽었다(공시일 ", "Unverifiable: the declaration date could not be read from the "
                                                        "original (the filing date "),
      _V(_DATE + r"|\?"), _L(" 는 선언일이 아니다) · ", " is not the declaration date); "), *_F_PAYABLE,
-     _L(". 선언이 F 앞이면 F 미지급배당, F 뒤면 (F, T] 판정이다(사람이 회사 발표로 선언일을 보고 133 을 적는다)",
-        ". If it was declared before F, it is an F dividend payable; if after F, it is judged for (F, T] (enter line 133 after "
-        "checking the declaration date in the company announcement)"),
+     _L(". 선언이 F 앞이면 F 미지급배당", ". If it was declared before F, it is an F dividend payable"),
+     _O(_L("(", " ("), *_DIV_PLACE,
+        _L(": 브리지에서 빠지므로 133 에 넣지 않는다)", ": it is deducted in the bridge, so it is not entered on line 133)")),
+     _L(", F 뒤면 (F, T] 판정이다(사람이 회사 발표로 선언일을 보고 133 을 적는다)",
+        "; if after F, it is judged for (F, T] (enter line 133 after checking the declaration date in the company announcement)"),
      _DIV_TOTAL],
     # a conditional dividend pre-announcement (사이자본거래._증액배당읽기, "contingent upon formal declaration")
     [_L("확인 불가: 조건부 예고다(정식 선언 예정 ", "Unverifiable: a conditional pre-announcement (formal declaration expected "),
@@ -2418,7 +2600,7 @@ AUTHOR_MIN = 4                # shorter assumptions strings (`기준`, `능력`)
 # `sec_원천.py` A2 tag notes (`… (소계 대조)`, `계산: …`, `보정: …`) are tool text even when the author copied them into
 # the assumptions file: the export translates them, and if it cannot they count as Korean
 TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+|\(소계 대조\)|계산: (?:CommonStock|매출 \u2212|자산총계|주식 클래스별|dei:|"
-                          r"\*\*가중평균|67 이자수익)|보정: (?:OperatingExpenses|합산 )|리스판정 --고치기: 금융리스 몫")
+                          r"\*\*가중평균|67 이자수익)|보정: (?:OperatingExpenses|합산 )|관측\.잔여기간\(경로 |리스판정 --고치기: 금융리스 몫")
 QUOTE_RE = re.compile(r'"[^"]*"|「[^」]*」|『[^』]*』')
 
 
@@ -2430,6 +2612,7 @@ def _kit_vocabulary(B: dict) -> list:
     for pair in list(B.get("suffix_rules") or []) + list(B.get("prefix_rules") or []):
         out.append(pair[0])
     out += [k for k, _ in DYNAMIC_SUBS] + list(NODE_KEY_MAP) + list(VAR_CODE_MAP)
+    out += list(REMAINING_PATH_EN)        # 잔여기간.py path names also sit in the assumptions file (관측.잔여기간.경로)
     return out
 
 
@@ -2761,7 +2944,7 @@ def _dv_message(val: str, T: "Translator") -> str:
 
 # ── 0. Summary after translation ────────────────────────────────────────────
 # 회차실행.py 종가채우기 wrote the closing price from `--종가` without a price file to match: its date is the valuation date
-UNMATCHED_CLOSE_RE = re.compile(r"^\[관측\]\s*평가기준일 종가\s*[\d.,]+\(시세 파일 대조 없음")
+UNMATCHED_CLOSE_RE = re.compile(r"^\[(?:관측|판단)\]\s*평가기준일 종가\s*[\d.,]+\(시세 파일 대조 없음")
 SUMMARY_CLOSE_DATE_RE = re.compile(r"The closing price on ((?:January|February|March|April|May|June|July|August|September|October|"
                                    r"November|December) \d{1,2}, \d{4}), ")
 # 요약글.py writes `the assumption on line A-30` when it has no English name for a driver (이름대체 · 이름대체여럿)
