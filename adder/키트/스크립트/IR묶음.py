@@ -52,6 +52,17 @@ sys.path.insert(0, 여기)
 웹받기최대 = 3               # IR 페이지 하나에서 받는 PDF 수 상한
 안쓰는곳 = ("naver.com", "naver.net", "yahoo.com", "dart.fss.or.kr", "consensus.hankyung.com", "nasdaq.com")   # 키트가 쓰지 않는 곳(리포트출처.md 「쓰지 않는 곳」 · 공통 규칙)
 질의표지 = (r"\bOperator\b", r"question[- ]and[- ]answer", r"\bQ&A\b", r"\bAnalyst\b", r"질의응답", r"애널리스트", r"질문")
+# 미국시험 9회 새 결함 4(McDonald's · Coca-Cola): `해당없음`(콜 없음)이 받아 둔 보도자료의 콜 문장과 맞대지 않아 「콜 없음」 거짓 기록이 남았다.
+#   콜 문장 = 콜 낱말(콜꼴)과 행사 낱말(콜행사꼴)이 한 문장에 있고 부정(콜부정꼴)이 없는 문장. 「future investor conferences and earnings calls」 같은
+#   안내 글은 행사 낱말이 없어 세지 않는다
+콜꼴 = r"(?i)\b(?:conference\s+call|earnings\s+call|investor\s+call|analyst\s+call|web\s?cast)\b|컨퍼런스\s?콜|콘퍼런스\s?콜|웹캐스트|실적\s?발표회|기업\s?설명회"
+콜행사꼴 = (r"(?i)\b(?:host(?:s|ed|ing)?|hold(?:s|ing)?|held|broadcast(?:s|ing)?|live|listen|dial[\s-]?in|join|replay|today|tomorrow|"
+         r"a\.m\.|p\.m\.|ET|CT|PT|EST|EDT|CST|CDT)\b|개최|진행|예정|일시|시간")
+콜부정꼴 = (r"(?i)\b(?:no|not|n't|without|neither|nor)\b[^.]{0,40}?(?:conference\s+call|earnings\s+call|call|web\s?cast)|"
+         r"\b(?:call|web\s?cast)(?:\s+\w+){0,2}\s+(?:not|no\s+longer)\b|"
+         r"(?:콜|웹캐스트|발표회|설명회)[^.。]{0,40}?(?:없|않|미개최|아니)")
+콜문장최대 = 3            # 첨부 하나에서 적는 콜 문장 수
+콜문장글자 = 220          # 콜 문장 하나를 적는 길이
 
 
 def _읽기(p):
@@ -100,6 +111,80 @@ def 시장(회차):
     if os.path.exists(os.path.join(raw, "dart_기업개황.json")):
         return "KR"
     return None
+
+
+def 콜문장들(글):
+    """글에서 콜 문장[] 을 낸다(앞에서부터 `콜문장최대` 개, `콜문장글자` 자). 콜 낱말 · 행사 낱말이 한 문장에 있고 부정이 없는 문장."""
+    낸, 문들 = [], []
+    for 문 in re.split(r"(?<=[.!?。])\s+(?=[A-Z\u201c\"(])|\n+", 글 or ""):
+        if 문들 and re.search(r"(?i)\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|inc|corp|co|ltd|no|st|mr|ms|dr|a\.m|p\.m|u\.s)\.$", 문들[-1]):
+            문들[-1] += " " + 문                                    # 「today, Oct. 27」 · 「7:30 a.m. (Central Time)」 에서 끊지 않는다
+        else:
+            문들.append(문)
+    for 문 in 문들:
+        문 = re.sub(r"\s+", " ", 문).strip()
+        if re.search(콜꼴, 문) and re.search(콜행사꼴, 문) and not re.search(콜부정꼴, 문) and 문[:콜문장글자] not in 낸:
+            낸.append(문[:콜문장글자])
+            if len(낸) >= 콜문장최대:
+                break
+    return 낸
+
+
+def _파일글(회차, 파일):
+    """회차 기준 상대 경로 파일의 글(보도자료 첨부는 곁의 `.txt`). 못 읽으면 None."""
+    for q in ([파일 + ".txt", 파일] if not 파일.lower().endswith(".txt") else [파일]):
+        p = os.path.join(회차 or "", q)
+        if os.path.isfile(p):
+            try:
+                with io.open(p, encoding="utf-8", errors="ignore") as f:
+                    s = f.read()
+            except OSError:
+                continue
+            return s if q.lower().endswith(".txt") else _글로(s)
+    return None
+
+
+def 콜근거(판, 회차=None, 분기="이번", 까닭=None):
+    """해당 분기에 콜이 있었다는 근거. 돌려줌 ([{"출처", "문장"}], 맞댄 문서 수). 받아 둔 실적 묶음 첨부(EX-99 · 첨부의 `콜문장`, 없으면 파일 글),
+    같은 8-K 본문(`_raw/사이자본거래원문/US/<접수번호>/` 에 받아 둔 것), 웹자료 곁 글, 그리고 까닭 글 자체(「holds a quarterly earnings call」).
+    네트워크 0. 회차가 None 이면 현재 폴더 기준 상대 경로로 본다."""
+    낸, n = [], 0
+    for c in (판 or {}).get("실적묶음") or []:
+        if c.get("분기") != 분기:
+            continue
+        for a in c.get("첨부") or []:
+            문들 = a.get("콜문장")
+            if 문들 is None and a.get("파일"):
+                글 = _파일글(회차, a["파일"])
+                문들 = 콜문장들(글) if 글 is not None else None
+            if 문들 is None:
+                continue
+            n += 1
+            낸 += [{"출처": os.path.basename(a.get("파일") or ""), "문장": x} for x in 문들]
+        acc = c.get("accession")
+        d = os.path.join(회차 or "", "_raw", "사이자본거래원문", "US", acc) if acc else None
+        if d and os.path.isdir(d):
+            for f in sorted(os.listdir(d)):
+                if not re.search(r"(?i)\.html?$", f) or any(os.path.basename(a.get("파일") or "").endswith(f) for a in c.get("첨부") or []):
+                    continue
+                글 = _파일글(d, f)
+                if 글 is None:
+                    continue
+                n += 1
+                낸 += [{"출처": "8-K %s %s" % (acc, f), "문장": x} for x in 콜문장들(글)]
+    for w in (판 or {}).get("웹자료") or []:
+        if w.get("분기") == 분기 and w.get("파일") and not w.get("분기어긋남"):
+            글 = _파일글(회차, w["파일"] + ".txt") if not w["파일"].lower().endswith(".txt") else _파일글(회차, w["파일"])
+            if 글 is not None:
+                n += 1
+                낸 += [{"출처": os.path.basename(w["파일"]), "문장": x} for x in 콜문장들(글)]
+    if 까닭:
+        낸 += [{"출처": "까닭 글", "문장": x} for x in 콜문장들(까닭)]
+    return 낸, n
+
+
+def _근거글(근거, k=2):
+    return " / ".join("%s 「%s」" % (x["출처"], x["문장"]) for x in 근거[:k])
 
 
 def 전사판정(글):
@@ -221,7 +306,7 @@ def 미국받기(회차, F, T, 판):
                 f.write(글)
             웹캐스트 = sorted(set(re.findall(r"https?://(?:ir|investor|investors)\.[A-Za-z0-9.\-/]+", 글)))[:3]
             칸["첨부"].append({"파일": os.path.relpath(저장, 회차).replace("\\", "/"), "종류": _종류(n, 글, 형식.get(n)), "글자수": len(글),
-                             "해시": _해시(r2.content), "웹캐스트": 웹캐스트, "형식": 형식.get(n)})
+                             "해시": _해시(r2.content), "웹캐스트": 웹캐스트, "형식": 형식.get(n), "콜문장": 콜문장들(글)})
         판["실적묶음"].append(칸)
 
 
@@ -611,13 +696,28 @@ def 전사측정넣기(가정경로, 출처, 글자수, 화자수, 질의응답,
     return 칸
 
 
-def 해당없음(가정경로, 까닭, 분기="이번"):
-    _, p = 자리(가정경로)
+def 해당없음(가정경로, 까닭, 분기="이번", 콜있음=False):
+    """콜 전사 해당없음. 받아 둔 보도자료 · 8-K 본문 · 까닭 글에 콜 문장(`콜근거`)이 있으면 「콜 없음」 으로 받지 않는다(미국시험 9회 새 결함 4).
+    콜이 있었는데 전사를 받을 길이 없으면 `콜있음` 으로 적는다: 상태는 해당없음이되 「콜 있음 · 전사 못 읽음」 표지(콜있음 · 콜근거)가 남고
+    `점검` 이 경보를 세운다(검토의견 R-190). 돌려줌 기록 칸."""
+    회차, p = 자리(가정경로)
     판 = _읽기(p) or 받기(가정경로)
     if len((까닭 or "").strip()) < 10:
         raise SystemExit("까닭은 10자 이상 — 무엇을 확인했고 왜 콜이 없나(회사 IR 일정 · 공시)")
-    판["콜전사"] = [c for c in 판.get("콜전사") or [] if c.get("분기") != 분기] + [{"분기": 분기, "상태": "해당없음", "까닭": 까닭.strip()}]
+    근거, n = 콜근거(판, 회차, 분기, 까닭)
+    if 근거 and not 콜있음:
+        raise SystemExit("해당없음(콜 없음)을 적지 않았다: %s 분기에 콜이 있었다는 문장이 있다. %s. 전사를 받아 `IR묶음.py 전사` 로 넣는다. "
+                         "전사를 받을 길이 없으면 `해당없음 --콜있음 --까닭 \"<왜 못 읽었나>\"` 로 적는다(「콜 있음 · 전사 못 읽음」 으로 남고 점검 경보, "
+                         "검토의견 R-190)\nNot recorded as no call: a filed document or the reason text shows the %s quarter had a call (%s). Record the full transcript with "
+                         "`IR묶음.py 전사`, or if it cannot be obtained run `해당없음 --콜있음 --까닭 \"<why it was not read>\"` (recorded as call held, "
+                         "transcript not read; the check raises a warning)"
+                         % (분기, _근거글(근거), "current" if 분기 == "이번" else "previous", " / ".join("%s: %s" % (x["출처"], x["문장"]) for x in 근거[:2])))
+    칸 = {"분기": 분기, "상태": "해당없음", "까닭": 까닭.strip(), "맞댄문서": n}
+    if 콜있음 or 근거:
+        칸.update(콜있음=True, 콜근거=근거[:콜문장최대])
+    판["콜전사"] = [c for c in 판.get("콜전사") or [] if c.get("분기") != 분기] + [칸]
     _쓰기(p, 판)
+    return 칸
 
 
 def 읽음(가정경로, 누가, 메모):
@@ -642,8 +742,9 @@ def 행사없음확인(판):
     return c.get("상태") == "해당없음" and len(("%s" % (c.get("까닭") or "")).strip()) >= 10
 
 
-def 점검(판):
+def 점검(판, 회차=None):
     """→ (오류 목록, 경보 목록). 자체검사 63 · 회차실행이 같은 함수를 쓴다."""
+    # 회차(없으면 현재 폴더)는 해당없음을 받아 둔 보도자료 · 8-K 본문과 맞댈 때만 쓴다(미국시험 9회 새 결함 4)
     오류, 경보 = [], []
     if not 판:
         return ["최신 실적 IR 묶음을 받지 않았다 — `python 스크립트/IR묶음.py 받기 --가정 <가정>`"], []
@@ -666,6 +767,21 @@ def 점검(판):
         오류.append("이번 분기 컨퍼런스콜 전사가 없다 — 전문을 받아 `IR묶음.py 전사` 로 넣거나, 콜이 없으면 `해당없음 --까닭`")
     elif c.get("상태") == "요약":
         오류.append("이번 분기 콜 전사가 전문이 아니다(%s) — 요약 · 발췌는 「봤다」가 아니다" % (c.get("까닭") or "판정 요약"))
+    for 분 in ("이번", "직전"):
+        x = 콜.get(분)
+        if not x or x.get("상태") != "해당없음":
+            continue
+        if x.get("콜있음"):
+            경보.append("%s 분기 콜이 있었는데 전사를 읽지 않았다(해당없음 · 콜 있음: %s). 「콜 없음」 이 아니다. 가정 · Letter 에 콜 전사를 읽지 않았다고 "
+                        "적는다(transcript not read). The %s quarter had an earnings call but the transcript was not read"
+                        % (분, _근거글(x.get("콜근거") or []) or x.get("까닭") or "", "current" if 분 == "이번" else "previous"))
+            continue
+        근거, _n = 콜근거(판, 회차, 분, x.get("까닭"))
+        if 근거:
+            (오류 if 분 == "이번" else 경보).append(
+                "%s 분기 콜 전사를 해당없음(콜 없음)으로 적었는데 콜 문장이 있다: %s. 「콜 없음」 기록이 원문과 맞지 않는다. 전사를 넣거나 "
+                "`IR묶음.py 해당없음 --콜있음 --까닭 …` 으로 다시 적는다. The %s quarter is recorded as no call, but a filed document or the reason text shows a call"
+                % (분, _근거글(근거), "current" if 분 == "이번" else "previous"))
     if "직전" not in 콜:
         경보.append("직전 분기 콜 전사가 없다 — 두 회 사이에 회사가 고쳐 말한 칸(가이던스 표현 · 투자 계획)을 대 보려면 직전도 넣는다")
     elif 콜["직전"].get("상태") == "요약":
@@ -691,6 +807,7 @@ def main(argv=None):
     ap.add_argument("--글자수", type=int, help="전사 — 브라우저 열람 측정: 공백 뺀 글자 수(사본 없이 넣을 때)")
     ap.add_argument("--화자수", type=int, default=0)
     ap.add_argument("--질의응답", choices=["예", "아니오"], default="아니오")
+    ap.add_argument("--콜있음", action="store_true", help="해당없음: 콜은 있었는데 전사를 받을 길이 없다(「콜 없음」 이 아니라 「전사 못 읽음」 으로 적는다)")
     a = ap.parse_args(argv)
     if a.명령 == "받기":
         판 = 받기(a.가정)
@@ -719,8 +836,8 @@ def main(argv=None):
     if a.명령 == "해당없음":
         if len(("%s" % (a.까닭 or "")).strip()) < 10:
             ap.error("해당없음: --까닭 이 필요하다(10자 이상 · 무엇을 봤나: IR 일정 화면 · 기업설명회 공시 목록 · 기간). 예: 해당없음 --가정 가정.json --까닭 \"…\" [--분기 이번|직전]")
-        해당없음(a.가정, a.까닭, a.분기)
-        print("콜 전사 %s — 해당없음 적음" % a.분기)
+        칸 = 해당없음(a.가정, a.까닭, a.분기, a.콜있음)
+        print("콜 전사 %s \u2014 해당없음 적음%s" % (a.분기, " · 콜 있음(전사 못 읽음), 점검이 경보를 세운다" if 칸.get("콜있음") else ""))
         return 0
     if a.명령 == "읽음":
         if not a.누가 or len(a.메모.strip()) < 10:
@@ -728,8 +845,8 @@ def main(argv=None):
         읽음(a.가정, a.누가, a.메모)
         print("읽음 — %s" % a.누가)
         return 0
-    _, p = 자리(a.가정)
-    오류, 경보 = 점검(_읽기(p))
+    회차, p = 자리(a.가정)
+    오류, 경보 = 점검(_읽기(p), 회차)
     for x in 오류:
         print("오류 — " + x)
     for x in 경보:

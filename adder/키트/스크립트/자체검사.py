@@ -2445,6 +2445,11 @@ def _세율까닭(근글, 갈래):
         # 까닭 낱말을 지우고 남는 글자가 세율까닭최소글자보다 적으면(「유효세율」 · 「국가별」 낱말 하나) 까닭이 아니다. 근거 칸 목록을 받으면
         # 까닭 낱말이 든 칸 안에서 센다(다른 칸의 출처 · 날짜 글자로 낱말 하나만 적은 칸이 닫히지 않게)
         칸들 = ["%s" % x for x in 근글 if x] if isinstance(근글, (list, tuple)) else ["%s" % (근글 or "")]
+        # 고침 44회 P30-1. 근거 [출처, 기준일, 확인상태, 비고] 의 셋째 칸이 상태 낱말 하나(판단값 세율까닭상태칸: 추정 따위)면 까닭 칸이 아니다.
+        # 부정 묶음(세율까닭미결부정꼴: 추정치 아님 · not an estimate)은 미결이 아니므로 지운 뒤 읽는다
+        if isinstance(근글, (list, tuple)) and len(근글) >= 3 and _세re.sub(r"[\s\[\]()]+", "", "%s" % (근글[2] or "")).lower() in _문턱("세율까닭상태칸"):
+            칸들 = ["%s" % x for i_, x in enumerate(근글) if x and i_ != 2]
+        칸들 = [_세re.sub(_문턱("세율까닭미결부정꼴"), " ", x, flags=_세re.I) for x in 칸들]
         글 = " ".join(칸들)
         대 = list(_세re.finditer(_문턱("세율까닭대조꼴"), 글))
         if 대:
@@ -2455,8 +2460,9 @@ def _세율까닭(근글, 갈래):
         칸들 = [_세re.sub(_문턱("세율까닭사유머리"), " ", x) for x in 칸들]
 
         def 부정(w_):
-            if _세re.fullmatch(r"[\x00-\x7f]+", w_):
-                return _세re.search(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % r"\s+".join(_세re.escape(x) for x in w_.split()), 글, _세re.I) is not None
+            if _세re.fullmatch(r"[\x00-\x7f]+", w_):                  # 낱말 경계는 낱말 글자 끝에만 둔다(「rate?」 의 「?」 도 잡는다, P30-1)
+                return _세re.search("%s%s%s" % ("(?<![A-Za-z0-9])" if w_[0].isalnum() else "", r"\s+".join(_세re.escape(x) for x in w_.split()),
+                                                "(?![A-Za-z0-9])" if w_[-1].isalnum() else ""), 글, _세re.I) is not None
             return _세re.sub(r"[\s:：]+", "", w_) in _세re.sub(r"[\s:：]+", "", 글)
         if any(부정(w_) for w_ in _문턱("세율까닭부정마디") or []):
             return False
@@ -2466,6 +2472,7 @@ def _세율까닭(근글, 갈래):
             # 사유 머리 · 대조 뒤 절이 아니면 일반말(판단값 세율까닭일반말: 세율)도 까닭 낱말처럼 지운다(「국가별 세율」 은 까닭 낱말만으로 된 글)
             for w_ in sorted((낱.get(갈래) or []) + ([] if 머리_ else (_문턱("세율까닭일반말") or [])), key=len, reverse=True):
                 x = _세re.sub(_세re.escape(w_), " ", x, flags=_세re.I)
+            x = _세re.sub(r"[ᄀ-ᇿ㄰-㆏]+", " ", x)          # 한글 자모(ㄱ · ㅏ)는 낱말이 아니다(P30-1)
             return sum(len(w_) for w_ in _세re.findall(r"(?i)(?<![^\W_])\d{1,2}-[a-z]{1,2}(?![^\W_])|[^\W\d_]+", x)   # 「10-K」 · 「20-F」 문서 이름은 낱말
                        if "-" in w_ or len(w_) >= (_문턱("세율까닭최소토막")["로마자"] if _세re.fullmatch(r"[\x00-\x7f]+", w_) else _문턱("세율까닭최소토막")["한글"]))
         return any(any(있나(w_, x) for w_ in 낱.get(갈래) or []) and 남글자(x, 머리) >= _문턱("세율까닭최소글자") for x in 칸들)
@@ -5276,9 +5283,28 @@ def 가치브리지검사(가정, 라벨):
     _조정 = [_수(_판(가정).S(n, "기준")) for n in (214, 215, 216)]
     _지분 = (((가정.get("구조") or {}).get("가치조정") or {}).get("지분") or []) or (가정.get("지분경로") or [])
     _지몫 = _지분성격몫(R들.get("기준") or {}) if R들.get("기준") else {"몫": None, "지분": 0, "금융": 0}
+    # 미국시험 8회 결함 8 · 9회 처리 8(KO): 금융 합은 11번 고정 줄 장부라 소비처를 다른 갈래(명시적 제외 따위)로 둔 줄도 들었다. 그 줄은 비영업자산이
+    #   아니므로 이 목록 글에서 빼고 따로 적는다(엔진 값 · 몫은 그대로)
+    _금융뺌 = []
+    try:
+        from 엔진 import noa as _noa                          # noqa: PLC0415
+        _비 = ((R들.get("기준") or {}).get("NOA") or {}).get("비영업") or {}
+        for _원, _줄 in sorted(_noa.분류고정["비영업자산"].items()):
+            _L = _noa.계정분류(가정, _원)
+            if _줄 in _noa.금융성격줄 and _L and not _L.startswith("비영업자산"):
+                _d = _수(((_비.get(_줄, _비.get("%s" % _줄)) or {}) if isinstance(_비.get(_줄, _비.get("%s" % _줄)), dict) else {}).get("D")) or 0.0
+                if _d:
+                    _금융뺌.append((_원, _L, _d))
+    except Exception:                                           # noqa: BLE001
+        _금융뺌 = []
+    if _금융뺌:
+        _지몫 = dict(_지몫, 금융=(_지몫.get("금융") or 0.0) - sum(d for _r, _l, d in _금융뺌))
     if _지몫.get("금융"):
         목록.append("  금융상품 성격 비영업자산(FVOCI · FVPL · 기타금융자산 · 장기금융상품) 장부 %s — 현금성에 가까운 비영업으로 시가 ≈ 장부로 본다"
                     "(교차 보유 몫 · R-165 에서 뺐다 — S10R1-N5)" % _금액(_지몫["금융"]))
+    if _금융뺌:
+        목록.append("  금융상품 성격 줄 가운데 소비처가 비영업자산이 아닌 줄은 금융상품 성격 장부에 넣지 않았다: %s"
+                    % " · ".join("13번 %d %s(%s)" % (r, _금액(d), l) for r, l, d in _금융뺌))
     if _지몫.get("지분") and _지몫.get("몫") is None:
         목록.append("  지분 성격 장부 %s — 영업가치(기준 %s)가 0 이하라 교차 보유 몫을 내지 않는다(분모 = 영업가치 + 비영업 — S10R1-N5)"
                     % (_금액(_지몫["지분"]), _금액(_지몫.get("영업가치"))))
@@ -5645,6 +5671,60 @@ def _기타조정부호(가정, 경보, 목록):
         목록.append("  218(기타 조정): %s (더하면 +, 빼면 -)" % " · ".join("%s %s" % (시, _금액(v or 0, 가정)) for 시, v in 값.items()))
 
 
+def _우선주자릿수(가정, v98, 배, 경보):
+    """⑳-⑥(미국시험 9회 새 1, PG). 근거 글이 없어도 98 값이 주식수처럼 보이면 경보. 판단값 자체검사문턱.json 우선주주식수띠.
+    · 원천 우선주 금액(A2 `_raw/원천_조립.json` 우선주, 기준일 열 장부 ÷ 환산배율)의 「원천배」 배 이상
+    · 발행주식수 95 와 같은 자릿수(98 ÷ 95 가 「95비」 띠 안)이면서 보통주 시가총액의 「시총배」 배 이상(시가총액을 못 내면 자산총계 33 이상)
+    값은 고치지 않는다. 글은 한국어 · 영어를 나란히 적는 고정 꼴이다(영문판 사용자도 같은 줄을 읽는다)"""
+    try:
+        띠 = _문턱("우선주주식수띠") or {}
+    except Exception:                                           # noqa: BLE001
+        return
+    까닭 = []
+    try:
+        조 = (_원천조립() or {}).get("우선주") or {}
+        p = _수(조.get("기준일값"))
+        원천배 = _수(띠.get("원천배"))
+        if p and p > 0 and 원천배 and v98 >= p / 배 * 원천배:
+            까닭.append("원천 우선주 장부 %s 의 %s배 / %s times the filed preferred carrying amount (%s)"
+                        % (_금액(p / 배, 가정), "{:,.0f}".format(v98 / (p / 배)), "{:,.0f}".format(v98 / (p / 배)), 조.get("태그") or "A2"))
+    except Exception:                                           # noqa: BLE001
+        pass
+    try:
+        s95 = _수(_원천값(가정, 95))
+        비 = 띠.get("95비") or []
+        if s95 and s95 > 0 and len(비) == 2 and 비[0] <= v98 / s95 <= 비[1]:
+            시총 = None
+            try:
+                시총 = _수(importlib.import_module("엔진.wacc")._시가총액(가정))
+            except Exception:                                   # noqa: BLE001
+                시총 = None
+            자산 = _수(_원천값(가정, 33))
+            시총배 = _수(띠.get("시총배")) or 0.0
+            if (시총 and 시총 > 0 and v98 >= 시총 * 시총배) or (not 시총 and 자산 and v98 >= 자산):
+                까닭.append("발행주식수 95 %s 의 %.2f%% 로 같은 자릿수 / same scale as shares issued (line 95)%s"
+                            % ("{:,.0f}".format(s95), v98 / s95 * 100,
+                               (" · 보통주 시가총액 %s 의 %.1f배 / %.1f times common market cap" % (_금액(시총, 가정), v98 / 시총, v98 / 시총)) if 시총
+                               else " · 자산총계 33 이상 / above total assets (line 33)"))
+    except Exception:                                           # noqa: BLE001
+        pass
+    if 까닭:
+        경보.append("  **원천 98(우선주)이 금액이 아니라 주식수로 보입니다 / Line 98 (preferred stock) looks like a share count, not an amount**: 98 %s: %s.\n"
+                    "    엔진은 98 을 워크북 금액 단위의 금액으로 브리지에서 뺍니다 / The engine deducts line 98 as money in workbook units.\n"
+                    "    우선주 금액을 적고 `구조.가치조정.우선주` 를 고릅니다 / Enter the preferred amount and choose `구조.가치조정.우선주` (S7-04)"
+                    % (_금액(v98, 가정), " · ".join(까닭)))
+
+
+def _우선주말(글):
+    """근거 글이 우선주를 말하나(판단값 자체검사문턱.json 우선주낱말, 대소문자 무시). 미국시험 9회 새 3: 영어 근거의 「preferred」 를 못 읽었다."""
+    try:
+        낱 = _문턱("우선주낱말") or []
+    except Exception:                                           # noqa: BLE001
+        낱 = ["우선주", "RCPS"]
+    g = ("%s" % (글 or "")).lower()
+    return any(isinstance(w, str) and w and w.lower() in g for w in 낱)
+
+
 def _우선주대조(가정, 오류, 경보, 목록):
     """⑳-⑥(S7-04) — 원천 98(우선주)은 **금액**(워크북 금액 단위) 칸이다. 엔진은 브리지에서 빼고(2번 62), 주식수 칸(95 · 96 · 99)과 다르다.
     갈래 `구조.가치조정.우선주` — 없음(98 = 0) · 시가차감(98 = 우선주 시가) · 부채성(D 에 넣고 98 = 0) · 지분동등(98 = 0 · 보통주 환산 수를 956 에).
@@ -5667,12 +5747,31 @@ def _우선주대조(가정, 오류, 경보, 목록):
     배 = _수((가정.get("메타") or {}).get("환산배율")) or 1.0
     글 = _근거글(가정, "원천근거", 98)
     if v98:
-        주식수글 = _re.search(r"주식의\s*총수|주식\s*수|발행\s*주식|[0-9,]+\s*주(?![가-힣])", 글)
-        if 주식수글 or (수 and abs(v98 - 수) < 0.5):
+        # 미국시험 9회 새 1(PG): 영어 근거(「66.6 million preferred shares … entered in shares」)는 한국어 꼴로 못 잡았다. 꼴은 판단값(자체검사문턱.json 우선주주식수낱말)
+        try:
+            낱 = _문턱("우선주주식수낱말") or {}
+        except Exception:                                       # noqa: BLE001
+            낱 = {}
+        주식수글 = None
+        for 꼴 in 낱.get("한국어") or [r"주식의\s*총수|주식\s*수|발행\s*주식|[0-9,]+\s*주(?![가-힣])"]:
+            주식수글 = 주식수글 or _re.search(꼴, 글)
+        영어 = None
+        if not 주식수글 and not any(_re.search(꼴, 글) for 꼴 in 낱.get("영어제외") or []):
+            for 꼴 in 낱.get("영어") or []:
+                영어 = 영어 or _re.search(꼴, 글)
+        if 영어:
+            오류.append("  **원천 98(우선주)이 금액 칸인데 주식수를 적은 것으로 보입니다 / Line 98 (preferred stock) is an amount, but its source note reads as a share count** "
+                        "(근거 / note 「%s」): 98 %s.\n"
+                        "    엔진은 98 을 워크북 금액 단위의 금액으로 브리지에서 뺍니다 / The engine deducts line 98 as money in workbook units.\n"
+                        "    우선주 금액을 적고 `구조.가치조정.우선주` 를 고릅니다 / Enter the preferred amount and choose `구조.가치조정.우선주` (S7-04)"
+                        % (영어.group(0), _금액(v98, 가정)))
+        elif 주식수글 or (수 and abs(v98 - 수) < 0.5):
             오류.append("  **원천 98(우선주)이 금액 칸인데 주식수를 적은 것으로 보입니다(%s)** — 엔진은 98 을 금액(워크북 금액 단위)으로 브리지에서 뺍니다.\n"
                         "    주식수를 적으면 그 수만큼 금액이 빠집니다(%s). 우선주 수 · 종가는 `관측.우선주` 에, 98 에는 갈래(`구조.가치조정.우선주`)에 맞는\n"
                         "    금액(시가차감 = 우선주 수 × 우선주 종가 ÷ 환산배율)을 적습니다(S7-04)"
                         % ("근거 「%s」" % 주식수글.group(0) if 주식수글 else "관측.우선주.주식수 와 같음", _금액(v98, 가정)))
+        else:
+            _우선주자릿수(가정, v98, 배, 경보)
         if 갈래 == "없음":
             경보.append("  원천 98(우선주) %s 인데 `구조.가치조정.우선주` 를 고르지 않았습니다 — 시가차감 · 부채성 · 지분동등 중 하나를 고르고 근거를 적습니다"
                         % _금액(v98, 가정))
@@ -5695,7 +5794,7 @@ def _우선주대조(가정, 오류, 경보, 목록):
             pass
     elif 갈래 == "지분동등":
         g956 = _근거글(가정, "근거", 956)
-        if "우선주" not in g956:
+        if not _우선주말(g956):
             경보.append("  `구조.가치조정.우선주 = 지분동등` 인데 956(희석 주식수) 근거에 우선주가 없습니다 — 보통주 환산 우선주 수(우선주 수 × 우선주 종가 ÷ 보통주 종가)를 956 에 담고 근거에 적습니다")
         try:
             S956 = _수(_판(가정).S(956, "기준"))
@@ -5707,8 +5806,17 @@ def _우선주대조(가정, 오류, 경보, 목록):
             pass
     elif 갈래 == "부채성":
         D근 = " ".join(_근거글(가정, "원천근거", n) for n in (37, 38, 45, 46, 110, 111, 52))
-        if "우선주" not in D근 and "RCPS" not in D근.upper():
+        if not _우선주말(D근):
             경보.append("  `구조.가치조정.우선주 = 부채성` 인데 이자부부채 원천 근거(37 · 38 · 45 · 46)에 우선주 · RCPS 가 없습니다 — D 에 넣었는지 확인합니다")
+    # 미국시험 9회 새 3(PG): A2 가 우선주 장부를 찾았는데 98 = 0 · 갈래 없음이면 아무것도 묻지 않았다. 갈래는 사람이 고른다(값은 바꾸지 않는다)
+    try:
+        A2우 = (_원천조립() or {}).get("우선주") or {}
+    except Exception:                                           # noqa: BLE001
+        A2우 = {}
+    if _수(A2우.get("기준일값")) and not v98 and 갈래 == "없음":
+        경보.append("  **원천 조립(A2)이 우선주 장부 %s(%s)를 찾았는데 98 = 0 이고 `구조.가치조정.우선주` 가 「없음」 입니다 / The filing shows preferred stock but line 98 is 0 "
+                    "and no branch is chosen.** 시가차감 · 부채성 · 지분동등 중 하나를 고르고 근거를 적습니다 / Choose 시가차감, 부채성 or 지분동등 and state the basis"
+                    % (_금액(_수(A2우["기준일값"]) / 배, 가정), A2우.get("태그") or "A2"))
     if v98 or 갈래 != "없음":
         목록.append("  우선주 — 갈래 %s · 원천 98 %s" % (갈래, _금액(v98, 가정) if v98 else "0"))
 

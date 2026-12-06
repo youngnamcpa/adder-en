@@ -926,12 +926,27 @@ def 사람닫음까닭(가정, 번호, 열):
 
 
 def _부정묶임(정, m):
-    """미결 낱말 m 이 같은 마디 안에서 부정(뒤 「없음」 · 앞 「no」)과 묶였는가(고침 43회 L29-1)."""
-    if re.search(문턱["사람닫음부정안됨꼴"], m.group(0)):
-        return False
+    """미결 낱말 m 이 같은 마디 안에서 부정(뒤 「없음」 · 앞 「no」)과 묶였는가(고침 43회 L29-1).
+    고침 44회 P30-2. 부정 뒤에 다시 부정(「없음이 아님 · 없다고 할 수 없음 · not no」, 판단값 사람닫음부정다시뒤꼴 · 사람닫음부정다시앞꼴)이 오거나
+    미결과 없음이 맞서면(「미확정이나 없음」, 사람닫음부정맞섬꼴) 묶이지 않는다. 영어 no · without 이 미결 낱말 바로 앞이면(사람닫음부정바로앞꼴)
+    로마자 한 낱말 「draft · preliminary」 도 묶인다. 미결 낱말이 낱말 하나 건너 다른 미결 낱말과 이어지면(「추후 공시 예정 없음」, 사람닫음부정사슬꼴) 뒤 낱말을 따른다."""
     뒤 = re.split(문턱["사람닫음마디꼴"], 정[m.end():], maxsplit=1)[0]
     앞 = re.split(문턱["사람닫음마디꼴"], 정[:m.start()])[-1]
-    return bool(re.match(문턱["사람닫음부정뒤꼴"], 뒤) or re.search(문턱["사람닫음부정앞꼴"], 앞))
+    앞부정 = re.search(문턱["사람닫음부정앞꼴"], 앞)
+    if 앞부정 and re.search(문턱["사람닫음부정다시앞꼴"], 앞):
+        return False
+    if 앞부정 and re.fullmatch(r"[A-Za-z][A-Za-z-]*", m.group(0)) and re.search(문턱["사람닫음부정바로앞꼴"], 앞):
+        return True
+    if re.search(문턱["사람닫음부정안됨꼴"], m.group(0)):
+        return False
+    if 앞부정:
+        return True
+    b = re.match(문턱["사람닫음부정뒤꼴"], 뒤)
+    if b:
+        return not (re.search(문턱["사람닫음부정맞섬꼴"], 뒤[:b.end()]) or re.search(문턱["사람닫음부정다시뒤꼴"], 뒤[b.end():]))
+    n = next(re.compile(문턱["사람닫음미결꼴"]).finditer(정, m.end()), None)
+    return bool(n and re.match(문턱["사람닫음부정사슬꼴"], 정[m.end():n.start()])
+                and not re.search(문턱["사람닫음부정맞섬꼴"], 정[m.end():n.start()]) and _부정묶임(정, n))
 
 
 def 출처있음(글):
@@ -1150,9 +1165,24 @@ def 미국배당읽기(글, 공시일):
                 결일 = 영문날짜("%s 1, %s" % (달만.group(1), 달만.group(2)))      # 「In October 2026, we declared」: 그 달 1일로 본다(표지)
         # us5 McDonald's · Texas Instruments: 결정일을 못 읽으면 공시일로 메우지 않는다(공시일은 선언일이 아니다). 판정에 공시일을 따로 넘긴다
         낸.append({"주당": float(m.group(2)), "지급일": 영문날짜(지.group(1)) if 지 else None, "기준일": 영문날짜(기.group(1)) if 기 else None,
-                  "결정일": 결일, "결정일달만": bool(결일 and 달만), "공시일": 공시일, "문장": 문장[:300]})
+                  "결정일": 결일, "결정일달만": bool(결일 and 달만), "공시일": 공시일, "문장": 문장[:300], "우선주": _우선주말(_선언문(글, m))})
     낸 += _증액배당읽기(글, 공시일, [d["문장"] for d in 낸])
     return 낸
+
+
+def _선언문(글, m):
+    """배당 선언 꼴 m 이 맞은 문장을 마침표 + 빈칸 + 대문자 앞까지 잇는다(「5.25% Series B Preferred Stock」 의 소수점에서 끊지 않는다). 400자까지."""
+    뒤 = 글[m.end(1):m.end(1) + 400]
+    끝 = re.search(r"(?<=[a-z0-9)%\]])\.\s+(?=[A-Z(])", 뒤)
+    return m.group(1) + (뒤[:끝.start()] if 끝 else 뒤)
+
+
+def _우선주말(문장):
+    """us9 Procter & Gamble. 배당 선언 문장(마침표까지)이 우선주를 말하는가. None(말하지 않음) · 「함께」(보통주와 함께) · 「만」(우선주만).
+    문턱 `우선주배당꼴` 이 맞으면 우선주를 말한 것이고, 같은 문장에 문턱 `보통주배당꼴` 도 맞거나 「per common share」 꼴이면 「함께」 다."""
+    if not re.search(문턱["우선주배당꼴"], 문장 or "", re.I):
+        return None
+    return "함께" if re.search(문턱["보통주배당꼴"], 문장 or "", re.I) else "만"
 
 
 def _증액배당읽기(글, 공시일, 읽은문장):
@@ -1225,6 +1255,12 @@ _기본문턱 = {
     "첨부꼴": r"ex[\w\-]{0,5}99",
     "첨부형식꼴": r"^EX-99",
     "정기배당태그": ["CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid"],
+    "우선주배당꼴": r"\bpreferred\s+(?:stock|shares?|stockholders|shareholders|shareowners)\b|\bpreference\s+shares?\b",
+    "보통주배당꼴": r"\bcommon\s+(?:stock|shares?)\b|\bordinary\s+shares?\b|\bper\s+common\s+share\b",
+    "우선주배당태그": ["DividendsPreferredStock", "DividendsPreferredStockCash", "PreferredStockDividendsIncomeStatementImpact",
+                  "PaymentsOfDividendsPreferredStockAndPreferenceStock"],
+    "우선주배당이력일": 400,
+    "우선주배당최소분기": 3,
     "미지급배당태그": ["DividendsPayableCurrent", "DividendsPayableCurrentAndNoncurrent"],
     "미지급배당여유몫": 0.1,
     "미지급배당차감행": [42, 52],
@@ -1261,13 +1297,18 @@ _기본문턱 = {
     "사람닫음자리표시": ["미확인", "확인 불가", "확인불가", "추후", "추후 확인", "미정", "0", "없음", "해당 없음", "모름", "출처", "「출처」", "출처 적기",
                   "N/A", "n/a", "NA", "TBD", "TBC", "none", "unknown", "pending", "later", "not applicable", "source", "x", "xx", "xxx", "?"],
     "사람닫음출처꼴": "(?i)(?<!\\d)(?:19|20)\\d{2}\\s*[-./년]\\s*(?:0?[1-9]|1[0-2])(?!\\d)|(?<!\\d)(?:19|20)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])(?!\\d)|(?<![a-z])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+(?:19|20)\\d{2}(?!\\d)|(?<!\\d)\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?,?\\s+(?:19|20)\\d{2}(?!\\d)|(?<!\\d)(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\\d|3[01])/(?:19|20)\\d{2}(?!\\d)|(?<![a-z])pp?\\.\\s*\\d+|(?<![a-z])page\\s*\\d+|\\d+\\s*(?:쪽|페이지)|(?<!\\d)(?:19|20)\\d{12}(?!\\d)|(?<!\\d)\\d{10}-\\d{2}-\\d{6}(?!\\d)|접수\\s*번호\\s*:?\\s*\\d+|(?<![a-z0-9])(?:10-?k|10-?q|8-?k|6-k|20-f|40-f|11-k|def\\s*14a|s-[1348]|f-[134]|424b\\d|form\\s*[34]|sc\\s*13[dg]|13[dg])(?![a-z0-9])|(?<![a-z])(?:annual\\s+report|quarterly\\s+report|proxy|press\\s+release|earnings\\s+release|news\\s+release|transcript|filings?|prospectus|minutes|exhibit|edgar|dart|kind)(?![a-z])|보고서|보고|공시|공고|결정|신고서|설명서|의사록|결의|정관|명부|등기|회신|공문|확인서",
-    "사람닫음미결꼴": "(?i)예정(?![일액])|(?:공시|보고서?|제출|발표|공고|신고서?|접수|filing)\\s*[(\\[]?\\s*예정[일액]|대기(?!업)|미확인|미정(?!산)|미기재|미공시|미보고|미제출|미수령|미입수|추후|나중|모름|아직|(?:검토|확인|작성|준비|조회|요청|찾는|보는|기다리는)\\s*중|확인\\s*(?:필요|요망)|(?:후|뒤)에?\\s*(?:확인|볼|봄)|확인\\s*못|못\\s*(?:함|했|봄|봤|본|찾)|나오(?:면|는\\s*대로)|나올|나옴|오면|받으면|받는\\s*대로|것으로\\s*보|보임|\\?|(?<![a-z0-9])(?:10-?[kq]|8-?k|filings?|reports?|releases?)\\s+(?:is\\s+|are\\s+|still\\s+)?expected(?![a-z])|不明|未定|未確認|(?<![a-z])(?:tbd|tba|tbc|pending|awaiting|unconfirmed|unknown|forthcoming|upcoming|to\\s+come|will\\s+(?:check|confirm|verify|review|update|revisit|follow)|to\\s+be\\s+(?:confirmed|determined|announced|checked|filed|reviewed)|not\\s+yet|none\\s+yet|yet\\s+to|in\\s+progress|under\\s+review)(?![a-z])|미확정|확정\\s*전(?![환체])|잠정(?!\\s*\\)?\\s*실적)|예상|보류|불확실|초안|미완|가결정|(?<![a-z])(?:drafts?|not\\s+final|preliminary(?!\\s+proxy)|will\\s+(?:be\\s+(?:in|filed|included|disclosed|reported|available|known|updated)|appear)|expected\\s+(?:filing|release|reporting|publication|issuance)(?:\\s+date)?)(?![a-z])",
+    "사람닫음미결꼴": "(?i)예정(?![일액])|(?:공시|보고서?|제출|발표|공고|신고서?|접수|filing)\\s*[(\\[]?\\s*예정[일액]|대기(?!업)|미확인|미정(?!산)|미기재|미공시|미보고|미제출|미수령|미입수|추후|나중|모름|아직|(?:검토|확인|작성|준비|조회|요청|찾는|보는|기다리는)\\s*중|확인\\s*(?:필요|요망)|(?:후|뒤)에?\\s*(?:확인|볼|봄)|확인\\s*못|못\\s*(?:함|했|봄|봤|본|찾)|나오(?:면|는\\s*대로)|나올|나옴|오면|받으면|받는\\s*대로|것으로\\s*보|보임|\\?|(?<![a-z0-9])(?:10-?[kq]|8-?k|filings?|reports?|releases?)\\s+(?:is\\s+|are\\s+|still\\s+)?expected(?![a-z])|不明|未定|未確認|(?<![a-z])(?:tbd|tba|tbc|pending|awaiting|unconfirmed|unknown|forthcoming|upcoming|to\\s+come|will\\s+(?:check|confirm|verify|review|update|revisit|follow)|to\\s+be\\s+(?:confirmed|determined|announced|checked|filed|reviewed)|not\\s+yet|none\\s+yet|yet\\s+to|(?:no|none|nothing)\\s+(?:[^\\s,;()]+\\s+){1,2}yet|in\\s+progress|under\\s+review)(?![a-z])|미확정|확정\\s*전(?![환체])|잠정(?!\\s*\\)?\\s*실적)|예상|보류|불확실|초안|미완|가결정|(?<![a-z])(?:drafts?|not\\s+final|preliminary(?!\\s+proxy)|will\\s+(?:be\\s+(?:in|filed|included|disclosed|reported|available|known|updated)|appear)|expected\\s+(?:filing|release|reporting|publication|issuance)(?:\\s+date)?)(?![a-z])",
     "사람닫음출처뺌꼴": "예정[일액]\\s*[:：]?\\s*[^\\s,;()\\[\\]·]*",
     "사람닫음부정뒤꼴": "^(?:된|인|한|의|될|할)?\\s*(?:[^\\W\\d_][^\\s,;·()\\[\\]{}]*\\s+)?없(?:음|다|습니다|었|고|으며|는|이|어|으므로)(?!\\s*(?:지|다고|는지|을지))",
     "사람닫음부정앞꼴": "(?i)(?:^|[^a-z])(?:no|none|not\\s+any|without|nothing)\\s+(?:[a-z][a-z-]*\\s+)?$",
-    "사람닫음부정안됨꼴": "(?i)중$|못|\\?|나오|나올|나옴|오면|받으면|받는|보임|것으로|필요|요망|(?:후|뒤)에?\\s*(?:확인|볼|봄)|will|to\\s+be|not\\s+(?:yet|final)|yet\\s+to|in\\s+progress|under\\s+review|expected|drafts?|preliminary|forthcoming|to\\s+come|확정\\s*전",
+    "사람닫음부정안됨꼴": "(?i)중$|못|\\?|나오|나올|나옴|오면|받으면|받는|보임|것으로|필요|요망|(?:후|뒤)에?\\s*(?:확인|볼|봄)|will|to\\s+be|not\\s+(?:yet|final)|yet|in\\s+progress|under\\s+review|expected|drafts?|preliminary|forthcoming|to\\s+come|확정\\s*전",
     "사람닫음마디꼴": "[,;·()\\[\\]{}<>「」『』\\n。]",
     "사람닫음안내꼴": "(?i)「?출처」?|(?<![a-z])source(?![a-z])|문서\\s*종류|(?<![^\\W\\d_])날짜(?!\\s*[:：]?\\s*\\d)|(?<![^\\W_])쪽|접수\\s*번호(?!\\s*[:：]?\\s*\\d)|공시\\s*이름",
+    "사람닫음부정다시뒤꼴": "아니|아님|아닙|아닌|수\\s*없|않",
+    "사람닫음부정다시앞꼴": "(?i)(?:^|[^a-z])(?:not|never|isn't|aren't|wasn't)\\s+(?:no|none|nothing|without|not\\s+any)\\s+(?:[a-z][a-z-]*\\s+)?$",
+    "사람닫음부정맞섬꼴": "이나|으나|지만|는데|인데|(?i:(?<![a-z])(?:yet|but|however|though)(?![a-z]))",
+    "사람닫음부정바로앞꼴": "(?i)(?:^|[^a-z])(?:no|without)\\s+$",
+    "사람닫음부정사슬꼴": "^\\s*(?:[^\\W\\d_][^\\s,;·()\\[\\]{}]*\\s+)?$",
     "자본부채8K항목": [["1.01", "중요 계약 체결(인수 · 대출 · 사채 계약)", ""], ["1.02", "중요 계약 종료", ""],
                    ["2.01", "인수 · 처분 완료", ""], ["2.03", "직접 금융 채무 · 부외 약정 발생", ""], ["2.04", "채무 가속 · 증가 사건", ""],
                    ["3.03", "주주 권리 중요 변경", ""], ["5.03", "정관 · 내규 변경(수권주식 · 주식분할 · 결산월)", ""],
@@ -1301,7 +1342,7 @@ def _문턱맞나(키, v):
         if 키 == "같은배당날짜":
             return bool(v) and all(x in ("지급일", "기준일", "결정일") for x in v)
         if 키 in ("정기배당태그", "미지급배당태그", "정기매입태그", "정기발행태그", "정기베스팅태그", "베스팅원천징수태그", "사람닫음자리표시",
-                  "미지급배당차감분류"):
+                  "미지급배당차감분류", "우선주배당태그"):
             return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
         if 키 == "미지급배당차감행":
             return isinstance(v, list) and bool(v) and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in v)
@@ -1574,6 +1615,12 @@ def _정기이력(cf, F, 태그들, 이력일, 최소분기):
     return None
 
 
+def 우선주배당이력(cf, F):
+    """우선주 배당(문턱 `우선주배당태그`, 손익 · 현금흐름 분기 금액)의 정기 이력(`우선주배당이력일` · `우선주배당최소분기`) | None.
+    us9 Procter & Gamble: 보통주와 같은 8-K 로 ESOP 전환우선주 배당을 선언하고 분기마다 약 72M USD 를 준다(DividendsPreferredStock)."""
+    return _정기이력(cf, F, 문턱["우선주배당태그"], 문턱["우선주배당이력일"], 문턱["우선주배당최소분기"])
+
+
 def 정기매입이력(cf, F):
     """자기주식 매입 현금(문턱 `정기매입태그`)의 정기 이력(`정기매입이력일` · `정기매입최소분기`) | None."""
     return _정기이력(cf, F, 문턱["정기매입태그"], 문턱["정기매입이력일"], 문턱["정기매입최소분기"])
@@ -1841,10 +1888,53 @@ def _미국배당사건(d, 행, F, T, 주식수, F미지급=None):
     return s
 
 
+def _우선주배당사건(d, 행, F, T, 판정, 우선이력=None, 갈래=None):
+    """us9 Procter & Gamble. 배당 선언 문장이 우선주를 말하면(`_우선주말`) 우선주 몫을 사건 하나로 세운다.
+    8-K 는 우선주 주식수를 적지 않아 총액을 세우지 못한다(직전 분기 XBRL 값은 참고일 뿐 값으로 넣지 않는다). 판정 = (반영, 날짜, 글)은
+    보통주와 같이 선언했으면 보통주 사건의 것(F 미지급배당이 품는지까지 같다), 우선주만이면 `배당판정` 의 것이다.
+    반영 = False(F 전 지급 · T 뒤 결정 · 기준일 T 뒤 · F 미지급배당이 품음)면 참고 사건, 아니면 확인 불가 사건이다.
+    엔진은 우선주 배당을 따로 빼지 않는다(이월 다리는 131 · 132 · 133 만 본다): 어느 칸에 둘지는 가치조정.우선주 갈래에 달려 사람이 정한다."""
+    반, 날, 표 = 판정
+    판 = re.sub(r"^(?:확인 불가|참고)\s*[:\u2014(-]?\s*", "", 표 or "")
+    근 = {"주당": d["주당"], "지급일": d.get("지급일"), "기준일": d.get("기준일"), "결정일": d.get("결정일"), "문장": d["문장"],
+         "우선주": d.get("우선주"), "우선주이력": 우선이력}
+    if 반 is False:
+        return _사건("배당", "결정", 행, 날짜=날, 반영=False, 근거=근,
+                    확인상태="참고(우선주 배당: 같은 선언 문장이 우선주에도 배당을 준다. 이월 다리 밖: %s)" % (판 or "?"))
+    참고 = ("XBRL %s 직전 분기 %s USD(%s 분기, 분기 %d번)" % (우선이력["태그"], _글수(우선이력["최근값"]), 우선이력["최근끝"], 우선이력["분기수"])
+          if 우선이력 else "XBRL 우선주 배당 분기 이력 없음(문턱 우선주배당태그)")
+    글 = ("확인 불가: 우선주 배당. 같은 선언 문장이 우선주에도 배당을 준다(주당 %s 달러로 읽은 문장). 8-K 에 우선주 주식수가 없어 우선주 몫 총액을 "
+          "세우지 못했다%s. 날짜 판정: %s. 참고(값으로 넣지 않음): %s. 엔진은 우선주 배당을 따로 빼지 않는다(이월 다리는 131 · 132 · 133 만 본다). "
+          "가치조정.우선주 「지분동등」(보통주 환산 수를 956 에)이면 이 배당도 133 에 더한다. 「시가차감」 · 「부채성」 · 「없음」 이면 98 · 이자부부채가 "
+          "이 배당을 품는지 보고 133 에 더할지 사람이 정한다(지금 갈래: %s)" % (
+              d["주당"], "(보통주 몫만 133 에 더했다)" if d.get("우선주") == "함께" else "(보통주 배당이 아니라 133 에 더하지 않았다)",
+              판 or "?", 참고, 갈래 or "모름"))
+    return _사건("배당", "결정", 행, 날짜=날, 확인상태=글, 반영=None, 근거=근)
+
+
+def _배당사건들(d, 행, F, T, 주식수, F미지급=None, 우선이력=None, 갈래=None):
+    """배당 선언 한 줄을 사건[] 으로. 보통주 몫(`_미국배당사건`) + 문장이 우선주를 말하면 우선주 몫(`_우선주배당사건`). 우선주만이면 보통주 몫을 세우지 않는다."""
+    if not d.get("우선주"):
+        return [_미국배당사건(d, 행, F, T, 주식수, F미지급)]
+    if d["우선주"] == "함께":
+        s = _미국배당사건(d, 행, F, T, 주식수, F미지급)
+        return [s, _우선주배당사건(d, 행, F, T, (s.get("반영"), s.get("날짜"), (s.get("표지") or [""])[0] if s.get("반영") is not None
+                                                  else s.get("확인상태")), 우선이력, 갈래)]
+    결 = d.get("결정일")
+    if 결 and d.get("결정일달만") and any(결 <= x < _달끝(결) for x in (F, T)):
+        결 = None
+    반, 날, 표 = 배당판정(결, d.get("기준일"), d.get("지급일"), F, T, F미지급=F미지급, 공시일=d.get("공시일"))
+    if d.get("조건부") and 반 is True:
+        반 = None
+    return [_우선주배당사건(d, 행, F, T, (반, 날, 표), 우선이력, 갈래)]
+
+
 def _같은배당(a, b):
-    """주당이 같고 지급일 · 기준일 · 결정일 가운데 하나라도 같으면(둘 다 있을 때) 같은 배당이다."""
+    """주당이 같고 지급일 · 기준일 · 결정일 가운데 하나라도 같으면(둘 다 있을 때) 같은 배당이다. 우선주 몫과 보통주 몫은 같은 배당이 아니다."""
     x, y = a.get("근거") or {}, b.get("근거") or {}
     if x.get("주당") is None or x.get("주당") != y.get("주당"):
+        return False
+    if ("우선주이력" in x) != ("우선주이력" in y):
         return False
     if a.get("접수번호") and a.get("접수번호") == b.get("접수번호") and not (_날짜수(a) and _날짜수(b)):
         return True                                                       # us5 McDonald's: 한 8-K 의 요약 줄(날짜 없음)과 본문 줄(날짜 있음)
@@ -1938,7 +2028,7 @@ def 자본부채사건(팔K들, 공모들, F, T):
 
 
 def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=None, 배당이력=None, 매입이력=None, 표지줄음=None, 발행이력=None, 표지늘음=None,
-            공모들=None, F미지급=None, 베스팅=None):
+            공모들=None, F미지급=None, 베스팅=None, 우선이력=None, 우선주갈래=None):
     """팔K들 = [{"accession", "제출일", "글", "항목", "못읽음"}] · 정기들 = [{"accession", "제출일", "양식", "글", "못읽음"}]
     (재무기준일 분기 10-Q · 10-K 가운데 (F, T] 에 제출된 것: 배당 선언 문단 · 후속사건 주석) 을 읽어 (사건[], 확인불가[], 사람이적는다[]) 를 낸다. 네트워크 0.
     사건 꼴 글(배당 · 매입 · 분할 · 발행 · 전환)이 (F, T] 를 가리키는데 금액을 세운 사건이 없으면 확인 불가로 남긴다(조용히 0 이 되지 않게).
@@ -1957,7 +2047,7 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
         for d in 미국배당읽기(k.get("글"), 제):
             if 제 <= F and not (d.get("지급일") and d["지급일"] > F):
                 continue
-            사건.append(_미국배당사건(d, 행, F, T, 주식수, F미지급))
+            사건 += _배당사건들(d, 행, F, T, 주식수, F미지급, 우선이력, 우선주갈래)
         if 제 > F and re.search(r"\b3\.02\b", k.get("항목") or ""):
             s = _사건("증자", "결과", 행, 날짜=제, 확인상태="확인 불가 — 8-K Item 3.02(미등록 지분 매각) — 수량 · 금액을 사람이 원문으로 적는다")
             사건.append(s)
@@ -1981,7 +2071,7 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
             elif d["결정일"] <= F and not any(x and x > F for x in (d.get("지급일"), d.get("기준일"))):
                 continue                                                  # F 전에 지급 끝 · 날짜 없는 지난 분기 서술
             # us5 McDonald's: 결정일 ≤ F 라도 지급이 F 뒤면 F 미지급배당에 실제로 있는지 판정한다(배당판정)
-            사건.append(_미국배당사건(d, 행, F, T, 주식수, F미지급))
+            사건 += _배당사건들(d, 행, F, T, 주식수, F미지급, 우선이력, 우선주갈래)
         매입사건 += [(행, d) for d in 미국매입읽기(글)]
         후 = 후속사건절(글)
         F보고 = max(F, k.get("기간끝") or F)                             # 52/53주 결산: 보고서 기간끝이 F 뒤 며칠이면 그날까지는 그 분기 서술이다
@@ -2054,6 +2144,16 @@ def 미국모으기(팔K들, F, T, 주식수=None, 앞창=앞창일, 정기들=N
                             날짜=T, 확인상태=글, 근거=dict(배당이력)))
         else:
             사람이적는다추가 = 글
+    # us9 Procter & Gamble. 우선주 배당 이력(XBRL)이 있는데 (F, T] 선언 문장에서 우선주 몫을 하나도 읽지 못했다: 보통주 몫만 133 에 들 수 있다
+    if 우선이력 and not any(s.get("종류") == "배당" and (s.get("근거") or {}).get("우선주") for s in 사건) \
+            and (datetime.date.fromisoformat(T) - datetime.date.fromisoformat(F)).days >= 문턱["정기배당기대최소일"]:
+        글 = ("확인 불가: 우선주 배당. XBRL %s 에 우선주 배당 분기 이력(분기 %d번, 직전 분기 %s USD, 끝 %s)이 있는데 (F, T] 배당 선언 문장에서 우선주 몫을 "
+              "읽지 못했다(8-K · 정기보고서). 사람이 회사 발표로 우선주 배당의 선언일 · 기준일 · 지급일 · 총액을 본다. 엔진은 우선주 배당을 따로 빼지 않는다"
+              "(이월 다리는 131 · 132 · 133 만 본다). 가치조정.우선주 「지분동등」 이면 133 에 더하고, 「시가차감」 · 「부채성」 · 「없음」 이면 98 · 이자부부채가 "
+              "이 배당을 품는지 보고 사람이 정한다(지금 갈래: %s). 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다"
+              % (우선이력["태그"], 우선이력["분기수"], _글수(우선이력["최근값"]), 우선이력["최근끝"], 우선주갈래 or "모름"))
+        사건.append(_사건("배당", "결과", {"rcept_no": None, "rcept_dt": T, "report_nm": "XBRL 우선주 배당 이력(companyfacts)"},
+                        날짜=T, 확인상태=글, 근거={"우선주": "이력", "우선주이력": 우선이력}))
     # 정기 자기주식 매입 이력(분기 매입 현금) 또는 표지 주식수 감소가 있는데 (F, T] 매입을 세우지 못했다: 0 이 아니라 확인 불가(132 · 135 빈칸)
     매입추가 = None
     if (매입이력 or 표지줄음) and not any(s.get("종류") == "자기주식취득" and (s.get("반영") is True or (s.get("확인상태") or "").startswith("확인 불가")) for s in 사건):
@@ -2357,7 +2457,7 @@ def 미국(티커, F, T, raw, 오프라인=False, 가정=None):
     사건, 확인불가, 사람 = 미국모으기(팔K, F, T, (주, 끝, 출) if 주 else None, 정기들=정기, 배당이력=정기배당이력(cf, F),
                                매입이력=정기매입이력(cf, F), 표지줄음=표지감소(cf, F, T, 인라인, F인라인),
                                발행이력=정기발행이력(cf, F), 표지늘음=표지증가(cf, F, T, 인라인, F인라인), 공모들=공모,
-                               F미지급=F미지급, 베스팅=베스팅이력(cf, F, T))
+                               F미지급=F미지급, 베스팅=베스팅이력(cf, F, T), 우선이력=우선주배당이력(cf, F), 우선주갈래=_우선주갈래(가정))
     셈.update({"8-K": len(팔K), "정기보고서": len(정기), "공모 · 등록": len(공모)})
     낸["사람볼사건"] = [{"날짜": s.get("날짜"), "접수번호": s.get("접수번호"), "제목": s.get("제목"), "글": s.get("확인상태")}
                     for s in 사건 if s.get("종류") == "자본부채"]
@@ -2372,6 +2472,12 @@ def 미국(티커, F, T, raw, 오프라인=False, 가정=None):
                     if 합["칸"].get(k) == 0.0 and not 합["건"].get(k)}
     낸.update(사건=사건, 확인불가=확인불가, 사람이적는다=사람, 셈=셈)
     return 낸
+
+
+def _우선주갈래(가정):
+    """가정 구조.가치조정.우선주(없음 · 시가차감 · 부채성 · 지분동등) | None. 우선주 배당 확인 불가 글에 지금 갈래를 적는다."""
+    x = (((가정 or {}).get("구조") or {}).get("가치조정") or {}).get("우선주") if isinstance(가정, dict) else None
+    return x if isinstance(x, str) and x else None
 
 
 # ════════════════════════════════════════ 머리 · 저장 · main

@@ -138,6 +138,135 @@ def _strings(x):
         yield x
 
 
+def _ir_config() -> dict:
+    """`letter_ir` in en_workbook_bundle.json: the call pattern and the longest reason quoted."""
+    try:
+        with io.open(os.path.join(HERE, "en_workbook_bundle.json"), encoding="utf-8") as f:
+            return json.load(f).get("letter_ir") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _release_call(ir: dict, root: str, pattern: str):
+    """(exhibit name, matched words) of the first saved earnings release text of the financial data date's quarter that
+    names a conference call, or None. Reads the `.txt` the IR tool writes next to each exhibit (tags stripped otherwise)."""
+    if not pattern:
+        return None
+    rx = re.compile(pattern, re.I)
+    for pack in ir.get("실적묶음") or []:
+        if not isinstance(pack, dict) or pack.get("분기") != "이번":
+            continue
+        for att in pack.get("첨부") or []:
+            rel = att.get("파일") if isinstance(att, dict) else None
+            if not rel:
+                continue
+            path = os.path.join(root, *rel.split("/"))
+            text = None
+            for p, strip in ((path + ".txt", False), (path, True)):
+                try:
+                    with io.open(p, encoding="utf-8", errors="ignore") as f:
+                        text = f.read()
+                except OSError:
+                    continue
+                if strip:
+                    text = re.sub(r"<[^>]+>", " ", text)
+                break
+            m = rx.search(re.sub(r"\s+", " ", text or ""))
+            if m:
+                name = " ".join(x for x in (att.get("형식"), pack.get("양식"), pack.get("accession"),
+                                            ("filed %s" % pack["제출일"]) if pack.get("제출일") else None) if x)
+                return (name if name and not KO_RE.search(name) else "earnings release"), m.group(0)
+    return None
+
+
+def _kit_call_evidence(ir: dict, root: str, reason):
+    """The kit's own call check (IR묶음.콜근거): sentences that name a call being held in the saved
+    exhibits (their stored `콜문장` first), the same 8-K body, saved web material and the no-call reason itself.
+    Returns (module, evidence list) or None when the kit module is not available."""
+    try:
+        mod = importlib.import_module("IR묶음")
+        found, _n = mod.콜근거(ir, root, "이번", reason)
+    except Exception:  # noqa: BLE001 - an older kit without the check falls back to the release text pattern
+        return None
+    return mod, list(found or [])
+
+
+def _call_source_name(ir: dict, src: str) -> str:
+    """English name of a `콜근거` source: an exhibit of the quarter's earnings package, the 8-K body, the no-call reason."""
+    for pack in ir.get("실적묶음") or []:
+        if not isinstance(pack, dict) or pack.get("분기") != "이번":
+            continue
+        for att in pack.get("첨부") or []:
+            rel = att.get("파일") if isinstance(att, dict) else None
+            if rel and os.path.basename(rel) == src:
+                name = " ".join(x for x in (att.get("형식"), pack.get("양식"), pack.get("accession"),
+                                            ("filed %s" % pack["제출일"]) if pack.get("제출일") else None) if x)
+                return name if name and not KO_RE.search(name) else "earnings release"
+    if src == "까닭 글":
+        return "the no-call reason itself"
+    m = re.match(r"8-K (\S+) ", src or "")
+    if m:
+        return "8-K %s body" % m.group(1)
+    return "saved earnings material"
+
+
+def _ir_lines(root: str) -> list:
+    """The earnings call line (US test 9): whether the call transcript of the financial data date's quarter was read,
+    from `_raw/IR묶음.json` (IR묶음.py). A no-call record (`해당없음`) or a summary is "transcript not read", and a no-call
+    record is checked against the saved earnings release text, which may name a call."""
+    head = "- **Earnings call**: "
+    ir = _read_json(os.path.join(root, "_raw", "IR묶음.json"))
+    if not isinstance(ir, dict):
+        return [head + "earnings call transcript not read (no earnings material record in this folder; the IR stage has not run)."]
+    cfg = _ir_config()
+    calls = {c.get("분기"): c for c in ir.get("콜전사") or [] if isinstance(c, dict)}
+    c = calls.get("이번")
+    read = any(isinstance(x, dict) and x.get("누가") == "본선" for x in ir.get("읽음") or [])
+    tail = "" if read else " The earnings material is not marked as read either."
+    if not c:
+        return [head + "earnings call transcript not read (none recorded for the financial data date's quarter)." + tail]
+    state = c.get("상태")
+    if state == "해당없음":
+        why = ("%s" % (c.get("까닭") or "")).strip()
+        cut = int(cfg.get("reason_max") or 200)
+        quoted = (f' (reason given: "{why[:cut]}{"..." if len(why) > cut else ""}")' if why and not KO_RE.search(why)
+                  else " (the reason is recorded in the IR bundle record, not in English)")
+        txt = (head + "earnings call transcript not read. Self-check 63 was closed with a record that the company held no call "
+               "for the quarter" + quoted + ".")
+        if c.get("콜있음"):
+            # IR묶음.py 해당없음 --콜있음: the call was held but no transcript could be obtained (not a no-call record)
+            ev = [x for x in c.get("콜근거") or [] if isinstance(x, dict) and x.get("문장") and not KO_RE.search(x["문장"])]
+            said = (f' The filing says: "{ev[0]["문장"]}" ({_call_source_name(ir, ev[0].get("출처") or "")}).' if ev else "")
+            return [head + "earnings call held but the transcript was not read (recorded as call held, transcript not read"
+                    + (f'; reason given: "{why[:cut]}{"..." if len(why) > cut else ""}"' if why and not KO_RE.search(why) else "")
+                    + ")." + said + " Read the call transcript before relying on the values below." + tail]
+        kit = _kit_call_evidence(ir, root, c.get("까닭"))
+        hit = None
+        if kit is not None:
+            mod, ev = kit
+            ev = [x for x in ev if isinstance(x, dict) and x.get("문장")]
+            if ev:
+                m = re.search(mod.콜꼴, ev[0]["문장"])
+                hit = (_call_source_name(ir, ev[0].get("출처") or ""), m.group(0) if m else "call")
+        else:
+            hit = _release_call(ir, root, cfg.get("call_phrases") or "")
+        art = "an" if hit and hit[1][:1].lower() in "aeiou" else "a"
+        if hit and hit[0] == "the no-call reason itself":
+            txt += (f' The no-call reason itself mentions {art} "{hit[1]}", so that record conflicts with its own reason. '
+                    "Read the call transcript before relying on the values below.")
+        elif hit:
+            txt += (f' The saved earnings release ({hit[0]}) mentions {art} "{hit[1]}", so that record conflicts with the filing. '
+                    "Read the call transcript before relying on the values below.")
+        return [txt + tail]
+    if state == "요약":
+        return [head + "earnings call transcript not read in full (only a summary or excerpt was recorded"
+                + (f": {c.get('까닭')}" if c.get("까닭") and not KO_RE.search("%s" % c.get("까닭")) else "") + ")." + tail]
+    if state == "전문":
+        return [head + "transcript read in full" + (f" ({c['출처']})" if c.get("출처") and not KO_RE.search("%s" % c["출처"]) else "")
+                + "." + tail]
+    return [head + "earnings call transcript status unknown in the IR bundle record, so treat it as not read." + tail]
+
+
 def _status_lines(A: dict, root: str) -> list:
     """Bullet lines on the delivery gate, the hand-off ledger, TEST ONLY entries and defaults awaiting a person."""
     out = []
@@ -173,6 +302,7 @@ def _status_lines(A: dict, root: str) -> list:
         if dflt:
             out.append(f"- **Defaults awaiting a person**: {dflt} judgment values hold a kit default or look like one "
                        "and have no answer from a person yet.")
+    out.extend(_ir_lines(root))
     n_test = sum(1 for t in _strings(A) if TEST_ONLY_MARK in t)
     if n_test:
         out.append(f"- **{TEST_ONLY_MARK}**: {n_test} entries in the assumptions file are marked {TEST_ONLY_MARK} "

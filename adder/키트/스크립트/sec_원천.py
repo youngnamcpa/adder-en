@@ -357,12 +357,20 @@ _기본문턱 = {
     "유동몫품는28태그": ("EquitySecuritiesFvNiCurrentAndNoncurrent",),
     "판관잔여닫기태그": ("+RestructuringCharges", "+RestructuringCosts", "+RestructuringCostsAndAssetImpairmentCharges",
                     "+RestructuringSettlementAndImpairmentProvisions", "+OtherCostAndExpenseOperating", "-OtherOperatingIncomeExpenseNet",
-                    "+BusinessCombinationAcquisitionRelatedCosts", "+AssetImpairmentCharges"),
+                    "+BusinessCombinationAcquisitionRelatedCosts", "+AssetImpairmentCharges", "+OtherSellingGeneralAndAdministrativeExpense",
+                    "+ImpairmentOfIntangibleAssetsIndefinitelivedExcludingGoodwill", "+GoodwillImpairmentLoss"),
+    "판관품는부분태그": ("ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"),
     "판관잔여닫기확장꼴": ("+(?i)^Restructuring.*(Charges?|Costs?|Net|Other)$", "+(?i)^(Acquisition|Merger).*(Charges?|Costs?)$",
                       "-(?i)^OtherOperating(Income|Gain).*(Net)?$"),
     "판관잔여닫기묶음": (2,),
     "받을행없음꼴": ("(?i)GovernmentAssistance", "(?i)CHIPS", "(?i)InvestmentTaxCredit", "(?i)GovernmentGrant"),
     "받을행없음제외꼴": ("(?i)(Number|Maximum|Percent|Rate|Deferred|Cumulative)",),
+    "우선주태그": ("PreferredStockValue", "PreferredStockValueOutstanding", "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
+               "PreferredStockIncludingAdditionalPaidInCapital"),
+    "우선주전환주식수태그": ("IncrementalCommonSharesAttributableToConversionOfPreferredStock",),
+    "현금합계대체태그": ("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",),
+    "현금합계제한태그": ("RestrictedCash", "RestrictedCashCurrent", "RestrictedCashNoncurrent", "RestrictedCashAndCashEquivalents",
+                  "RestrictedCashAndCashEquivalentsAtCarryingValue", "RestrictedCashAndCashEquivalentsCurrent", "RestrictedCashAndCashEquivalentsNoncurrent"),
 }
 
 
@@ -402,6 +410,10 @@ _끊김물음행 = tuple(int(r) for r in _문턱("끊김물음행") if isinstanc
 _시장성비유동태그 = tuple(t for t in _문턱("시장성비유동태그") if isinstance(t, str))
 _유동몫품는28태그 = tuple(t for t in _문턱("유동몫품는28태그") if isinstance(t, str))
 _미지급배당태그 = tuple(t for t in _문턱("미지급배당태그") if isinstance(t, str))
+_우선주태그 = tuple(t for t in _문턱("우선주태그") if isinstance(t, str))
+_우선주전환태그 = tuple(t for t in _문턱("우선주전환주식수태그") if isinstance(t, str))
+_현금합계대체 = tuple(t for t in _문턱("현금합계대체태그") if isinstance(t, str))
+_현금합계제한 = tuple(t for t in _문턱("현금합계제한태그") if isinstance(t, str))
 _미지급배당품을행 = tuple(int(r) for r in _문턱("미지급배당품을행") if isinstance(r, int) and not isinstance(r, bool))
 _겹침대조행 = tuple(tuple(int(r) for r in g if isinstance(r, int) and not isinstance(r, bool))
                 for g in _문턱("겹침대조행") if isinstance(g, (list, tuple)))
@@ -411,6 +423,7 @@ _영업외허용 = _문턱("영업외대조허용")[0]
 _판관닫기 = tuple((t[0], t[1:]) for t in _문턱("판관잔여닫기태그") if isinstance(t, str) and t[:1] in "+-" and len(t) > 1)
 _판관닫기확장 = tuple((t[0], re.compile(t[1:])) for t in _문턱("판관잔여닫기확장꼴") if isinstance(t, str) and t[:1] in "+-" and len(t) > 1)
 _판관닫기묶음 = max(1, int(_문턱("판관잔여닫기묶음")[0]))
+_판관품는부분 = tuple(t for t in _문턱("판관품는부분태그") if isinstance(t, str))
 _받을행없음 = tuple(re.compile(t) for t in _문턱("받을행없음꼴") if isinstance(t, str))
 _받을행없음제외 = tuple(re.compile(t) for t in _문턱("받을행없음제외꼴") if isinstance(t, str))
 # 38 유동성장기부채의 대체 태그를 대표 태그 뒤에 잇는다(열마다 값이 있는 첫 태그 · 비합산). 총액 태그(DebtCurrent)는 단기차입을 품을 수 있어
@@ -717,6 +730,33 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             if all(x is None for x in 셋):
                 못찾음.append(행)
 
+    # 현금 합계 태그 대체(2026-12-06 미국시험 9회 결함 8, PG): CashAndCashEquivalentsAtCarryingValue 를 2019 에 끊고 현금 · 현금성 · 제한 현금 합계
+    #   (CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents 15,365)만 내서 7 이 통째로 비었다(빈필수). 그 열에 7 이 없을 때만 합계로 채운다.
+    #   같은 열에 제한 현금 태그 값이 있으면 합계가 그만큼 크므로 물음(7)을 세운다(값은 빼지 않는다. 어느 쪽이 표면 줄인지는 사람이 본다)
+    현금대체 = []
+    if us and _현금합계대체 and "7" in 원천:
+        for i in range(n):
+            if 원천["7"][i] is not None:
+                continue
+            for t in _현금합계대체:
+                v = _고르기(us, (t,), 잔액뽑기(기준일들[i]), 통화)[0]
+                if v is None:
+                    continue
+                제한 = [(r, w) for r in _현금합계제한 for w in [_고르기(us, (r,), 잔액뽑기(기준일들[i]), 통화)[0]] if w]
+                원천["7"][i] = v
+                태그["7"] = sorted(set(태그.get("7") or []) | {t})
+                현금대체.append((i, t, v, 제한))
+                break
+        if 현금대체:
+            if 7 in 못찾음:
+                못찾음.remove(7)
+            주의.append("**7 현금및현금성자산을 제한 현금 포함 합계 태그로 채웠습니다**(%s). 현금 태그(%s)가 그 열에 없습니다. 합계는 제한 현금을 품는 이름이라 "
+                       "재무상태표 표면 「Cash and cash equivalents」 와 같은지 보십시오%s"
+                       % (" / ".join("%s열 %s %s%s" % (열글[i], t, format(int(v), ","),
+                                                     (" · 제한 %s" % " · ".join("%s %s" % (r, format(int(w), ",")) for r, w in 제한)) if 제한 else "")
+                                     for i, t, v, 제한 in 현금대체),
+                          잔액표[7][1][0], ". 제한 현금 태그 값이 있는 열은 원천 물음(7)으로 올렸습니다" if any(x[3] for x in 현금대체) else ""))
+
     # 단기차입 부분 태그 합(2026-12-06 미국시험 8회 결함 6, KO): 대표 태그(ShortTermBorrowings)가 없는 열에서 회사가 「Loans and notes payable」 을
     #   상업어음(CommercialPaper)과 기타 단기차입(OtherShortTermBorrowings)으로 갈라 내면 37 이 앞 이름 하나(KO FY2023A 348)만 골랐다(표면 4,557).
     #   두 이름은 서로 배타인 부분이라 그 열에 둘 다 있으면 더한다(대표 태그가 있는 열은 그대로)
@@ -877,6 +917,14 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     def _닫기후보(i):
         시, 끝 = 흐름기간들[i]
         낸 = []
+        # 2026-12-06 미국시험 9회 새 7(PG): SG&A 태그가 R&D 를 품는 회사(손익 표면에 R&D 줄이 없고 주석에만 R&D 를 적음)는 합산이 R&D 를 두 번 센다.
+        #   그 열에 SG&A 와 함께 더한 부분 태그(문턱 판관품는부분태그)를 「뺄 후보」 로 둔다. 잔여와 맞을 때만 뺀다(다른 후보와 묶음 포함)
+        sga = _고르기(us, ("SellingGeneralAndAdministrativeExpense",), 흐름뽑기(시, 끝), 통화)[0] if us else None
+        if sga:
+            for t in _판관품는부분:
+                v, _t = _고르기(us, (t,), 흐름뽑기(시, 끝), 통화)
+                if v:
+                    낸.append(("빼기:%s" % t, -v))
         for 부호, t in _판관닫기:
             v, _t = _고르기(us, (t,), 흐름뽑기(시, 끝), 통화)
             if v is None:
@@ -912,9 +960,14 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             후 = _닫기후보(i)
             for k in range(1, _판관닫기묶음 + 1):
                 맞 = [c for c in itertools.combinations(후, k) if abs(판 + sum(v for _t, v in c) - 잔여) <= 허용]
+                # 미국시험 9회 새 7(KO): 같은 줄을 두 이름(OtherCostAndExpenseOperating · OtherSellingGeneralAndAdministrativeExpense)으로 같은 금액을 낸 열은
+                #   묶음이 둘이어도 더하는 값이 같다. 값이 모두 같으면 앞 묶음 하나로 본다(값이 갈리면 종전처럼 고르지 않는다)
+                if len(맞) > 1 and all(sorted(round(v) for _t, v in c) == sorted(round(v) for _t, v in 맞[0]) for c in 맞[1:]):
+                    맞 = 맞[:1]
                 if len(맞) == 1:
                     새 = 판 + sum(v for _t, v in 맞[0])
-                    어떻게 = "합산 %s(잔여와 일치)" % " ".join("%s %s" % ("+" if v >= 0 else "-", t) for t, v in 맞[0])
+                    어떻게 = "합산 %s(잔여와 일치)" % " ".join(("- %s(SG&A 안)" % t[3:]) if t.startswith("빼기:") else
+                                                         "%s %s" % ("+" if v >= 0 else "-", t) for t, v in 맞[0])
                     break
                 if 맞:
                     주의.append("**65행 판관비 %s열을 닫는 태그 묶음이 %d개입니다**(%s). 고르지 않았습니다. 손익 원문의 영업비용 줄로 고르십시오"
@@ -934,6 +987,11 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                        % (열글[i], format(int((판 or 0) - 잔여), ","),
                           abs((판 or 0) - 잔여) / abs(매) * 100))
     if 판관보정:
+        뺀 = [x for x in 판관보정 if "(SG&A 안)" in x[3]]
+        if 뺀:
+            주의.append("**65행 판관비에서 SG&A 안에 든 부분 태그를 뺐습니다**(%s열). SG&A 태그가 R&D 를 품는 회사라 합산이 두 번 셉니다(손익 표면에 R&D 줄이 "
+                       "없고 주석에만 R&D 금액이 있는 꼴). 뺀 값이 잔여(매출 − 매출원가 − 영업이익)와 맞을 때만 뺐습니다. 손익 표면 줄로 확인하십시오"
+                       % "·".join(열글[x[0]] for x in 뺀))
         태그["65"] = sorted(set(태그.get("65") or [])) + sorted({"보정: %s" % x[3] for x in 판관보정})
         주의.append("**65행 판관비를 잔여에 맞춰 바꿨습니다** — %s. 합산 계열(SG&A·R&D·S&M·G&A)이 "
                    "구조조정비 같은 별도 영업비용 줄을 빠뜨려 스캐폴드 66(=64−65)이 과대해지는 자리입니다"
@@ -1880,6 +1938,11 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                 _물음더하기(28, _값(28, i), 글, "소비처")
     # 제한 자산(2026-12-06 미국시험 7회 결함 6, LOW 8 ShortTermInvestments 307 = RestrictedCashAndInvestmentsCurrent 307): 현금성 행(기본 「현금성」)의 기준일 열이
     #   제한 자산 태그와 같은 금액이거나 그 행 태그 이름이 제한(Restricted)이면 소비처 물음. 사용 제한 자산이 현금성으로 브리지에 더해진다. 분류는 사람 몫
+    for i, t, v, 제한 in 현금대체:
+        if 제한:
+            _물음더하기(7, v, "%s열 7 현금및현금성자산 %s 을 합계 태그 %s 로 채웠는데 같은 열에 제한 현금(%s)이 있습니다. 합계가 그만큼 큽니다. 원문 재무상태표 현금 줄 · "
+                              "현금흐름표 끝의 대사(cash, cash equivalents and restricted cash)로 7 을 표면 값으로 고치고 근거를 적거나, 제한 현금을 7 에 둔 까닭을 사유로 적습니다"
+                       % (열글[i], format(int(v), ","), t, " · ".join("%s %s" % (r, format(int(w), ",")) for r, w in 제한)))
     for r in _제한자산물음행:
         v = _값(r, n - 1)
         if not v:
@@ -1890,7 +1953,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             if w and abs(w - v) <= max(1.0, abs(v) * 1e-6):
                 같 = t
                 break
-        이름제한 = [t for t in (태그.get(str(r)) or []) if "Restricted" in t]
+        이름제한 = [t for t in (태그.get(str(r)) or []) if "Restricted" in t and t not in _현금합계대체]   # 합계 대체 태그는 위 현금대체가 따로 묻는다
         if not (같 or 이름제한):
             continue
         까닭 = ("제한 자산 태그 %s 와 같은 금액" % 같) if 같 else ("태그 이름이 제한 자산(%s)" % " · ".join(이름제한))
@@ -1929,6 +1992,31 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                                   "가른 뒤에도, 묶여 있지 않거나 가르지 않기로 했어도 그 사실을 사유로 적어 닫습니다(42 칸의 0 은 가른 표지가 아닙니다)"
                                   % (format(int(v), ","), t, 후보글)})
             break
+    # 우선주(2026-12-06 미국시험 9회 새 3, PG): 재무상태표 우선주 장부(PreferredStockValue 747, ESOP 전환우선주)를 읽지 않아 98 이 0 이고 갈래 「없음」 이면
+    #   아무 검사도 묻지 않았다. 98 은 금액 칸이고 갈래(시가차감 · 부채성 · 지분동등)에 따라 값이 다르므로 옮기지 않는다. 후보로 적고 원천 물음(98)을 세운다
+    우선주 = None
+    if us and n:
+        for t in _우선주태그:
+            값들 = [_고르기(us, (t,), 잔액뽑기(기준일들[i]), 통화)[0] for i in range(n)]
+            if 값들[-1]:
+                우선주 = {"태그": t, "값": 값들, "기준일값": 값들[-1]}
+                break
+    if 우선주:
+        전환 = None
+        for t in _우선주전환태그:
+            v = _고르기(us, (t,), 흐름뽑기(*흐름기간들[n - 1]), 통화)[0]
+            if v:
+                전환 = {"태그": t, "주식수": v, "기간": list(흐름기간들[n - 1])}
+                break
+        우선주["전환주식수"] = 전환
+        전글 = (", 보통주 환산 희석 주식수 %s(%s, %s~%s)" % (format(int(전환["주식수"]), ","), 전환["태그"], *전환["기간"])) if 전환 else ""
+        주의.append("**우선주 장부가 있습니다**(기준일 열 %s, %s%s). 98(우선주)은 금액 칸이라 옮기지 않았습니다. 갈래를 정하도록 원천 물음(98)을 올렸습니다"
+                   % (format(int(우선주["기준일값"]), ","), 우선주["태그"], 전글))
+        기타물음.append({"번호": 98, "종류": "원천", "이름": "우선주", "금액": 우선주["기준일값"], "기본": None, "우선주": True,
+                      "물음": "기준일 열 우선주 장부 %s(%s%s)가 있습니다. 가정 `구조.가치조정.우선주` 갈래를 고르고 98 을 그 갈래대로 적습니다: 시가차감(98 = 우선주 수 × "
+                              "우선주 종가 ÷ 환산배율, 금액) · 부채성(이자부부채 줄에 넣고 98 = 0) · 지분동등(98 = 0, 보통주 환산 수를 956 에). 98 에 주식수를 적지 않습니다"
+                              "(엔진은 98 을 금액으로 뺍니다). 고른 갈래와 까닭(전환 · 상환 조건, 주석 쪽)을 사유로 적어 닫습니다"
+                              % (format(int(우선주["기준일값"]), ","), 우선주["태그"], 전글)})
     # 1.1.3(A5) — 리스 구분(운용 · 금융)을 잔액일마다 따로 적는다. 39 · 47 · 19 는 둘을 합친 행이라 US GAAP 운용리스(리스료가 영업비용에 남는다)를
     #   브리지에서 또 빼면 이중 차감이다 — `리스판정.py` 가 이 칸을 읽어 회계기준 · 리스 구분으로 판정하고 고친다(행 값은 여기서 바꾸지 않는다)
     리스구분 = {"회계기준": "US GAAP" if us else ("IFRS" if ifrs else None), "잔액일": list(기준일들)}
@@ -1964,6 +2052,16 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                                % (format(int(_값(39, n - 1) or 0), ","), format(int(_값(47, n - 1) or 0), ","),
                                   "표시줄 목록 %s" % " · ".join(금융in운용) if 금융in운용 else "운용리스 만기표 대조",
                                   (", 직전 합계 열 %s 금융리스 %s" % (기준일들[앞], format(int(앞금), ","))) if 앞금 else "")})
+    # 소비처 물음의 지금 읽기(2026-12-06 미국시험 8회 결함 8 · 9회 처리 8, MCD 38): 겹침 · 차입 물음은 「기본」 을 비워 둔다(소비처를 적으면 닫히는 길).
+    #   그런데 넘긴몫이 그 빈 기본을 「어디에도 안 닿음 · 확인할 지금 값이 없음」 으로 읽었다. 엔진은 소비처가 비면 고정 줄(엔진/noa.py 분류고정, 38 은
+    #   이자부부채)대로 읽으므로 물음 글에 그 지금 읽기와 닫는 길을 적는다. 「기본」 칸은 바꾸지 않는다(바꾸면 소비처로 닫힌 옛 줄이 다시 열린다)
+    for q in 기타물음:
+        if q.get("종류") == "소비처" and q.get("번호") is not None and not q.get("기본"):
+            G = _엔진고정분류(q["번호"])
+            if G:
+                로 = "로" if (ord(G[-1]) - 0xAC00) % 28 in (0, 8) else "으로"
+                q["물음"] = q["물음"] + (" 지금 `소비처.%s` 칸이 비어 있으면 엔진은 고정 갈래 「%s」%s 읽습니다(%s). 그 갈래로 두려면 `소비처.%s` 에 「%s」 를 적어 닫습니다"
+                                         % (q["번호"], G, 로, _고정갈래뜻.get(G, ""), q["번호"], G))
     return {"원천": 원천, "태그": 태그, "못찾음": 못찾음, "리스구분": 리스구분,
             "못찾은이름": {str(r): 행이름.get(r, "?") for r in 못찾음},
             "빈필수": 빈필수,
@@ -1973,8 +2071,24 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             "가중주식": 가중, "주식수출처": 주식출처,
             "주식수클래스": {열글[i]: {m: v[0] for m, v in sorted(칸.items())} for i, 칸 in sorted(클쓴.items())},
             "미지급배당": 미지급배당,
+            "우선주": 우선주,
             "전년동기": 전년동기,
             "물음": 자물음 + 기타물음 + 리스물음}
+
+
+_고정갈래뜻 = {"이자부부채": "순차입에 들어 주주가치에서 빠집니다", "비영업자산": "주주가치에 더해집니다", "현금성": "주주가치에 더해집니다",
+           "부채성차감": "주주가치에서 빠집니다"}
+
+
+def _엔진고정분류(r):
+    """13번 행 r 의 소비처가 비었을 때 엔진이 읽는 고정 갈래(엔진/noa.py `분류고정`). 고정 줄이 아니거나 못 읽으면 None."""
+    try:
+        if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from 엔진 import noa as _noa                              # noqa: PLC0415
+        return next((G for G, 지도 in _noa.분류고정.items() if int(r) in 지도), None)
+    except Exception:                                        # noqa: BLE001: 못 읽으면 종전처럼 비운다
+        return None
 
 
 def _달말(y, m):
