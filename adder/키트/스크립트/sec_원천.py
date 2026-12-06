@@ -326,8 +326,15 @@ _기본문턱 = {
     "주식수가중대조띠": (0.9, 1.1),
     "자기주식금액태그": ("TreasuryStockValue", "TreasuryStockCommonValue"),
     "기타자산물음행": (13, 29, 30, 31),
+    "미지급배당태그": ("DividendsPayableCurrent", "DividendsPayableCurrentAndNoncurrent"),
+    "미지급배당품을행": (35, 43, 36, 40, 34),
+    "제한자산태그": ("RestrictedCashAndInvestmentsCurrent", "RestrictedCashCurrent", "RestrictedCashAndCashEquivalentsAtCarryingValue",
+               "RestrictedInvestmentsCurrent", "RestrictedCashAndCashEquivalentsCurrent"),
+    "제한자산물음행": (7, 8, 9),
     "겹침대조행": ((7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 24, 26, 27, 28, 29, 30, 31),
               (34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49, 51, 53)),
+    "겹침같은갈래": ((7, 8, 9, 13, 15, 20, 27, 28, 29, 30, 31), (10, 14, 15, 30, 31), (11, 12, 15, 26, 31), (17, 18, 19, 21, 24, 31),
+               (34, 35, 36, 40, 41, 42, 43), (37, 38, 39, 42, 45, 46, 47, 51, 53), (48, 49, 51, 53)),
     "기타자산물음몫": (0.01,),
     "리스합계허용": (0.005,),
     "오십삼주살필해수": (6,),
@@ -335,6 +342,7 @@ _기본문턱 = {
     "영업외대조허용": (0.002,),
     "유동차입대체태그": ("DebtCurrent", "LongTermNotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent"),
     "유동차입총액태그": ("DebtCurrent",),
+    "장기부채총액태그": ("LongTermDebt",),
     "판관잔여닫기태그": ("+RestructuringCharges", "+RestructuringCosts", "+RestructuringCostsAndAssetImpairmentCharges",
                     "+RestructuringSettlementAndImpairmentProvisions", "+OtherCostAndExpenseOperating", "-OtherOperatingIncomeExpenseNet",
                     "+BusinessCombinationAcquisitionRelatedCosts", "+AssetImpairmentCharges"),
@@ -371,6 +379,12 @@ _가중띠 = _문턱("주식수가중대조띠")
 _자기주식금액태그 = tuple(t for t in _문턱("자기주식금액태그") if isinstance(t, str))
 _기타자산물음행 = tuple(int(r) for r in _문턱("기타자산물음행") if isinstance(r, int) and not isinstance(r, bool))
 _기타자산물음몫 = float(_문턱("기타자산물음몫")[0])
+_제한자산태그 = tuple(t for t in _문턱("제한자산태그") if isinstance(t, str))
+_제한자산물음행 = tuple(int(r) for r in _문턱("제한자산물음행") if isinstance(r, int) and not isinstance(r, bool))
+_겹침같은갈래 = tuple(tuple(int(r) for r in g if isinstance(r, int) and not isinstance(r, bool)) for g in _문턱("겹침같은갈래") if isinstance(g, (list, tuple)))
+_장기부채총액태그 = tuple(t for t in _문턱("장기부채총액태그") if isinstance(t, str))
+_미지급배당태그 = tuple(t for t in _문턱("미지급배당태그") if isinstance(t, str))
+_미지급배당품을행 = tuple(int(r) for r in _문턱("미지급배당품을행") if isinstance(r, int) and not isinstance(r, bool))
 _겹침대조행 = tuple(tuple(int(r) for r in g if isinstance(r, int) and not isinstance(r, bool))
                 for g in _문턱("겹침대조행") if isinstance(g, (list, tuple)))
 _리스합계허용 = float(_문턱("리스합계허용")[0])
@@ -685,6 +699,38 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             if all(x is None for x in 셋):
                 못찾음.append(행)
 
+    # 전년 동기 누계(2026-12-06 미국시험 7회 결함 7, LOW): 기준일 열이 누계(9M · 1H · 1Q)면 한 해 앞 같은 기간의 손익 흐름(10-Q 가 함께 내는 전년 누계)을
+    #   `전년동기` 에 싣는다. 잔여기간.py 전년 동기 길의 재료다(국내 dart_원천 의 같은 칸과 같은 꼴 · 값은 태그 그대로, 뒤의 보정 없음). 못 찾으면 비우고 주의
+    전년동기 = None
+    if us and n and 흐름기간들 and _일수(흐름기간들[-1][1], 흐름기간들[-1][0]) < 350:
+        def _한해앞(d):
+            y, m, dd = (int(x) for x in d[:10].split("-"))
+            try:
+                return datetime.date(y - 1, m, dd).isoformat()
+            except ValueError:                                # 2월 29일
+                return datetime.date(y - 1, m, 28).isoformat()
+        앞시, 앞끝 = _한해앞(흐름기간들[-1][0]), _한해앞(흐름기간들[-1][1])
+        전 = {}
+        _쓴앞 = set(쓴날짜)                                   # 이 셈의 근접은 열 날짜 알림에 넣지 않는다
+        for 행, (합산, 후보) in sorted(흐름표.items()):
+            뽑 = 흐름뽑기(앞시, 앞끝)
+            if 합산:
+                v, _t = _고르기(us, 후보, 뽑, 통화)
+            else:
+                v = None
+                for one in 후보:
+                    v, _t = _고르기(us, (one,), 뽑, 통화)
+                    if v is not None:
+                        break
+            if v is not None:
+                전[str(행)] = v
+        쓴날짜.intersection_update(_쓴앞)
+        if 전.get("62") is not None:
+            전년동기 = {"설명": "기준일 누계 열의 전년 같은 기간 누계(%s ~ %s, ±%d일 근접 · 손익 흐름 줄만 · 태그 값 그대로 · 통화 단위)" % (앞시, 앞끝, 근접),
+                     "기간": [앞시, 앞끝], "원천": 전}
+        else:
+            주의.append("**전년 동기 누계(%s ~ %s) 매출을 찾지 못했습니다.** 잔여기간.py 전년 동기 길의 재료가 없습니다. 10-Q 손익의 전년 누계 열을 "
+                       "관측.잔여기간.전년동기누계 에 적으십시오" % (앞시, 앞끝))
     # 주식수 칸마다의 출처(2026-12-05 미국시험 3회 결함 8): 어느 태그 · 어느 날 사실 · 어느 공시. `공시채움.py` ⑤ 가 95 · 96 을 옮길 때 근거에 적는다
     주식출처 = {str(행): [None] * n for 행 in 주식표}
 
@@ -1662,28 +1708,120 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                    "소비처를 정하도록 물음을 올렸습니다" % (" · ".join("%d %s" % (q["번호"], format(int(q["금액"]), ",")) for q in 기타물음),
                                                     100.0 * _기타자산물음몫))
     # 같은 금액 겹침(2026-12-05 미국시험 6회 결함 4, SBUX 27 · 29): 주의와 소비처 물음에 적는다. 그 행에 기타 자산 물음이 이미 있으면 그 글에 잇는다
+    #   (2026-12-06 미국시험 7회 결함 6, LOW 18 · 29 277) 서로 다른 갈래(문턱 겹침같은갈래)의 두 행은 우연히 같을 수 있어 물음 없이 주의만 둔다
+    def _물음잇기(a, b, 금액, 물글):
+        옛 = next((q for q in 기타물음 if q.get("번호") in (b, a)), None)
+        if 옛 is not None:
+            옛["물음"] = 옛["물음"] + " 또한 " + 물글
+            옛["겹침"] = sorted(set(옛.get("겹침") or []) | {a, b})
+        else:
+            기타물음.append({"번호": b, "종류": "소비처", "이름": 행이름.get(b, ""), "금액": 금액,
+                          "기본": "비영업자산" if b in _기타자산물음행 else None, "겹침": [a, b], "물음": 물글})
+    _닫는길 = (" 소비처만 「명시적 제외」 로 적으면 브리지에서는 빠지지만 13번 자산 · 부채 합(대차 I-01)은 그 금액을 두 번 센 채로 남습니다. "
+             "대차까지 닫으려면 두 번 든 행의 그 열 값을 표면 줄대로 고치고(대개 0) 근거를 적습니다")
     _겹 = 같은금액겹침(원천, 태그, n)
     if _겹:
         짝 = {}
         for x in _겹:
             짝.setdefault(x["행"], []).append(x)
-        글들 = []
+        글들, 우연 = [], []
         for (a, b), xs in sorted(짝.items()):
             열들 = "·".join(열글[x["열"]] for x in xs)
             글 = ("%s열 %d %s(%s)과 %d %s(%s)이 같은 금액 %s" % (열들, a, 행이름.get(a, ""), xs[0]["태그"][0], b, 행이름.get(b, ""), xs[0]["태그"][1],
                                                      " · ".join(format(int(x["금액"]), ",") for x in xs)))
+            if _겹침같은갈래 and not any(a in g and b in g for g in _겹침같은갈래):
+                우연.append(글)
+                continue
             글들.append(글)
             물글 = ("%s 입니다. 공시 표면 줄 하나를 두 태그가 가리키면 두 번 셉니다(자산이면 비영업자산 · 자산 합이 과대). 재무상태표 표면 줄과 주석으로 "
-                   "한 행에만 남기고 다른 행의 소비처를 「명시적 제외」 로 적거나, 서로 다른 줄이면 그 까닭을 사유로 적습니다" % 글)
-            옛 = next((q for q in 기타물음 if q.get("번호") in (b, a)), None)
-            if 옛 is not None:
-                옛["물음"] = 옛["물음"] + " 또한 " + 물글
-                옛["겹침"] = sorted(set(옛.get("겹침") or []) | {a, b})
-            else:
-                기타물음.append({"번호": b, "종류": "소비처", "이름": 행이름.get(b, ""), "금액": xs[-1]["금액"],
-                              "기본": "비영업자산" if b in _기타자산물음행 else None, "겹침": [a, b], "물음": 물글})
-        주의.append("**같은 금액이 두 행에 실렸습니다**(%s). 표면 줄 하나를 두 태그가 가리키면 두 번 셉니다. 어느 행에 둘지 소비처 물음으로 올렸습니다"
-                   "(값은 고치지 않았습니다)" % " / ".join(글들))
+                   "한 행에만 남기고 다른 행의 소비처를 「명시적 제외」 로 적거나, 서로 다른 줄이면 그 까닭을 사유로 적습니다." % 글) + _닫는길
+            _물음잇기(a, b, xs[-1]["금액"], 물글)
+        if 글들:
+            주의.append("**같은 금액이 두 행에 실렸습니다**(%s). 표면 줄 하나를 두 태그가 가리키면 두 번 셉니다. 어느 행에 둘지 소비처 물음으로 올렸습니다"
+                       "(값은 고치지 않았습니다)" % " / ".join(글들))
+        if 우연:
+            주의.append("**서로 다른 갈래의 두 행이 같은 금액입니다**(%s). 태그와 갈래가 달라 우연히 같을 수 있어 물음은 세우지 않았습니다. "
+                       "원문 재무상태표에 두 줄이 따로 있으면 그대로 둡니다(값은 고치지 않았습니다)" % " / ".join(우연))
+    # 차입 행 겹침(2026-12-06 미국시험 7회 결함 6, MCD FY2025 37 CommercialPaper 798 · 38 725): 장기부채 총액 태그(LongTermDebt. 유동 몫을 품는 개념)가
+    #   그 열 45(+46)와 같은데 38 이 따로 있으면, 38(과 같은 열 37)은 45 안의 금액이거나 주석 금액이다. 같은 금액이 아니라 같은 겹침 규칙이 못 본다
+    _차겹 = []
+    for i in range(n):
+        유, 비 = _값(38, i), (_값(45, i) or 0.0) + (_값(46, i) or 0.0)
+        if not 유 or not 비:
+            continue
+        총, 총태그 = None, None
+        for t in _장기부채총액태그:
+            총 = _고르기(us, (t,), 잔액뽑기(기준일들[i]), 통화)[0] if us else None
+            if 총 is not None:
+                총태그 = t
+                break
+        허 = max(1.0, abs(비) * 1e-4)
+        if 총 is None or abs(총 - 비) > 허 or abs(총 - 비 - 유) <= 허:
+            continue
+        단 = _값(37, i)
+        _차겹.append((i, 총태그, 총, 비, 유, 단))
+    if _차겹:
+        글들 = ["%s열 %s %s = 45%s %s, 38 %s(%s)%s" % (열글[i], t, format(int(총), ","), "+46" if _값(46, i) else "", format(int(비), ","), format(int(유), ","),
+                                                  " · ".join(태그.get("38") or []) or "?",
+                                                  (", 37 %s(%s)" % (format(int(단), ","), " · ".join(태그.get("37") or []) or "?")) if 단 else "")
+                for i, t, 총, 비, 유, 단 in _차겹]
+        주의.append("**장기부채 총액 태그가 45 와 같은데 38(유동성장기부채)이 따로 있습니다**(%s). 총액이 유동 몫을 품는 개념이라 38(과 같은 열 37)은 45 안의 금액이거나 "
+                   "주석 금액일 수 있어 두 번 셉니다. 차입 물음으로 올렸습니다(값은 고치지 않았습니다)" % " / ".join(글들))
+        _물음잇기(37, 38, _차겹[-1][4],
+                 "%s 입니다. 장기부채 총액(유동 몫 포함 개념)이 45 와 같으니 표면에 유동 몫이 따로 없을 수 있습니다(상업어음을 장기부채로 분류하는 회사도 있습니다). "
+                 "원문 재무상태표 표면 줄로 38 · 37 이 45 안의 금액인지 보고, 그렇다면 그 열 38 · 37 을 고치고 근거를 적거나 서로 다른 줄이면 그 까닭을 사유로 적습니다"
+                 % " / ".join(글들))
+    # 제한 자산(2026-12-06 미국시험 7회 결함 6, LOW 8 ShortTermInvestments 307 = RestrictedCashAndInvestmentsCurrent 307): 현금성 행(기본 「현금성」)의 기준일 열이
+    #   제한 자산 태그와 같은 금액이거나 그 행 태그 이름이 제한(Restricted)이면 소비처 물음. 사용 제한 자산이 현금성으로 브리지에 더해진다. 분류는 사람 몫
+    for r in _제한자산물음행:
+        v = _값(r, n - 1)
+        if not v:
+            continue
+        같 = None
+        for t in _제한자산태그:
+            w = _고르기(us, (t,), 잔액뽑기(기준일들[n - 1]), 통화)[0] if us else None
+            if w and abs(w - v) <= max(1.0, abs(v) * 1e-6):
+                같 = t
+                break
+        이름제한 = [t for t in (태그.get(str(r)) or []) if "Restricted" in t]
+        if not (같 or 이름제한):
+            continue
+        까닭 = ("제한 자산 태그 %s 와 같은 금액" % 같) if 같 else ("태그 이름이 제한 자산(%s)" % " · ".join(이름제한))
+        주의.append("**%d %s 기준일 열 %s 이 %s입니다.** 사용이 제한된 자산이면 스캐폴드 기본(현금성)대로 브리지에 더해지면 안 됩니다. 소비처 물음으로 올렸습니다"
+                   "(값은 고치지 않았습니다)" % (r, 행이름.get(r, ""), format(int(v), ","), 까닭))
+        기타물음.append({"번호": r, "종류": "소비처", "이름": 행이름.get(r, ""), "금액": v, "기본": "현금성", "제한": 같 or 이름제한,
+                      "물음": "기준일 열 %d %s %s(태그 %s)이 %s입니다. 스캐폴드 기본(현금성)대로 두면 주주가치에 더해집니다. 주석(restricted cash · investments)으로 "
+                              "사용 제한과 그 까닭(보험 · 담보 · 법정 예치)을 보고 소비처(%s)를 정합니다. 제한이 없으면 그 까닭을 사유로 적습니다"
+                              % (r, 행이름.get(r, ""), format(int(v), ","), " · ".join(태그.get(str(r)) or []) or "?", 까닭,
+                                 " · ".join(("현금성", "비영업자산", "운전자본", "명시적 제외")))})
+    # 미지급배당 몫(2026-12-06 미국시험 7회 상위 다섯 2, SBUX 35 · LOW 43): F 미지급배당 태그가 어느 13번 행에도 따로 실리지 않았으면 운전자본 부채 행
+    #   (35 · 43 따위) 안에 묶여 있다. 그대로면 브리지에서 빠지지 않고 사이 단계가 133 에 지급 현금을 또 적으면 두 번 뺀다. 값은 옮기지 않고
+    #   가를 물음(번호 없는 원천 물음 · 사유로 닫는다. 42 칸 0 으로 저절로 닫히지 않게)과 주의를 세운다. 어느 행에 묶였는지는 공시 주석으로 사람이 정한다(후보만 적는다)
+    미지급배당 = None
+    if us and n:
+        _쓴태그 = {t for ts in 태그.values() for t in (ts or [])}
+        for t in _미지급배당태그:
+            if t in _쓴태그:
+                break
+            v = _고르기(us, (t,), 잔액뽑기(기준일들[n - 1]), 통화)[0]
+            if not v:
+                continue
+            후보 = [r for r in _미지급배당품을행 if (_값(r, n - 1) or 0) >= v]
+            앞열 = ["%s열 %s" % (열글[i], format(int(w), ",")) for i in range(n - 1)
+                   for w in [_고르기(us, (t,), 잔액뽑기(기준일들[i]), 통화)[0]] if w]
+            미지급배당 = {"열": 기준일들[n - 1], "금액": v, "태그": t, "후보행": 후보, "따로": False, "앞열": 앞열}
+            후보글 = (" · ".join("%d %s %s" % (r, 행이름.get(r, ""), format(int(_값(r, n - 1)), ",")) for r in 후보)
+                    or "금액이 그보다 큰 운전자본 부채 행 없음")
+            주의.append("**F 미지급배당 %s(%s)이 13번 어느 행에도 따로 실리지 않았습니다.** 운전자본 부채 행 안에 묶여 있을 수 있습니다(후보 %s). "
+                       "그대로면 브리지에서 빠지지 않습니다. 가를 물음을 올렸습니다(값은 옮기지 않았습니다)%s"
+                       % (format(int(v), ","), t, 후보글, (". 앞 열: %s" % " · ".join(앞열)) if 앞열 else ""))
+            기타물음.append({"번호": None, "종류": "원천", "이름": "미지급배당(F) 가르기", "금액": v, "기본": None, "미지급배당": True,
+                          "물음": "기준일 열 F 미지급배당 %s(%s)이 13번 어느 행에도 따로 실리지 않았습니다. 미국 공시는 대개 미지급비용(35) · 기타유동부채(43) 안에 둡니다"
+                                  "(금액이 그보다 큰 행: %s). 주석(accrued liabilities · other current liabilities 내역)으로 묶인 행을 찾아 그 행 기준일 열에서 이 금액을 빼고 "
+                                  "42 기타금융부채(유동)에 근거와 함께 적습니다(브리지에서 빠지는 자리). 42 로 가르면 F 이전에 선언한 이 배당의 지급 현금을 사이 단계 133 에 다시 적지 않습니다. "
+                                  "가른 뒤에도, 묶여 있지 않거나 가르지 않기로 했어도 그 사실을 사유로 적어 닫습니다(42 칸의 0 은 가른 표지가 아닙니다)"
+                                  % (format(int(v), ","), t, 후보글)})
+            break
     # 1.1.3(A5) — 리스 구분(운용 · 금융)을 잔액일마다 따로 적는다. 39 · 47 · 19 는 둘을 합친 행이라 US GAAP 운용리스(리스료가 영업비용에 남는다)를
     #   브리지에서 또 빼면 이중 차감이다 — `리스판정.py` 가 이 칸을 읽어 회계기준 · 리스 구분으로 판정하고 고친다(행 값은 여기서 바꾸지 않는다)
     리스구분 = {"회계기준": "US GAAP" if us else ("IFRS" if ifrs else None), "잔액일": list(기준일들)}
@@ -1727,6 +1865,8 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             "잔액일": 기준일들, "흐름기간": 흐름기간들,
             "가중주식": 가중, "주식수출처": 주식출처,
             "주식수클래스": {열글[i]: {m: v[0] for m, v in sorted(칸.items())} for i, 칸 in sorted(클쓴.items())},
+            "미지급배당": 미지급배당,
+            "전년동기": 전년동기,
             "물음": 자물음 + 기타물음 + 리스물음}
 
 
@@ -1952,6 +2092,29 @@ def main():
                          "기준일 열만 실제 재무기준일을 보입니다%s. 예측 해는 12개월로 셉니다. 앞으로 %d해: %s. 53주 해의 매출 · 비용은 한 주가 더 들어 "
                          "증가율이 약 1.9%% 튑니다. 10-K 회계연도 정의로 규칙을 확인하고, 그 해 가정에 반영할지 사람이 정합니다(값은 고치지 않았습니다)"
                          % (오["요일"], len(오["이력"]), ("(%s)" % " · ".join(다름)) if 다름 else "", int(_문턱("오십삼주살필해수")[0]), 글53))
+    # 회계연도 이름(2026-12-06 미국시험 7회 결함 7, LOW): 키트 열 이름은 회계연도가 끝나는 해(FY2027)인데 회사는 시작 해로 부를 수 있다(Lowe's 「Fiscal 2026」).
+    #   10-K 의 문서 회계연도(companyfacts fy)와 회계연도 말(가까운 월말)의 해가 최근 10-K 셋에서 같은 폭으로 어긋나면 주의 한 줄(값 · 열은 그대로)
+    try:
+        _건 = {}
+        for ns in ("us-gaap", "ifrs-full"):
+            for arr in (((cf.get("facts") or {}).get(ns) or {}).get("Assets") or {}).get("units", {}).values():
+                for x in arr:
+                    if (x.get("form") or "").startswith(("10-K", "20-F", "40-F")) and x.get("end") and "start" not in x and x.get("fy") and x.get("accn"):
+                        _건.setdefault(x["accn"], []).append(x)
+        _쌍 = []
+        for xs in _건.values():
+            끝 = max(x["end"] for x in xs)
+            m = _기간축().가까운월말(끝)
+            _쌍.append((끝, int(xs[0]["fy"]), (m[0] if m else datetime.date.fromisoformat(끝)).year))
+        _쌍 = sorted(_쌍)[-3:]
+        _차 = {k - f for _e, f, k in _쌍}
+        if len(_쌍) >= 2 and len(_차) == 1 and 0 not in _차:
+            e, f, k = _쌍[-1]
+            out["주의"].append("**회사가 부르는 회계연도 이름과 키트 열 이름이 %+d해 다릅니다.** 10-K 의 문서 회계연도는 %d 인데 그 회계연도 말(%s)의 해로 세우는 키트 열은 "
+                             "FY%d 입니다. 공시 · 콜의 「Fiscal %d」 는 키트 FY%d 열입니다(열 이름과 값은 그대로)" % (k - f, f, e, k, f, k))
+            out["회계연도이름차"] = k - f
+    except Exception:                                        # noqa: BLE001: 알림일 뿐
+        pass
     # **기준일이 회사의 분기 종료일인가 — 태그 경보보다 먼저 본다** (2026-10-16, S1 리뷰).
     # 1월 결산 회사(NVDA · CRM)를 6/30 으로 돌리면 셋째 열이 통째로 비고 「태그 끊김」이 일곱 줄 뜬다 — 태그가 아니라
     # 기준일이 회사의 분기말과 어긋난 것이다. 그러면 없는 태그를 찾느라 상한을 쓰거나 다른 기간 값으로 손으로 메운다.

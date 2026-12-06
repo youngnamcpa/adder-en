@@ -2436,15 +2436,35 @@ def _세율까닭(근글, 갈래):
         if _세re.fullmatch(r"[\x00-\x7f]+", w_):
             return _세re.search(r"(?<![A-Za-z0-9])%s%s" % (_세re.escape(w_), 끝), 글, _세re.I) is not None
         return w_ in 글
-    마디 = _마디꼴.split(근글 or "")
+    마디 = _마디꼴.split((" ".join("%s" % x for x in 근글 if x) if isinstance(근글, (list, tuple)) else 근글) or "")
     if 갈래 == "예측낮음":                                    # 유효세율 갈래는 이 부정 낱말을 쓰지 않고 아래 부정 마디 꼴로 거른다
         마디 = [m for m in 마디 if not any(있나(w_, m, "(?![A-Za-z0-9])") for w_ in 낱.get("부정") or [])]
-    elif 갈래 == "유효세율":                                  # 고침 41회 F27-5. 「근거 없음 · 확인 안 됨」 같은 부정 마디는 까닭이 아니다(판단값 세율까닭부정마디)
-        def 부정마디(w_, m):
+    elif 갈래 == "유효세율":                                  # 고침 41회 F27-5. 「근거 없음 · 확인 안 됨」 같은 부정 꼴은 까닭이 아니다(판단값 세율까닭부정마디)
+        # 고침 42회 H28-2. 부정 · 미결 꼴이 글 어디에 있든(쉼표 · 괄호 · 줄표 · 쌍반점으로 뗀 마디도) 그 글은 까닭이 아니다. 이중부정도 까닭이 아니다.
+        # 「…가 아니라 …」(판단값 세율까닭대조꼴)는 뒤 절만 읽고, 「미반영 사유:」 머리(세율까닭사유머리)는 부정이 아니다.
+        # 까닭 낱말을 지우고 남는 글자가 세율까닭최소글자보다 적으면(「유효세율」 · 「국가별」 낱말 하나) 까닭이 아니다. 근거 칸 목록을 받으면
+        # 까닭 낱말이 든 칸 안에서 센다(다른 칸의 출처 · 날짜 글자로 낱말 하나만 적은 칸이 닫히지 않게)
+        칸들 = ["%s" % x for x in 근글 if x] if isinstance(근글, (list, tuple)) else ["%s" % (근글 or "")]
+        글 = " ".join(칸들)
+        대 = list(_세re.finditer(_문턱("세율까닭대조꼴"), 글))
+        if 대:
+            글 = 글[대[-1].end():]
+            칸들 = [글]
+        글 = _세re.sub(_문턱("세율까닭사유머리"), " ", 글)
+        칸들 = [_세re.sub(_문턱("세율까닭사유머리"), " ", x) for x in 칸들]
+
+        def 부정(w_):
             if _세re.fullmatch(r"[\x00-\x7f]+", w_):
-                return _세re.search(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % r"\s+".join(_세re.escape(x) for x in w_.split()), m, _세re.I) is not None
-            return _세re.sub(r"\s+", "", w_) in _세re.sub(r"\s+", "", m)
-        마디 = [m for m in 마디 if not any(부정마디(w_, m) for w_ in _문턱("세율까닭부정마디") or [])]
+                return _세re.search(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % r"\s+".join(_세re.escape(x) for x in w_.split()), 글, _세re.I) is not None
+            return _세re.sub(r"[\s:：]+", "", w_) in _세re.sub(r"[\s:：]+", "", 글)
+        if any(부정(w_) for w_ in _문턱("세율까닭부정마디") or []):
+            return False
+
+        def 남글자(x):
+            for w_ in sorted(낱.get(갈래) or [], key=len, reverse=True):
+                x = _세re.sub(_세re.escape(w_), " ", x, flags=_세re.I)
+            return len(_세re.findall(r"[^\W_]", x))
+        return any(any(있나(w_, x) for w_ in 낱.get(갈래) or []) and 남글자(x) >= _문턱("세율까닭최소글자") for x in 칸들)
     return any(있나(w_, m) for m in 마디 for w_ in 낱.get(갈래) or [])
 
 
@@ -2499,7 +2519,7 @@ def _유효세율대조(가정, p, tv, 근글, 경보, 목록, 법=None):
          % (시 if 시 in tv else "", t * 100, 중 * 100, " · ".join("%s %.1f%%" % (c, v * 100) for c, v in sorted(율.items()))))
     if abs(중 - t) <= 문:
         목록.append(글 + " · 판단값 폭 %.0f%%p 안" % (문 * 100))
-    elif _세율까닭(근글, "유효세율"):
+    elif _세율까닭((가정.get("근거") or {}).get("196") if isinstance((가정.get("근거") or {}).get("196"), list) else 근글, "유효세율"):   # 고침 42회 H28-2. 칸마다 센다
         목록.append(글 + " · 근거 196 이 까닭을 적었다")
     else:
         # 판정 4회차. 국내 구간 세율은 아래 세율표 줄과 같은 값으로 적는다(196 값을 국내 구간 세율로 읽지 않게)
@@ -11801,7 +11821,30 @@ def 리스한방식검사(가정, 라벨):
         return 오류, 경보, 목록
     # 미국시험 5회 새 결함 3. 기준일 열 39 · 47 에 금융리스가 섞였는데 금액을 모르면(운용 태그가 합계) 스위치 「제외」 에서 금융리스가 순차입에서 빠진다
     if 판.get("금융섞임") and (판["판정"] == "이중 차감" or 판["스위치"] == "제외"):
-        경보.append("  리스 금융 몫 섞임: %s(이자부부채 쪽 판단. 금액과 근거를 38 · 45 에 적거나 검토의견.R-168 에 까닭)" % 판["금융섞임"])
+        # 미국시험 7회 결함 7(MCD). 기준일 열 39 + 47 이 원천 조립보다 작아지고 그만큼 38 + 45 가 커졌으면 사람이 금융 몫을 옮긴 것이다. 경보 대신 목록
+        옮 = None
+        try:
+            from 엔진.읽개 import _기준일값, 축내기               # noqa: PLC0415
+            _축 = 축내기(가정)
+            _조 = _리._조립(곳) or {}
+            _배 = float(((가정.get("메타") or {}).get("환산배율")) or 1)
+            def _원(r):
+                v = ((_조.get("원천") or {}).get("%d" % r) or [None])[-1]
+                return (float(v) / _배) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+            def _가(r):
+                v = _기준일값(가정, r, _축)
+                return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+            뺌 = (_원(39) + _원(47)) - (_가(39) + _가(47))
+            더함 = (_가(38) + _가(45)) - (_원(38) + _원(45))
+            if 뺌 > 0 and abs(더함 - 뺌) <= max(1.0, 0.01 * 뺌):
+                옮 = 뺌
+        except Exception:                                        # noqa: BLE001: 못 재면 경보 그대로
+            옮 = None
+        if 옮 is not None:
+            목록.append("  리스 금융 몫 옮김: 기준일 열 39 + 47 이 원천 조립보다 %s 작고 38 + 45 가 그만큼 크다(금융 몫을 이자부부채 줄로 옮긴 것으로 본다). "
+                        "옮긴 금액의 근거는 38 · 45 원천근거에서 본다" % ("{:,.6g}".format(옮)))
+        else:
+            경보.append("  리스 금융 몫 섞임: %s(이자부부채 쪽 판단. 금액과 근거를 38 · 45 에 적거나 검토의견.R-168 에 까닭)" % 판["금융섞임"])
     if 판["판정"] != "이중 차감":
         return 오류, 경보, 목록
     try:
