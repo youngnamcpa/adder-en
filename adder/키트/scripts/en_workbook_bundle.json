@@ -2108,7 +2108,7 @@
   "해당 줄 없음": "matching line not found"
  },
  "letter_ir": {
-  "뜻": "Letter (build_en_letter.py): the earnings call status line. call_phrases is the pattern (case-insensitive) that marks a conference call in the saved earnings release text of the financial data date's quarter (_raw/IR/<date>/); when the IR bundle records no call (IR묶음.py 해당없음) but the release matches it, the Letter says the record conflicts with the filing. reason_max is the longest English reason quoted in the Letter",
+  "뜻": "Letter (build_en_letter.py): the earnings call status line. call_phrases is the pattern (case-insensitive) that marks a conference call in the saved earnings release text of the financial data date's quarter (_raw/IR/<date>/); when the IR bundle records no call (IR묶음.py 해당없음) but the release matches it, the Letter says the record conflicts with the filing. The Letter reads the kit's own IR state first: a record made with --콜있음 (call held, transcript not read) and the kit's call check (IR묶음.콜근거: call sentences stored on the exhibits, the same 8-K body, saved web material and the reason itself, a call word with an event word and no negation). call_phrases is used only when that kit check is not available. reason_max is the longest English reason quoted in the Letter",
   "근거": "US test 9: McDonald's (EX-99.1 'will broadcast its investor earnings conference call'), Coca-Cola ('hosting a conference call') and P&G closed check 63 with a no-call record while the release named a call; the Letter only said the gate passed",
   "call_phrases": "\\b(?:conference\\s+call|earnings\\s+call|investor\\s+call|webcast)s?\\b",
   "reason_max": 200

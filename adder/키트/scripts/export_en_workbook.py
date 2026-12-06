@@ -403,6 +403,9 @@ STRUCTURED_REGEXES += [
     (re.compile(r"10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts"), "10-Q prior-year year-to-date, SEC XBRL companyfacts"),
     (re.compile(r"보정: OperatingExpenses\(잔여와 일치\)"), "adjusted: OperatingExpenses (matches the residual)"),
     (re.compile(r"보정: 합산 ([^()]+?)\(잔여와 일치\)"), r"adjusted: sum \1 (matches the residual)"),
+    # an R&D tag inside SG&A taken out of the line 65 sum, `- <tag>(SG&A 안)`
+    (re.compile(r"보정: 합산 ((?:[^()]|\(SG&A 안\))+?)\(잔여와 일치\)"),
+     lambda m: "adjusted: sum %s (matches the residual)" % m.group(1).replace("(SG&A 안)", " (inside SG&A)")),
     # Sheet 17 column F (동인지도짓기.py): `<assumption path> · A-n(<line label>)`. The label is a kit label (`기타 매출액
     # 증가율`, the 기본형 template's segment 6) or `<segment name> <kit suffix>`, so it goes through the tables whole
     (re.compile(r"^(구조\.[^\s·(]+)\s*·\s*(A-\d+)\((.+)\)$"),
@@ -1328,6 +1331,91 @@ CAPTX_REASONS += [
 ]
 
 
+# 사이자본거래._우선주배당사건 and the XBRL history check: a preferred dividend
+# declared in the same sentence as the common dividend, or a quarterly preferred dividend history with no declaration read
+_PREF_BRANCH_EN = {"없음": "none", "시가차감": "market-value deduction", "부채성": "debt-like", "지분동등": "equity-equivalent",
+                   "모름": "unknown"}
+_PREF_BRANCH = _V(r"없음|시가차감|부채성|지분동등|모름|[^)]+", lambda x: _PREF_BRANCH_EN.get(x, x))
+_PREF_ENGINE = _L("엔진은 우선주 배당을 따로 빼지 않는다(이월 다리는 131 · 132 · 133 만 본다)",
+                  "The engine does not deduct preferred dividends separately (the roll-forward bridge reads only lines 131, "
+                  "132 and 133)")
+_PREF_BRANCHES_DECIDE = _L("이면 98 · 이자부부채가 이 배당을 품는지 보고 ",
+                           ", a person checks whether line 98 or the interest-bearing debt covers this dividend and ")
+
+
+def _tr_pref_verdict(x: str) -> str:
+    """The date verdict inside a preferred dividend reason: a reflecting verdict of the common dividend, or the text of a
+    verdict the tool could not settle (kept as is when no English template knows it)."""
+    if not x:
+        return x
+    # a verdict the tool could not settle is the reason text of a common dividend without its "확인 불가: " head
+    en = _tr_captx_reason("확인 불가: " + x, False)
+    if en and en.startswith("Unverifiable: "):
+        return en[len("Unverifiable: "):]
+    out = []
+    got = _run_frags(_DIV_HEAD, x, 0, out)
+    if got is not None and 0 < got[0] < len(x) and x.startswith(" · ", got[0]):
+        return "".join(out) + "; " + _tr_div_verdict(x[got[0] + 3:])
+    if got is not None and got[0] == len(x) and out:
+        return "".join(out)
+    return _tr_div_verdict(x)
+
+
+def _tr_pref_verdict_cut(x: str) -> str:
+    """The same verdict when the evidence cell cut ends inside it: whole parts in English, the cut part left out, then
+    "..." (the template below ends at the cut, so the caller does not add it)."""
+    parts = x.split(" · ")
+    done = [_tr_pref_verdict(p) for p in parts[:-1]]
+    last = _tr_pref_verdict(parts[-1])
+    if not KO_RE.search(last):
+        done.append(last)
+    return "; ".join(done) + "..."
+
+
+_PREF_HEAD = [
+    _L("확인 불가: 우선주 배당. ", "Unverifiable: preferred dividend. "),
+    _L("같은 선언 문장이 우선주에도 배당을 준다(주당 ",
+       "The same declaration sentence also pays a dividend on preferred stock (sentence read as "), _V(_NUM, "{} USD per share"),
+    _L(" 달러로 읽은 문장). 8-K 에 우선주 주식수가 없어 우선주 몫 총액을 세우지 못했다",
+       "). The 8-K gives no preferred share count, so the preferred total could not be set"),
+    _O(_L("(보통주 몫만 133 에 더했다)", " (only the common share amount was added to line 133)")),
+    _O(_L("(보통주 배당이 아니라 133 에 더하지 않았다)", " (not a common dividend, so nothing was added to line 133)")),
+    _L(". 날짜 판정: ", ". Date verdict: ")]
+
+CAPTX_REASONS += [
+    [*_PREF_HEAD,
+     _V(r".+?(?=\. 참고\(값으로 넣지 않음\):)", _tr_pref_verdict),
+     _L(". 참고(값으로 넣지 않음): ", ". Reference (not entered as a value): "),
+     _O(_L("XBRL ", "XBRL "), _V(_TAG), _L(" 직전 분기 ", " latest quarter "), _V(_NUM), _L(" USD(", " USD (quarter ended "),
+        _V(_DATE), _L(" 분기, 분기 ", ", "), _V(r"\d+", "{} quarters"), _L("번)", ")")),
+     _O(_L("XBRL 우선주 배당 분기 이력 없음(문턱 우선주배당태그)",
+           "no quarterly preferred dividend history in XBRL (none of the preferred dividend tags in the thresholds)")),
+     _L(". ", ". "), _PREF_ENGINE,
+     _L(". 가치조정.우선주 「지분동등」(보통주 환산 수를 956 에)이면 이 배당도 133 에 더한다. 「시가차감」 · 「부채성」 · 「없음」 ",
+        ". If `구조.가치조정.우선주` is equity-equivalent (as-converted common shares on line 956), this dividend is also added to "
+        "line 133. If it is market-value deduction, debt-like or none"),
+     _PREF_BRANCHES_DECIDE,
+     _L("133 에 더할지 사람이 정한다(지금 갈래: ", "decides whether to add it to line 133 (current branch: "), _PREF_BRANCH,
+     _L(")", ")")],
+    [_L("확인 불가: 우선주 배당. ", "Unverifiable: preferred dividend. "), _L("XBRL ", "XBRL "), _V(_TAG),
+     _L(" 에 우선주 배당 분기 이력(분기 ", " shows a quarterly preferred dividend history ("), _V(r"\d+", "{} quarters"),
+     _L("번, 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD, 끝 ", " USD, last "), _V(_DATE),
+     _L(")이 있는데 (F, T] 배당 선언 문장에서 우선주 몫을 읽지 못했다(8-K · 정기보고서). ",
+        "), but no preferred amount was read from an (F, T] dividend declaration (8-Ks and periodic reports). "),
+     _L("사람이 회사 발표로 우선주 배당의 선언일 · 기준일 · 지급일 · 총액을 본다. ",
+        "A person reads the declaration, record and payment dates and the total of the preferred dividend from the company "
+        "announcement. "), _PREF_ENGINE,
+     _L(". 가치조정.우선주 「지분동등」 이면 133 에 더하고, 「시가차감」 · 「부채성」 · 「없음」 ",
+        ". If `구조.가치조정.우선주` is equity-equivalent, it is added to line 133. If it is market-value deduction, debt-like "
+        "or none"), _PREF_BRANCHES_DECIDE,
+     _L("사람이 정한다(지금 갈래: ", "decides (current branch: "), _PREF_BRANCH,
+     _L("). 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다", "). The latest quarter amount is an estimate for reference only and is "
+        "not entered as a value")],
+    # the evidence cell cut (300 or 160 characters) ends inside the date verdict
+    [*_PREF_HEAD, _V(r"(?:(?!\. 참고\(값으로 넣지 않음\):).)+$", _tr_pref_verdict_cut)],
+]
+
+
 def _run_frags(frags, s: str, pos: int, out: list):
     """Match `frags` from `pos`. Returns (pos, cut): cut is True when `s` ended inside a fragment. None if no match."""
     for kind, ko, en in frags:
@@ -1361,23 +1449,37 @@ def _run_frags(frags, s: str, pos: int, out: list):
 def _tr_captx_reason(piece: str, last: bool):
     """One unverified-event reason (`<accession> 확인 불가: …`) in English, or None."""
     piece = piece.strip()
-    m = re.match(r"^(\S+)\s+(?=확인 불가)", piece)
+    if last and re.fullmatch(r"\d[\d-]*", piece):
+        return piece + "..."      # the evidence cell cut ends inside the accession number of the next reason
+    # the accession number before the reason; the evidence cell cut may end inside "확인 불가" itself
+    m = re.match(r"^(\S+)\s+(?=확인 불가|확(?:인(?: (?:불)?)?)?$)", piece)
     acc, body = (m.group(1), piece[m.end():]) if m else ("", piece)
+    first = None
     for frags in CAPTX_REASONS:
         out = []
         got = _run_frags(frags, body, 0, out)
         if got is None or got[0] != len(body) or (got[1] and not last):
             continue
         en = "".join(out).rstrip() + ("..." if got[1] else "")
-        return (acc + " " + en) if acc else en
-    return None
+        en = (acc + " " + en) if acc else en
+        # a cut piece can fit more than one template; take the first that leaves no Korean
+        if not KO_RE.search(IDENT_RE.sub("", en)):
+            return en
+        first = first or en
+    return first
 
 
 def _tr_captx_reasons(s: str):
     """`reason / reason / …` (사이자본거래.줄합계 빈칸까닭) in English, or None when a reason is not known."""
-    pieces = [p for p in _split_top(s.strip(), " / ") if p.strip()]
-    out = [_tr_captx_reason(p, i == len(pieces) - 1) for i, p in enumerate(pieces)]
-    return None if not out or any(x is None for x in out) else " / ".join(out)
+    s = s.strip()
+    cut_at_slash = bool(re.search(r"\s/$", s))     # the evidence cell cut ends right after a " / " separator
+    if cut_at_slash:
+        s = s[:-1].rstrip()
+    pieces = [p for p in _split_top(s, " / ") if p.strip()]
+    out = [_tr_captx_reason(p, i == len(pieces) - 1 and not cut_at_slash) for i, p in enumerate(pieces)]
+    if not out or any(x is None for x in out):
+        return None
+    return " / ".join(out) + (" / ..." if cut_at_slash else "")
 
 
 # 사이자본거래.닫는길: how a person closes an open line (the closing marks also accept "Human confirmed" / "Confirmed none")
