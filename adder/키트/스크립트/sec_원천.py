@@ -375,13 +375,23 @@ _기본문턱 = {
                  "ProceedsFromIssuanceOfRedeemablePreferredStock"),
     "우선주배당태그": ("DividendsPreferredStock", "DividendsPreferredStockCash"),
     "비시장지분태그": ("EquitySecuritiesWithoutReadilyDeterminableFairValueAmount", "CostMethodInvestments"),
+    "사업결합태그": ("PaymentsToAcquireBusinessesNetOfCashAcquired", "PaymentsToAcquireBusinessesGross",
+               "PaymentsToAcquireBusinessesAndInterestInAffiliates", "BusinessCombinationConsiderationTransferred1",
+               "BusinessCombinationProFormaInformationRevenueOfAcquireeSinceAcquisitionDateActual", "BusinessAcquisitionsProFormaRevenue"),
+    "사업결합유출태그": ("PaymentsToAcquireBusinessesNetOfCashAcquired", "PaymentsToAcquireBusinessesGross",
+                 "PaymentsToAcquireBusinessesAndInterestInAffiliates"),
+    "기준일편입물음몫": (0.001,),
+    "상각제외태그": ("Depreciation", "DepreciationNonproduction", "DepreciationExpenseOnPropertyPlantAndEquipment"),
+    "상각제외이름꼴": ("(?i)Exclud\\w*Intangible", "(?i)Exclud\\w*Amorti[sz]ation"),
+    "상각제외꼴": ("(?i)\\b(exclud\\w*|other than|except(ing)?)\\b[^.;:]{0,60}\\bintangible",),
+    "상각포함꼴": ("(?i)\\binclud\\w*\\b[^.;:]{0,60}\\bintangible",),
     "현금합계대체태그": ("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",),
     "현금합계제한태그": ("RestrictedCash", "RestrictedCashCurrent", "RestrictedCashNoncurrent", "RestrictedCashAndCashEquivalents",
                   "RestrictedCashAndCashEquivalentsAtCarryingValue", "RestrictedCashAndCashEquivalentsCurrent", "RestrictedCashAndCashEquivalentsNoncurrent"),
 }
 
 
-_수문턱 = ("분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음", "기타자산물음몫", "지분법시가차몫", "리스합계허용", "상각태그전환배", "오십삼주살필해수")
+_수문턱 = ("기준일편입물음몫", "분할의심띠", "주식수가중대조띠", "영업외대조허용", "판관잔여닫기묶음", "기타자산물음몫", "지분법시가차몫", "리스합계허용", "상각태그전환배", "오십삼주살필해수")
 
 
 def _문턱(키):
@@ -424,6 +434,25 @@ _우선주주식수태그 = tuple(t for t in _문턱("우선주주식수태그")
 _우선주발행태그 = tuple(t for t in _문턱("우선주발행태그") if isinstance(t, str))
 _우선주배당태그 = tuple(t for t in _문턱("우선주배당태그") if isinstance(t, str))
 _비시장지분태그 = tuple(t for t in _문턱("비시장지분태그") if isinstance(t, str))
+_사업결합태그 = tuple(t for t in _문턱("사업결합태그") if isinstance(t, str))
+_사업결합유출태그 = tuple(t for t in _문턱("사업결합유출태그") if isinstance(t, str))
+_기준일편입물음몫 = float(_문턱("기준일편입물음몫")[0])
+_상각제외태그 = tuple(t for t in _문턱("상각제외태그") if isinstance(t, str))
+
+
+def _꼴들(키):
+    낸 = []
+    for t in _문턱(키):
+        try:
+            낸.append(re.compile(t))
+        except (re.error, TypeError):
+            continue
+    return tuple(낸)
+
+
+_상각제외이름꼴 = _꼴들("상각제외이름꼴")
+_상각제외꼴 = _꼴들("상각제외꼴")
+_상각포함꼴 = _꼴들("상각포함꼴")
 _현금합계대체 = tuple(t for t in _문턱("현금합계대체태그") if isinstance(t, str))
 _현금합계제한 = tuple(t for t in _문턱("현금합계제한태그") if isinstance(t, str))
 _미지급배당품을행 = tuple(int(r) for r in _문턱("미지급배당품을행") if isinstance(r, int) and not isinstance(r, bool))
@@ -638,6 +667,91 @@ def 리스표시줄(폴더):
                 날줄[d] = sorted(set(날줄.get(d) or []) | v)
             낸[k] = {"줄": sorted(x["줄"]), "날": sorted(set(x["날"]) | set(옛.get("날") or [])), "접수": x["접수"], "날줄": 날줄}
     return 낸
+
+
+_속성꼴 = re.compile(r'([\w:.-]+)\s*=\s*"([^"]*)"')
+_라벨요소꼴 = re.compile(r"<(?:[\w.-]+:)?(loc|labelArc|label)\b([^>]*?)(/?)>", re.S)
+
+
+def _상각글다듬기(t):
+    import html as _h                                        # noqa: PLC0415
+    t = re.sub(r"<[^>]+>", " ", t)
+    t = _h.unescape(t)
+    t = re.sub(r"[\$()\u200b\u00a0]|(?<![A-Za-z])[-\u2014\u2013]?\d[\d,.]*|(?<!\S)[-\u2014\u2013](?!\S)", " ", t)
+    return " ".join(t.split())
+
+
+def 상각줄이름(태그, raw=None, xbrl폴더=None):
+    """그 us-gaap `태그` 의 회사 라벨(`_raw/xbrl/*_lab.xml`)과 원문 표 줄 이름(`_raw/*.htm` 인라인 XBRL 에서 그 태그 값이 든 표 줄의 글): [(어디, 글)].
+    라벨은 loc(href 끝 #us-gaap_태그) · labelArc · label 을 이어 찾는다(role 가리지 않음). 같은 글은 한 번만. 파일이 없으면 빈 목록."""
+    raw = raw or RAW
+    폴더 = xbrl폴더 if xbrl폴더 is not None else os.path.join(raw, "xbrl")
+    낸, 본 = [], set()
+    if os.path.isdir(폴더):
+        for 이름 in sorted(os.listdir(폴더)):
+            if not 이름.lower().endswith("_lab.xml"):
+                continue
+            try:
+                글 = io.open(os.path.join(폴더, 이름), encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            if ("_" + 태그) not in 글:
+                continue
+            locs, arcs = set(), set()
+            for m in _라벨요소꼴.finditer(글):
+                a = dict(_속성꼴.findall(m.group(2)))
+                if m.group(1) == "loc" and (a.get("xlink:href") or "").endswith("#us-gaap_" + 태그):
+                    locs.add(a.get("xlink:label"))
+            for m in _라벨요소꼴.finditer(글):
+                a = dict(_속성꼴.findall(m.group(2)))
+                if m.group(1) == "labelArc" and a.get("xlink:from") in locs:
+                    arcs.add(a.get("xlink:to"))
+            for m in re.finditer(r"<(?:[\w.-]+:)?label\b([^>]*)>(.*?)</(?:[\w.-]+:)?label>", 글, re.S):
+                a = dict(_속성꼴.findall(m.group(1)))
+                if a.get("xlink:label") in arcs and "documentation" not in (a.get("xlink:role") or ""):
+                    t = _상각글다듬기(m.group(2))
+                    if t and t.lower() not in 본:
+                        본.add(t.lower())
+                        낸.append(("라벨 " + 이름, t))
+    if os.path.isdir(raw):
+        이름꼴 = re.compile(r'name="us-gaap:%s"' % re.escape(태그))
+        for 이름 in sorted(os.listdir(raw)):
+            if not 이름.lower().endswith((".htm", ".html")):
+                continue
+            try:
+                글 = io.open(os.path.join(raw, 이름), encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            for m in 이름꼴.finditer(글):
+                a = 글.rfind("<tr", 0, m.start())
+                if a < 0 or m.start() - a > 20000:
+                    continue
+                t = 글[a:m.start()]
+                t = _상각글다듬기(re.sub(r"<[^>]*$", "", t))
+                if t and t.lower() not in 본:
+                    본.add(t.lower())
+                    낸.append(("원문 줄 " + 이름, t))
+    return 낸
+
+
+def 상각범위(태그, raw=None, xbrl폴더=None):
+    """상각 태그(77 · 동인원천 579)가 무형자산상각을 담는지: (판정, 근거 [(어디, 글)]). 판정 「제외」 · 「포함」 · 「모름」.
+    ① 태그 이름이 문턱 상각제외태그이거나 상각제외이름꼴에 맞으면 제외. ② 라벨 · 원문 줄 이름(`상각줄이름`) 가운데 상각제외꼴에 맞는 글이 있고
+    상각포함꼴에 맞는 글이 없으면 제외, 포함꼴만 맞으면 포함, 둘 다 맞으면 모름(엇갈림). ③ 둘 다 안 맞으면 라벨 · 줄 이름이 있을 때 포함(태그 뜻대로 합계),
+    하나도 못 찾으면 모름. 미국시험 11회 새 1(HD): DepreciationDepletionAndAmortization 의 회사 라벨 · 현금흐름표 줄이
+    「Depreciation and amortization, excluding amortization of intangible assets」 라 78 을 담지 않는다."""
+    if 태그 in _상각제외태그 or any(p.search(태그) for p in _상각제외이름꼴):
+        return "제외", [("태그 이름", 태그)]
+    줄 = 상각줄이름(태그, raw, xbrl폴더)
+    제 = [x for x in 줄 if any(p.search(x[1]) for p in _상각제외꼴)]
+    포 = [x for x in 줄 if any(p.search(x[1]) for p in _상각포함꼴)]
+    if 제 and 포:
+        return "모름", 제 + 포
+    if 제:
+        return "제외", 제
+    if 포:
+        return "포함", 포
+    return ("포함", 줄) if 줄 else ("모름", [])
 
 
 def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
@@ -1107,6 +1221,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     #   ② 기준 태그가 빈 열은 **다른 태그가 기준 태그와 겹치는 열에서 값이 맞을 때만**(±0.5%) 메운다
     #      — 같은 범위라는 증거가 있을 때만 잇는다(sec_앵커 의 이음 규칙과 같다)
     #   ③ 못 메운 열은 비우고 적는다
+    _상각물음 = []
     if not any("ifrs:" in t for t in (태그.get("77") or [])):
         후보77 = 흐름표[77][1]
         값표 = {}
@@ -1168,7 +1283,22 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             합계꼴 = ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                     "DepreciationAmortizationAndAccretionNet")
             칠팔 = list(원천.get("78") or [None] * n)
+            # 미국시험 11회 새 1(HD): 합계꼴 태그라도 회사 라벨 · 원문 줄 이름이 「excluding amortization of intangible assets」 면 78 을 담지 않는다.
+            #   뜻을 가린 뒤에만 뺀다. 제외면 빼지 않고, 가리지 못하면 종전대로 빼되 주의와 원천 물음(77)을 세운다
+            범위, 범위근거 = ("", [])
             if 기준 in 합계꼴 and any(v is not None for v in 칠팔):
+                범위, 범위근거 = 상각범위(기준, xbrl폴더=xbrl폴더)
+                근글 = " / ".join("%s 「%s」" % (a, b[:120]) for a, b in 범위근거[:3]) or "라벨 · 원문 줄 못 찾음"
+                if 범위 == "제외":
+                    주의.append("**77행에서 78행(무형자산상각)을 빼지 않았습니다.** 기준 태그 `%s` 는 회사 라벨 · 원문 줄 이름이 무형자산상각을 뺀 상각입니다"
+                               "(%s). 77 + 78 이 현금흐름표 상각 전체입니다. 77: %s"
+                               % (기준, 근글, " / ".join("빈칸" if v is None else format(int(v), ",") for v in 원천["77"])))
+                elif 범위 == "모름":
+                    _상각물음.append((원천["77"][n - 1] if 원천["77"][n - 1] is not None else next((v for v in 원천["77"] if v is not None), None),
+                                  "77 감가상각비 기준 태그 %s 가 78 무형자산상각을 담는지 라벨 · 원문 줄 이름으로 가리지 못했습니다(%s). 담는다고 보고 77 에서 78 을 뺐습니다. "
+                                  "원문 현금흐름표 상각 줄 이름으로 확인해 무형상각을 뺀 줄이면 77 을 태그 값 그대로 적고 근거를 적거나, 담는 줄이면 그 까닭을 사유로 적습니다"
+                                  % (기준, 근글)))
+            if 기준 in 합계꼴 and any(v is not None for v in 칠팔) and 범위 != "제외":
                 뺀값 = list(원천["77"])
                 뺀열, 못뺀열 = [], []
                 for i in range(n):
@@ -1950,6 +2080,9 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             옛["물음"] = 옛["물음"] + " 또한 " + 글
         else:
             기타물음.append({"번호": r, "종류": 종류, "이름": 행이름.get(r, ""), "금액": 금액, "기본": None, "물음": 글})
+    for 금액, 글 in _상각물음:
+        주의.append("**77행 상각 태그가 무형자산상각을 담는지 가리지 못했습니다.** 종전대로 78 을 뺐고 원천 물음(77)으로 올렸습니다")
+        _물음더하기(77, 금액, 글)
     _빈열들 = []
     for r in _끊김물음행:
         빈 = [i for i in range(n) if _값(r, i) is None and any(_값(r, j) is not None for j in range(i))]
@@ -2130,6 +2263,44 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             if v:
                 비시장지분 = {"태그": t, "열": 열글[n - 1], "기준일값": v}
                 break
+    # 사업결합(2026-12-06 미국시험 11회 새 5, HD): 기준일 누계 열(9M27A) 안의 인수(Mingledorff's, 현금 1,813)를 편입으로 세우지 않았고, 거친바퀴 편입 글은
+    #   「피취득 회사 매출은 원천에 없다」 고만 적었다. 회계연도(10-K 연간)마다 사업결합 태그 값을 「해」 에 모아 거친바퀴가 찾은 값을 적게 하고, 기준일 누계 열의
+    #   사업결합 현금 유출은 편입 후보로 적는다. 전년(마지막 연간 열) 매출의 기준일편입물음몫 이상이면 주의와 원천 물음. 편입으로 볼지는 사람이 정한다(값은 고치지 않는다)
+    사업결합 = {"해": {}, "기준일누계": None}
+    if us and _사업결합태그:
+        늦 = {}
+        for t in _사업결합태그:
+            for x in ((us.get(t) or {}).get("units") or {}).get(통화) or []:
+                if x.get("form") not in ("10-K", "10-K/A") or not x.get("start") or not x.get("end") or x.get("val") is None:
+                    continue
+                if not 330 <= _일수(x["end"], x["start"]) <= 380:
+                    continue
+                y = x["end"][:4]
+                if (y, t) in 늦 and 늦[(y, t)] > (x.get("filed") or ""):
+                    continue
+                늦[(y, t)] = x.get("filed") or ""
+                사업결합["해"].setdefault(y, {})[t] = float(x["val"])
+        if n and _일수(흐름기간들[n - 1][1], 흐름기간들[n - 1][0]) < 330:
+            for t in _사업결합유출태그:
+                v = _고르기(us, (t,), 흐름뽑기(*흐름기간들[n - 1]), 통화)[0]
+                if v:
+                    사업결합["기준일누계"] = {"열": 열글[n - 1], "기간": list(흐름기간들[n - 1]), "태그": t, "값": v}
+                    break
+    _편 = 사업결합["기준일누계"]
+    if _편:
+        전매 = next((_값(62, i) for i in range(n - 2, -1, -1) if _값(62, i)), None)
+        몫 = (_편["값"] / 전매) if 전매 else None
+        _편["전년매출몫"] = 몫
+        주의.append("**기준일 누계 열 %s(%s~%s)에 사업결합 현금 유출 %s(%s)이 있습니다.** 기준일 전 인수로 연결 범위가 바뀌었을 수 있습니다(편입 후보%s). "
+                   "값은 고치지 않았습니다" % (_편["열"], _편["기간"][0], _편["기간"][1], format(int(_편["값"]), ","), _편["태그"],
+                                         (", 직전 연간 매출의 %.2f%%" % (몫 * 100)) if 몫 is not None else ""))
+        if 몫 is None or 몫 >= _기준일편입물음몫:
+            기타물음.append({"번호": None, "종류": "원천", "이름": "기준일 누계 열 사업결합(편입 후보)", "금액": _편["값"], "기본": None, "편입후보": True,
+                          "물음": "기준일 누계 열 %s(%s~%s)에 사업결합 현금 유출 %s(%s)이 있습니다%s. 10-Q 사업결합 주석 · MD&A 에서 피취득 회사, 취득일, 대가, "
+                                  "취득일 뒤 매출을 찾아 편입인지 정합니다. 편입이면 매출 증가율 근거 · 거친바퀴 편입 크기에 그 몫을 적고, 편입이 아니면(자산 취득 따위) "
+                                  "그 까닭을 사유로 적어 닫습니다"
+                                  % (_편["열"], _편["기간"][0], _편["기간"][1], format(int(_편["값"]), ","), _편["태그"],
+                                     ("(직전 연간 매출의 %.2f%%)" % (몫 * 100)) if 몫 is not None else "")})
     # 1.1.3(A5) — 리스 구분(운용 · 금융)을 잔액일마다 따로 적는다. 39 · 47 · 19 는 둘을 합친 행이라 US GAAP 운용리스(리스료가 영업비용에 남는다)를
     #   브리지에서 또 빼면 이중 차감이다 — `리스판정.py` 가 이 칸을 읽어 회계기준 · 리스 구분으로 판정하고 고친다(행 값은 여기서 바꾸지 않는다)
     리스구분 = {"회계기준": "US GAAP" if us else ("IFRS" if ifrs else None), "잔액일": list(기준일들)}
@@ -2194,6 +2365,7 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             "우선주": 우선주,
             "전년동기": 전년동기,
             "비시장지분": 비시장지분,
+            "사업결합": 사업결합,
             "물음": 자물음 + 기타물음 + 리스물음}
 
 

@@ -532,7 +532,11 @@ class LetterStatusTests(unittest.TestCase):
         self.assertIn("shares removed 210,000 shares", out)
         self.assertIn("shares added blank", out)
         self.assertIn("Net equity bridge -14,145.3 (USD mn)", out)
-        self.assertIn("133 confirmed by hand", out)
+        # integration-46: the kit refuses a hand-close source with a test mark, so the memo does not call it confirmed
+        self.assertIn("133 marked by hand but refused by the kit", out)
+        A["원천근거"]["133"][2] = "Human confirmed: SEC 8-K 0000080424-26-000214 filed 2026-10-14"
+        self.assertIn("133 confirmed by hand", "\n".join(self.L._bridge_lines(A, R, self.tmp, "USD mn")))
+        A["원천근거"]["133"][2] = "Human confirmed: SEC 8-K (TEST ONLY)"
         self.assertIn("131 not searched by the tool", out)
         self.assertIn("134 blank, read as 0", out)
         self.assertIn("TEST ONLY", out)
@@ -1956,6 +1960,172 @@ class Sync44LetterCallTests(US9LetterCallTests):
                   "까닭": "TEST ONLY: placeholder for this test run with filings only; the company holds a quarterly earnings call"}]
         text = self._ir(calls, "Quarterly results.")
         self.assertIn('The no-call reason itself mentions an "earnings call", so that record conflicts with its own reason.', text)
+
+
+class US11LetterPeriodTests(unittest.TestCase):
+    """build_en_letter (US test 11, defect 5): the fiscal year name map, 53-week reported years and an acquisition inside
+    the year-to-date column, each only when the kit's outputs carry it."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "_raw"))
+        self.P = {"재무기준일": "2026-11-01", "열": ["FY2024A", "FY2025A", "FY2026A", "9M27A", "4Q27E", "FY2028E", "FY2029E",
+                                                "FY2030E", "FY2031E", "TV"],
+                  "자리": {"FY실적.끝": "FY2026A", "누계": "9M27A"},
+                  "묶음": {"FY실적": ["FY2024A", "FY2025A", "FY2026A"]},
+                  "속성": {"FY2024A": {"실제종료일": "2024-01-28"}, "FY2025A": {"실제종료일": "2025-02-02"},
+                         "FY2026A": {"실제종료일": "2026-02-01"}, "9M27A": {"시작일": "2026-02-01"}}}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _put(self, rel, doc):
+        import json  # noqa: PLC0415
+        with open(os.path.join(self.tmp, rel), "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+
+    def _lines(self):
+        return "\n".join(self.L._period_lines({}, self.P, self.tmp, "백만달러", "USD mn"))
+
+    def test_nothing_without_kit_outputs(self):
+        self.assertEqual(self._lines(), "")
+        self._put("_raw/원천_조립.json", {"회계연도이름차": None, "오십삼주": None})
+        self.assertEqual(self._lines(), "")
+
+    def test_fiscal_names_and_53_weeks(self):
+        self._put("_raw/원천_조립.json", {
+            "회계연도이름차": 1,
+            "오십삼주": {"이력": ["2023-01-29", "2024-01-28", "2025-02-02", "2026-02-01"], "규칙": ["가까움"],
+                      "53주": {"가까움": [{"회계연도": "FY2030", "끝": "2030-02-03"}]}}})
+        text = self._lines()
+        self.assertIn("`FY2026A` is the company's fiscal 2025, and `9M27A` falls in the company's fiscal 2026", text)
+        self.assertIn('"fiscal 2025" refers to the `FY2026A` column', text)
+        self.assertIn("reported year `FY2025A` (ended 2025-02-02) had 53 weeks", text)
+        self.assertNotIn("`FY2024A` (ended", text)
+        self.assertIn("`FY2030E` (ends 2030-02-03) will have 53 weeks", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+    def test_acquisition_cash_in_the_year_to_date_column(self):
+        fact = lambda s, e, v, form="10-Q": {"start": s, "end": e, "val": v, "form": form, "fy": 2026, "fp": "Q3",  # noqa: E731
+                                             "accn": "0000000000-26-000001", "filed": "2026-11-25"}
+        self._put("_raw/companyfacts.json", {"facts": {"us-gaap": {"PaymentsToAcquireBusinessesNetOfCashAcquired": {"units": {"USD": [
+            fact("2025-02-03", "2026-02-01", 5410000000, "10-K"), fact("2026-02-02", "2026-08-02", 1333000000),
+            fact("2026-02-02", "2026-11-01", 1813000000)]}}}}})
+        text = self._lines()
+        self.assertIn("**Acquisition inside `9M27A`**: cash paid for business combinations in the year-to-date period is "
+                      "1,813.0 USD mn (10-Q tag PaymentsToAcquireBusinessesNetOfCashAcquired, 2026-02-02 to 2026-11-01)", text)
+        self.assertIn("does not list this column", text)
+        self._put("_raw/거친바퀴.json", {"편입크기": [{"해": 2027, "열": "9M27A", "글": "x"}]})
+        self.assertIn("acquisition check lists this column", self._lines())
+        self.P["자리"]["누계"] = "FY2026A"
+        self.assertEqual(self._lines(), "")
+
+    def test_year_to_date_candidate_from_the_source_assembly(self):
+        cand = {"열": "9M27A", "기간": ["2026-02-02", "2026-11-01"], "태그": "PaymentsToAcquireBusinessesNetOfCashAcquired",
+                "값": 1813000000.0, "전년매출몫": 0.011}
+        self._put("_raw/원천_조립.json", {"사업결합": {"해": {}, "기준일누계": cand},
+                                       "물음": [{"번호": None, "종류": "원천", "편입후보": True}]})
+        text = self._lines()
+        self.assertIn("is 1,813.0 USD mn (filing tag PaymentsToAcquireBusinessesNetOfCashAcquired, 2026-02-02 to 2026-11-01)", text)
+        self.assertIn("marks this column as an acquisition candidate (a source note and a source question, 1.10% of the last "
+                      "full year's revenue) but does not size it", text)
+        self.assertNotIn("does not list this column", text)
+        self._put("_raw/원천_조립.json", {"사업결합": {"해": {}, "기준일누계": dict(cand, 전년매출몫=0.0005)}, "물음": []})
+        self.assertIn("(a source note, 0.05% of the last full year's revenue)", self._lines())
+        self._put("_raw/거친바퀴.json", {"편입크기": [{"해": 2027, "열": "9M27A", "글": "x"}]})
+        self.assertIn("acquisition check lists this column", self._lines())
+        self._put("_raw/거친바퀴.json", {})
+        self._put("_raw/원천_조립.json", {"사업결합": {"해": {}, "기준일누계": dict(cand, 열="G")}})
+        self.assertIn("marks this column as an acquisition candidate (a source note, 1.10%", self._lines())
+        self._put("_raw/원천_조립.json", {"사업결합": {"해": {}, "기준일누계": dict(cand, 열="G",
+                                                                       기간=["2026-05-04", "2026-11-01"])}})
+        self.assertEqual(self._lines(), "")
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+
+class Sync46TextTests(unittest.TestCase):
+    """Kit text from integration-46 in the line 131 to 135 evidence cells: an ATM equity sales program and the last
+    repurchase table row before F put first in the basis, and the preferred dividend history piece of line 133."""
+
+    setUpClass = classmethod(Sync44TextTests.setUpClass.__func__)
+    tr = Sync44TextTests.tr
+
+    ISSUE = ("확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행%s 같은 주식 발행이 (F, T] 에도 이어졌을 수 있는데 금액 · 주식수를 공시에서 "
+             "세우지 못했다. 근거: %s. 사람이 다음 10-Q 현금흐름표 · 자본변동표(또는 Form 4)로 131 · 134 를 적는다(현금 없는 RSU 가득은 "
+             "134 만, 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)")
+    BUY = ("확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다. 근거: %s. "
+           "사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 매입 표로 132 · 135 를 적는다(직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)")
+    ATM = ("발행 사건 후보 ATM(at-the-market) 지분 판매 프로그램(10-Q 0001652044-26-000123, 남은 한도 27,600,000,000 USD · "
+           "2026-09-30 기준): 「issued 12 million shares for net proceeds of $12.3 billion」")
+    TABLE = ("10-Q 0001628280-26-067844 매입 표 F 직전 줄 「August 29, 2026 through October 2, 2026 1,110,655 87.94 1,110,145」"
+             " · XBRL 누계 PaymentsForRepurchaseOfCommonStock 2026-01-01 ~ 2026-10-02 900,000,000 USD")
+    XBRL_ISSUE = "XBRL ProceedsFromStockOptionsExercised 분기 유입 8번(끝 2026-09-30, 직전 분기 120,000,000 USD)"
+
+    def kit_text(self):
+        with open(os.path.join(E.KIT_SCRIPTS, "사이자본거래.py"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_kit_forms(self):
+        text = self.kit_text()
+        self.assertIn('"발행 사건 후보 ATM(at-the-market) 지분 판매 프로그램(%s %s%s)%s"', text)
+        self.assertIn('", 남은 한도 %s USD%s" % (_글수(a["남은"]), " · %s 기준"', text)
+        self.assertIn('"%s %s 매입 표 F 직전 줄 「%s」%s"', text)
+        self.assertIn('" · XBRL 누계 %s %s ~ %s %s USD"', text)
+        self.assertIn('" · ATM 판매" if ATM else ""', text)
+
+    def test_atm_basis_first(self):
+        en = E._tr_captx_reasons(" " + self.ISSUE % (" · ATM 판매", self.ATM + " · " + self.XBRL_ISSUE))
+        self.assertIsNotNone(en)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        self.assertIn("ESPP purchases, treasury share reissues and ATM sales may have continued", en)
+        self.assertIn("Basis: issue event candidate: an ATM (at-the-market) equity sales program (10-Q 0001652044-26-000123, "
+                      "remaining capacity 27,600,000,000 USD as of 2026-09-30): \"issued 12 million shares", en)
+        self.assertIn('billion"; XBRL ProceedsFromStockOptionsExercised: inflows in 8 quarters', en)
+        no_left = self.ATM.replace(", 남은 한도 27,600,000,000 USD · 2026-09-30 기준", ", 남은 한도 못 읽음")
+        en = E._tr_captx_reasons(" " + self.ISSUE % (" · ATM 판매", no_left))
+        self.assertIn("(10-Q 0001652044-26-000123, remaining capacity not read)", en)
+        en = E._tr_captx_reasons(" " + self.ISSUE % ("", self.XBRL_ISSUE))
+        self.assertIn("ESPP purchases and treasury share reissues may have", en)
+        cut = (" " + self.ISSUE % (" · ATM 판매", self.ATM))[:300]
+        en = E._tr_captx_reasons(cut)
+        self.assertIsNotNone(en, cut)
+        self.assertTrue(en.endswith("..."), en)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+
+    def test_repurchase_table_first(self):
+        en = E._tr_captx_reasons(" " + self.BUY % self.TABLE)
+        self.assertIsNotNone(en)
+        self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+        self.assertIn('Basis: 10-Q 0001628280-26-067844 repurchase table, last row before F: "August 29, 2026 through October 2, '
+                      '2026 1,110,655 87.94 1,110,145"; XBRL year to date PaymentsForRepurchaseOfCommonStock 2026-01-01 to '
+                      '2026-10-02, 900,000,000 USD. Enter lines 132 and 135', en)
+        en = E._tr_captx_reasons(" " + self.BUY % (self.TABLE.split(" · XBRL")[0] + " · XBRL PaymentsForRepurchaseOfCommonStock "
+                                                   "분기 매입 8번(끝 2026-09-30, 직전 분기 300,000,000 USD)"))
+        self.assertIn('1,110,145"; XBRL PaymentsForRepurchaseOfCommonStock: repurchases in 8 quarters', en)
+        cut = (" " + self.BUY % self.TABLE)[:200]
+        en = E._tr_captx_reasons(cut)
+        self.assertIsNotNone(en, cut)
+        self.assertTrue(en.endswith("..."), en)
+
+    def test_preferred_history_piece(self):
+        hist = {"태그": "DividendsPreferredStock", "최근값": 298000000.0, "최근끝": "2026-09-30", "분기수": 1, "짧음": True}
+        out = {"사건": [{"종류": "배당", "반영": None, "확인상태": "확인 불가: x", "근거": {"우선주이력": hist}}]}
+        ko = self.S.이력요약(out)
+        self.assertTrue(ko.startswith("이력 참고(값으로 넣지 않음): 우선주 배당 XBRL "), ko)
+        en = E._tr_captx_reasons(ko)
+        self.assertEqual(en, "History for reference (not entered as a value): preferred dividend XBRL DividendsPreferredStock "
+                             "latest quarter 298,000,000 USD (quarter ended 2026-09-30, 1 quarters, short history)")
+        out["사건"].append({"종류": "배당", "반영": None, "확인상태": "확인 불가: y",
+                          "근거": {"우선주이력": dict(hist, 태그="PreferredStockDividendsIncomeStatementImpact", 짧음=False)}})
+        en = E._tr_captx_reasons(self.S.이력요약(out))
+        self.assertIn("short history); PreferredStockDividendsIncomeStatementImpact latest quarter", en)
+        en = E._tr_captx_reasons(self.S.이력요약(out)[:120])
+        self.assertTrue(en is not None and en.endswith("..."), en)
 
 
 if __name__ == "__main__":

@@ -363,6 +363,17 @@ def _line_status(ev) -> str:
     return "source not stated" if not third else "see the evidence cells"
 
 
+def _hand_close_refused(A: dict, line: str, col) -> bool:
+    """True when the kit's own hand-close check (사이자본거래.사람닫음까닭) refuses the mark written for this line: the
+    memo must not call such a line confirmed. False when the check cannot be read."""
+    try:
+        S = importlib.import_module("사이자본거래")
+        why = S.사람닫음까닭(A, line, col)
+    except Exception:                                       # noqa: BLE001: a note only
+        return False
+    return bool(why)
+
+
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
     """One line on capital transactions between the financial data date (F) and the valuation date (T)."""
     meta = A.get("메타") or {}
@@ -380,6 +391,9 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
         parts.append(f"{name} " + ((_fmt_num(v, 0) + " shares" if unit == "shares" else _fmt_num(v, 1))
                                    if isinstance(v, (int, float)) and not isinstance(v, bool) else "blank"))
         st = "blank, read as 0" if not isinstance(v, (int, float)) else _line_status(ev.get(k))
+        if st.endswith("by hand") and _hand_close_refused(A, k, col):
+            # integration-46: the kit refuses a mark whose source negates it, is a test mark or hedges a no-event claim
+            st = "marked by hand but refused by the kit (the source is not accepted; see the hand-off ledger)"
         status.setdefault(st, []).append(k)
     test = any(TEST_ONLY_MARK in t for k, _n in INTERIM_LINES for t in _strings(ev.get(k)))
     s = Ra.get("요약") or {}
@@ -396,6 +410,175 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
                      f"between {F} and {T} may be left out of the values above. Run `스크립트/사이자본거래.py` and then "
                      "`스크립트/공시채움.py --적기`.")
     return lines
+
+
+# ── period notes (US test 11, defect 5): fiscal year names, 53-week years, an acquisition inside the year-to-date column ──
+UNIT_SCALE = {"백만달러": 1e6, "천달러": 1e3, "달러": 1.0, "USD mn": 1e6, "USD thousands": 1e3, "USD": 1.0}
+WEEK53_DAYS = 7 * 53                                   # a fiscal year that ends 371 days after the one before it has 53 weeks
+
+
+def _col_year(col: str):
+    m = re.match(r"^(?:FY|\d[QMH]|[1-4]Q|1H|9M)?(\d{2}|\d{4})[AE]$", col or "")
+    if not m:
+        return None
+    y = int(m.group(1))
+    return y if y >= 1000 else 2000 + y
+
+
+def _fiscal_name_line(P: dict, root: str):
+    """The kit names a fiscal year column by the year in which that year ends. When the 10-K's own fiscal year number differs
+    (sec_원천.py records `회계연도이름차` = column year - company fiscal year), one line maps the names. None when the source
+    assembly records no difference."""
+    src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
+    d = src.get("회계연도이름차")
+    if not isinstance(d, int) or isinstance(d, bool) or d == 0:
+        return None
+    at = P.get("자리") or {}
+    fy = at.get("FY실적.끝") or ""
+    y = _col_year(fy)
+    if y is None:
+        return None
+    text = (f"- **Fiscal year names**: the model names each fiscal year by the calendar year in which it ends, and the company's "
+            f"10-K numbers its fiscal years {abs(d)} year{'s' if abs(d) != 1 else ''} {'earlier' if d > 0 else 'later'}. "
+            f"`{fy}` is the company's fiscal {y - d}")
+    ytd = at.get("누계") or ""
+    yy = _col_year(ytd)
+    if ytd and ytd != fy and yy is not None:
+        text += f", and `{ytd}` falls in the company's fiscal {yy - d}"
+    return text + f". A filing or call that says \"fiscal {y - d}\" refers to the `{fy}` column."
+
+
+def _week53_line(P: dict, root: str, A: dict):
+    """For a 52/53-week company (sec_원천.py `오십삼주`): the reported full years that had 53 weeks, from the 10-K year-end history,
+    and the 53-week years the same year-end rule puts in the forecast. None when the company does not use a 52/53-week year."""
+    src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
+    w = src.get("오십삼주")
+    if not isinstance(w, dict):
+        return None
+    hist = sorted(x for x in (w.get("이력") or []) if isinstance(x, str))
+    if not hist:
+        hist = sorted(x for x in ((A.get("기간") or {}).get("회계연도말") or []) if isinstance(x, str))
+    attrs = P.get("속성") or {}
+    found = []
+    for col in (P.get("묶음") or {}).get("FY실적") or []:
+        end = (attrs.get(col) or {}).get("실제종료일")
+        if not end or end not in hist:
+            continue
+        i = hist.index(end)
+        if i == 0:
+            continue
+        try:
+            days = (datetime.date.fromisoformat(end) - datetime.date.fromisoformat(hist[i - 1])).days
+        except ValueError:
+            continue
+        if days == WEEK53_DAYS:
+            found.append(f"`{col}` (ended {end})")
+    ahead = []
+    rules = w.get("규칙") or []
+    if len(rules) == 1:
+        cols = set(P.get("열") or [])
+        ahead = [f"`{x['회계연도']}E` (ends {x['끝']})" for x in (w.get("53주") or {}).get(rules[0]) or []
+                 if isinstance(x, dict) and f"{x.get('회계연도')}E" in cols]
+    if not found and not ahead:
+        return None
+    parts = []
+    if found:
+        parts.append(f"reported year{'s' if len(found) > 1 else ''} {', '.join(found)} had 53 weeks, so revenue and costs "
+                     "include one extra week and growth into and out of that year is affected")
+    if ahead:
+        parts.append(f"under the same year-end rule {', '.join(ahead)} will have 53 weeks; the model counts every forecast year "
+                     "as 12 months")
+    return "- **52/53-week fiscal year**: " + "; ".join(parts) + "."
+
+
+def _ytd_acquisition_line(P: dict, root: str, unit_raw: str, unit_en: str):
+    """Cash paid for business combinations inside the year-to-date column at the financial data date, as filed
+    (`_raw/미국원천.json` 누계, else the year-to-date fact in `_raw/companyfacts.json` with the kit's tags in
+    스크립트/미국약정태그.json `누계.사업결합취득`). Says whether the kit's acquisition checks list that column
+    (`_raw/거친바퀴.json` 편입크기, a `편입` key of `_raw/원천_조립.json`). None when no such cash is filed."""
+    at = P.get("자리") or {}
+    ytd = at.get("누계") or ""
+    if not ytd or ytd == at.get("FY실적.끝"):
+        return None
+    F = P.get("재무기준일")
+    start = ((P.get("속성") or {}).get(ytd) or {}).get("시작일")
+    if not F or not start:
+        return None
+    try:
+        U = importlib.import_module("미국원천읽기")
+    except Exception:                                       # noqa: BLE001: a note only
+        return None
+    near = getattr(U, "허용일", 7)
+
+    def _close(a, b):
+        da, db = U.날(a), U.날(b)
+        return bool(da and db) and abs((da - db).days) <= near
+
+    amount, basis = None, None
+    src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
+    # integration-46: the source assembly keeps the year-to-date business combination cash as an acquisition candidate
+    # (`사업결합.기준일누계`: column, period, tag, value). Read it first; the other files are the fallback.
+    cand = ((src.get("사업결합") or {}).get("기준일누계") if isinstance(src.get("사업결합"), dict) else None) or {}
+    cv = cand.get("값") if isinstance(cand, dict) else None
+    per = cand.get("기간") if isinstance(cand, dict) else None
+    from_src = False
+    # the source assembly names the column by its sheet letter (G), so the period is matched as well
+    if (isinstance(cv, (int, float)) and not isinstance(cv, bool) and cv > 0 and isinstance(per, list) and len(per) == 2
+            and (cand.get("열") == ytd or (_close(per[1], F) and _close(per[0], start)))):
+        amount, from_src = float(cv), True
+        basis = f"filing tag {('%s' % (cand.get('태그') or '?')).split(':')[-1]}, {per[0]} to {per[1]}"
+    us = _read_json(os.path.join(root, "_raw", "미국원천.json")) or {}
+    acc = us.get("누계") if isinstance(us.get("누계"), dict) else {}
+    v = (acc.get("값") or {}).get("사업결합취득") if isinstance(acc.get("값"), dict) else None
+    if (amount is None and isinstance(v, (int, float)) and not isinstance(v, bool) and _close(acc.get("끝"), F)
+            and _close(acc.get("시작"), start)):
+        amount, basis = float(v), "year-to-date cash flow statement"
+    if amount is None:
+        cf = _read_json(os.path.join(root, "_raw", "companyfacts.json"))
+        tags = ((U.설정().get("누계") or {}).get("사업결합취득") or {}) if cf else {}
+        for ns in ("us-gaap", "ifrs-full"):
+            x = U.누계값(cf, ns, tags.get(ns) or [], F, "USD") if tags.get(ns) else None
+            if x and _close(x.get("시작"), start) and isinstance(x.get("값"), (int, float)):
+                amount = float(x["값"])
+                basis = f"{x.get('양식') or 'filing'} tag {x['태그'].split(':')[-1]}, {x['시작']} to {x['끝']}"
+                break
+    if not amount or amount <= 0:
+        return None
+    scale = UNIT_SCALE.get(unit_raw) or UNIT_SCALE.get(unit_en)
+    shown = f"{_fmt_num(amount / scale, 1)} {unit_en}" if scale else f"{_fmt_num(amount, 0)} USD"
+    listed = False
+    rough = _read_json(os.path.join(root, "_raw", "거친바퀴.json")) or {}
+    yy = _col_year(ytd)
+    for r in rough.get("편입크기") or []:
+        if isinstance(r, dict) and (r.get("열") == ytd or ytd in _strings(r.get("근거"))
+                                    or (yy is not None and r.get("해") == yy and yy > (_col_year(at.get("FY실적.끝")) or yy))):
+            listed = True
+    for k, v in src.items():
+        if "편입" in ("%s" % k) and any(ytd in s for s in _strings(v)):
+            listed = True
+    asked = any(isinstance(q, dict) and q.get("편입후보") for q in (src.get("물음") or []))
+    if listed:
+        tail = "The kit's acquisition check lists this column; read its size note before using year-to-date growth."
+    elif from_src:
+        share = cand.get("전년매출몫")
+        share_txt = (f", {_fmt_num(share * 100, 2)}% of the last full year's revenue"
+                     if isinstance(share, (int, float)) and not isinstance(share, bool) else "")
+        tail = (f"The kit marks this column as an acquisition candidate ({'a source note and a source question' if asked else 'a source note'}"
+                f"{share_txt}) but does not size it. The reviewer decides from the 10-Q business combination note and MD&A "
+                "whether it is an acquisition and how much revenue it adds before year-to-date growth is read as organic.")
+    else:
+        tail = ("The kit's acquisition check does not list this column, so year-to-date growth may include the acquired "
+                "business; check the filing before reading it as organic.")
+    return (f"- **Acquisition inside `{ytd}`**: cash paid for business combinations in the year-to-date period is {shown} "
+            f"({basis}). {tail}")
+
+
+def _period_lines(A: dict, P: dict, root: str, unit_raw: str, unit_en: str) -> list:
+    out = []
+    for line in (_fiscal_name_line(P, root), _week53_line(P, root, A), _ytd_acquisition_line(P, root, unit_raw, unit_en)):
+        if line:
+            out.append(line)
+    return out
 
 
 def build_english_memo(assump_path: str, workbook_path: str | None = None, out_md: str | None = None) -> tuple[str, str]:
@@ -499,6 +682,7 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     lines.append("")
     s_sum = Ra.get("요약") or {}
     lines.append(f"- **Forecast Horizon**: {_anchor_text(P)} through `{fc_end}`, followed by steady-state terminal period.")
+    lines.extend(_period_lines(A, P, root, unit_raw, unit_en))
     lines.append(f"- **Operating Value**: {_fmt_num(s_sum.get('영업가치'), 1)} ({unit_en})")
     lines.append(f"- **Equity Value at Valuation Date**: {_fmt_num(s_sum.get('주주가치'), 1)} ({unit_en})")
     lines.append(f"- **Implied Fair Value per Share**: **{_fmt_num(s_sum.get('주당가치'), 2, sym)}**")
