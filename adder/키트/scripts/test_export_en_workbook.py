@@ -478,7 +478,8 @@ class LetterStatusTests(unittest.TestCase):
                                               {"id": "모순", "판정": "통과"}]})
         self._put("_raw/넘긴몫.json", {"요약": {"미결": 54, "사유로닫힘": 0, "종류별미결": {"기본값 의심": 9, "확인 불가": 20}}})
         text = "\n".join(self.L._status_lines(A, self.tmp))
-        self.assertIn("**NOT PASSED**: 2 of 9 conditions open (자체검사, 넘긴몫)", text)
+        self.assertIn("**NOT PASSED**: 2 of 9 conditions open, that is: self-check; open items, recorded", text)
+        self.assertNotIn("자체검사", text)
         self.assertNotIn("another version", text)
         self.assertIn("54 open", text)
         self.assertIn("9 judgment values", text)
@@ -2264,6 +2265,104 @@ class US12CheckAndCutTests(unittest.TestCase):
         self.assertEqual(E.translate_text("현금 보정 마침", self.B), "Cash adjustment done")
         self.assertEqual(E.translate_text("현금 보정 전", self.B), "Before cash adjustment")
 
+
+
+class DeereCheckGateTests(unittest.TestCase):
+    """Deere: the English check stopped the gate on 0. Summary C14 to C17 (company row heads, no English
+    manuscript) and sheet 17 D33 (`기타 사용` alone). The Letter named the open gate conditions by their Korean ids."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+
+    def test_company_row_heads_pair_from_the_templates(self):
+        pairs = E._summary_label_pairs()
+        self.assertEqual(pairs.get("무엇으로 돈을 버나"), "How it makes money")
+        self.assertEqual(pairs.get("매출 구성"), "Revenue mix")
+        self.assertEqual(pairs.get("강점과 제약"), "Strengths and constraints")
+        self.assertEqual(pairs.get("쟁점"), "Key question")
+        self.assertFalse(any(E.KO_RE.search(v) for v in pairs.values()))
+
+    def test_other_nwc_choice_alone(self):
+        self.assertEqual(E.translate_text("기타 사용", self.B), "Other: used")
+        self.assertEqual(E.translate_text("기타 미사용", self.B), "Other: not used")
+        self.assertEqual(E.translate_text("실적 범위 A-190 · 기타 사용", self.B), "Reported range A-190; other: used")
+        self.assertFalse(E.KO_RE.search(E.translate_text("재고회전기준 매출원가 · 기타 사용", self.B)))
+
+    def test_gate_header_names_the_english_edition(self):
+        if E.KIT_SCRIPTS not in sys.path:
+            sys.path.insert(0, E.KIT_SCRIPTS)
+        import 납품관문 as G  # noqa: PLC0415
+        if G._판 != "en":
+            self.skipTest("not the English edition kit")
+        self.assertEqual(G.본말(["ko"]), "본 판 영문 변환 본판")
+        self.assertNotIn("언어 ko", G.본말(["ko"]))
+
+    def test_chain_text_has_no_language_flag(self):
+        with open(os.path.join(E.KIT_SCRIPTS, "회차실행.py"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('"영문판 키트라 본판 워크북이 마감에서 영문으로 바뀐다. 따로 짓는 영어판(짓기/en/)은 없다"', text)
+        self.assertNotIn("따로 영어판을 짓지 않는다(--언어", text)
+
+
+class DeereLetterPeriodTests(unittest.TestCase):
+    """Deere: the source assembly recorded no 52/53-week year because older 10-K balance dates in the XBRL
+    facts are calendar month-ends (Wednesday to Monday) next to the later Sunday year ends, and the fiscal year number
+    equals the column year, so the Letter said nothing about fiscal 2025 (53 weeks, ended 2025-11-02)."""
+
+    ENDS = [("2014-10-31", 2014), ("2015-10-31", 2015), ("2016-10-31", 2016), ("2017-10-29", 2017), ("2018-10-28", 2018),
+            ("2019-11-03", 2019), ("2020-11-01", 2020), ("2021-10-31", 2021), ("2022-10-30", 2022), ("2023-10-29", 2023),
+            ("2024-10-27", 2024), ("2025-11-02", 2025)]
+
+    setUpClass = classmethod(US11LetterPeriodTests.setUpClass.__func__)
+    tearDown = US11LetterPeriodTests.tearDown
+    _put = US11LetterPeriodTests._put
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "_raw"))
+        self.P = {"재무기준일": "2026-08-02", "열": ["FY2023A", "FY2024A", "FY2025A", "9M26A", "4Q26E", "FY2027E", "TV"],
+                  "자리": {"FY실적.끝": "FY2025A", "누계": "9M26A"},
+                  "묶음": {"FY실적": ["FY2023A", "FY2024A", "FY2025A"]},
+                  "속성": {"FY2023A": {"실제종료일": "2023-10-31"}, "FY2024A": {"실제종료일": "2024-10-31"},
+                         "FY2025A": {"실제종료일": "2025-10-31"}, "9M26A": {"시작일": "2025-11-01"}}}
+        facts = [{"end": e, "val": 1, "form": "10-K", "fy": f, "accn": "0000315189-%02d-000001" % (f % 100)} for e, f in self.ENDS]
+        self._put("_raw/companyfacts.json", {"facts": {"us-gaap": {"Assets": {"units": {"USD": facts}}}}})
+        self._put("_raw/원천_조립.json", {"오십삼주": None})
+        self.A = {"기간": {"결산월": 10}}
+
+    def _lines(self):
+        return "\n".join(self.L._period_lines(self.A, self.P, self.tmp, "백만달러", "USD mn"))
+
+    def test_nothing_without_kit_outputs(self):
+        self.A = {}
+        self.assertEqual(self._lines(), "")
+
+    def test_fiscal_names_and_53_weeks(self):
+        text = self._lines()
+        self.assertIn("`FY2025A` is the company's fiscal 2025, which ended 2025-11-02 (the model dates the column 2025-10-31), "
+                      "and `9M26A` falls in the company's fiscal 2026", text)
+        self.assertIn("reported year `FY2025A` (ended 2025-11-02) had 53 weeks", text)
+        self.assertNotIn("`FY2024A` (ended", text)
+        self.assertIn("fit neither the nearest-weekday nor the last-weekday rule", text)
+        self.assertIn("older 10-K balance dates in the XBRL facts are calendar month-ends", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+    def test_kit_record_wins(self):
+        self._put("_raw/원천_조립.json", {"오십삼주": {"이력": ["2023-10-29", "2024-10-27", "2025-11-02"], "규칙": [],
+                                                  "53주": {}}})
+        text = self._lines()
+        self.assertIn("reported year `FY2025A` (ended 2025-11-02) had 53 weeks", text)
+        self.assertNotIn("calendar month-ends", text)
+
+    def test_month_end_company_says_nothing(self):
+        facts = [{"end": "%d-12-31" % y, "val": 1, "form": "10-K", "fy": y, "accn": "a%d" % y} for y in range(2018, 2026)]
+        self._put("_raw/companyfacts.json", {"facts": {"us-gaap": {"Assets": {"units": {"USD": facts}}}}})
+        self.A = {"기간": {"결산월": 12}}
+        self.P["속성"] = {"FY2023A": {"실제종료일": "2023-12-31"}, "FY2024A": {"실제종료일": "2024-12-31"},
+                        "FY2025A": {"실제종료일": "2025-12-31"}}
+        self.assertEqual(self._lines(), "")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

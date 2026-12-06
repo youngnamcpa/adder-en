@@ -429,7 +429,8 @@ STRUCTURED_REGEXES += [
      lambda m: "Reported range " + m.group(1) + "".join("; " + _tr_extra(x) for x in re.split(r"\s*[·;]\s*", m.group(2)) if x.strip())),
     (re.compile(r"^(A-\d+)\s*안\((.+)\)$"), lambda m: f"Within {m.group(1)} ({_tr_extra(m.group(2))})"),
     # 동인지도짓기.py: the working capital turnover choice when the assumptions file names one basis only
-    (re.compile(r"^(?:재고회전기준|매입채무회전기준) \S.*$"),
+    # `기타 사용` alone when the assumptions file names only the other-NWC choice
+    (re.compile(r"^(?:(?:재고회전기준|매입채무회전기준) \S.*|기타 미?사용(?:\s*·\s*\S.*)?)$"),
      lambda m: (lambda t: t[:1].upper() + t[1:])("; ".join(_tr_extra(x) for x in re.split(r"\s*·\s*", m.group(0)) if x.strip()))),
     # Sheet 13 notes that kit tools write into the assumptions file (공시채움.py, 사이자본거래.py, 회차실행.py)
     (re.compile(r"^\[공시\]\s*(.+?):\s*\(F, T\] 공시 목록\s*(\S+)\s*~\s*(\S+)\s*[·;]\s*(.+)$"),
@@ -2929,7 +2930,7 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
     root = _kit_root(src_path)
     ko = _read_json(os.path.join(root, "_raw", "요약글.json")) if root else None
     if not isinstance(ko, dict):
-        return {}, assumptions, "no Korean summary record (_raw/요약글.json) next to the workbook"
+        return _summary_label_pairs(), assumptions, "no Korean summary record (_raw/요약글.json) next to the workbook"
     want = ko.get("가정해시")
     assumptions = assumptions or find_assumptions(root, want)
     en, note = None, None
@@ -2943,7 +2944,7 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
     if en is None and assumptions:
         en, note = _build_en_summary(assumptions, root)
     if not isinstance(en, dict):
-        return {}, assumptions, note or "no English summary record and no assumptions file to build one"
+        return _summary_label_pairs(), assumptions, note or "no English summary record and no assumptions file to build one"
     sett = _read_json(os.path.join(KIT_SCRIPTS, "요약시트설정.json")) or {}
     words_ko = ((_read_json(os.path.join(os.path.dirname(HERE), "templates", "ko", "요약시트.json")) or {}).get("글") or {})
     words_en = ((_read_json(os.path.join(os.path.dirname(HERE), "templates", "en", "요약시트.json")) or {}).get("글") or {})
@@ -2986,7 +2987,32 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
                     put("\n".join(ko_parts + [(words_ko.get(lead) or "") + val(d, "글")]),
                         "\n".join(en_parts + [(words_en.get(lead) or "") + val(e, "글")]))
     _manuscript_pairs(root, put)
+    for k, e in _summary_label_pairs().items():
+        put(k, e)
     return pairs, assumptions, note
+
+
+SUMMARY_LABEL_KEYS = ("회사머리",)
+
+
+def _summary_label_pairs() -> dict:
+    """{Korean label: English label} for the company row heads of 0. Summary (`회사머리` in templates/ko and templates/en
+    요약글.json, same keys). 요약글.py --언어 en leaves a company line out when there is no English manuscript
+    (`_raw/요약원고.en.json`), so its head never pairs from the records; a run that wrote the company lines in English
+    in the assumptions file kept 0. Summary C14 to C17 in Korean."""
+    base = os.path.join(os.path.dirname(HERE), "templates")
+    ko = _read_json(os.path.join(base, "ko", "요약글.json")) or {}
+    en = _read_json(os.path.join(base, "en", "요약글.json")) or {}
+    out = {}
+    for key in SUMMARY_LABEL_KEYS:
+        k_map, e_map = ko.get(key), en.get(key)
+        if not (isinstance(k_map, dict) and isinstance(e_map, dict)):
+            continue
+        for k, v in k_map.items():
+            e = e_map.get(k)
+            if isinstance(v, str) and isinstance(e, str) and KO_RE.search(v) and e.strip() and not KO_RE.search(e):
+                out.setdefault(v.strip(), e.strip())
+    return out
 
 
 def _manuscript_pairs(root: str | None, put) -> None:
