@@ -282,9 +282,9 @@ def _status_lines(A: dict, root: str) -> list:
         else:
             n = gate.get("미통과수") if isinstance(gate.get("미통과수"), int) else len(open_ids)
             names = _gate_names()
-            # the gate ids stay in brackets (the gate tool and its record use them); the English names follow
+            # the gate ids are Korean (납품관문.py 넣기 id), so the memo names the conditions in English only
             txt = (f"**NOT PASSED**: {n} of {total} conditions open"
-                   + (f" ({', '.join(open_ids)}), that is: {'; '.join(_gate_name(i, names) for i in open_ids)}" if open_ids else "")
+                   + (f", that is: {'; '.join(_gate_name(i, names) for i in open_ids)}" if open_ids else "")
                    + f", recorded {gate.get('만든때') or 'unknown time'}. This memo is not a finished deliverable")
         rec = ((gate.get("가정") or {}).get("해시")) if isinstance(gate.get("가정"), dict) else None
         if rec and rec != _assumptions_hash(A):
@@ -473,44 +473,152 @@ def _col_year(col: str):
     return y if y >= 1000 else 2000 + y
 
 
-def _fiscal_name_line(P: dict, root: str):
+def _facts_10k_ends(root: str, month: int | None):
+    """10-K balance sheet dates (`Assets`, instant) in `_raw/companyfacts.json` that sit within 10 days of a month-end of
+    the fiscal year-end month, each with the 10-K's own fiscal year number (`fy` of the filing whose latest balance date it
+    is). Returns ({date: fiscal year or None}, sorted dates). Empty when there is no companyfacts file or no month."""
+    cf = _read_json(os.path.join(root, "_raw", "companyfacts.json")) or {}
+    if not isinstance(month, int) or isinstance(month, bool) or not 1 <= month <= 12 or not isinstance(cf, dict):
+        return {}, []
+    by_accn, ends = {}, set()
+    for ns in ("us-gaap", "ifrs-full"):
+        for arr in ((((cf.get("facts") or {}).get(ns) or {}).get("Assets") or {}).get("units") or {}).values():
+            for x in arr if isinstance(arr, list) else []:
+                if not (isinstance(x, dict) and (x.get("form") or "").startswith(("10-K", "20-F", "40-F"))
+                        and x.get("end") and "start" not in x):
+                    continue
+                try:
+                    d = datetime.date.fromisoformat(x["end"])
+                except (TypeError, ValueError):
+                    continue
+                for y in (d.year, d.year - 1):
+                    last = (datetime.date(y + (month == 12), month % 12 + 1, 1) - datetime.timedelta(days=1))
+                    if abs((d - last).days) <= 10:
+                        ends.add(d)
+                        if x.get("accn"):
+                            by_accn.setdefault(x["accn"], []).append((d, x.get("fy")))
+    fy = {}
+    for xs in by_accn.values():
+        d, f = max(xs, key=lambda t: t[0])
+        if isinstance(f, int) and not isinstance(f, bool):
+            fy.setdefault(d, f)
+    return {d: fy.get(d) for d in ends}, sorted(ends)
+
+
+def _week53_record(root: str, A: dict, P: dict):
+    """The 52/53-week record of the source assembly (`_raw/원천_조립.json` 오십삼주), else one made here with the kit's own
+    rule (sec_원천.오십삼주) from `_raw/companyfacts.json`. Returns (record, why): why is None for the assembly's record,
+    "absent" when the kit rule reads the facts as they are (an assembly made before the kit recorded the year), and
+    "mixed" when only the latest run of year ends on one weekday (at least 3 years) reads as 52/53 weeks. Deere's facts
+    before fiscal 2017 carry calendar month-ends (2015-10-31, 2016-10-31) next to Sunday year ends, so the weekdays differ
+    and the kit records nothing."""
+    src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
+    w = src.get("오십삼주") if isinstance(src, dict) else None
+    if isinstance(w, dict):
+        return w, None
+    month = (A.get("기간") or {}).get("결산월") if isinstance(A, dict) else None
+    _fy, ends = _facts_10k_ends(root, month)
+    if len(ends) < 2:
+        return None, None
+    run = []
+    for d in reversed(ends):
+        if run and d.weekday() != run[-1].weekday():
+            break
+        run.append(d)
+    attrs = P.get("속성") or {}
+    cols = [x for x in ((attrs.get(c) or {}).get("실제종료일") for c in (P.get("묶음") or {}).get("FY실적") or [])
+            if isinstance(x, str)]
+
+    def facts(ds):
+        return {"facts": {"us-gaap": {"Assets": {"units": {"USD": [{"form": "10-K", "end": d.isoformat()} for d in ds]}}}}}
+    try:
+        if KO_SCRIPTS not in sys.path:
+            sys.path.insert(0, KO_SCRIPTS)
+        src_mod = importlib.import_module("sec_원천")
+        w = src_mod.오십삼주(facts(ends), month, cols)
+        if isinstance(w, dict):
+            return w, "absent"
+        if len(run) < 3:
+            return None, None
+        w = src_mod.오십삼주(facts(run), month, cols)
+    except Exception:                                      # noqa: BLE001: a period note only, never blocks the memo
+        return None, None
+    return (w, "mixed") if isinstance(w, dict) else (None, None)
+
+
+def _actual_end(col: str, P: dict, hist: list):
+    """The 10-K year end of a reported full-year column: its period end when that is in the year-end history, else the
+    history date within 10 days of it (the column is dated at the month-end when 가정 기간.회계연도말 is empty)."""
+    end = ((P.get("속성") or {}).get(col) or {}).get("실제종료일")
+    if not isinstance(end, str):
+        return None
+    if end in hist:
+        return end
+    try:
+        e = datetime.date.fromisoformat(end)
+        near = [h for h in hist if abs((datetime.date.fromisoformat(h) - e).days) <= 10]
+    except ValueError:
+        return None
+    return near[0] if len(near) == 1 else None
+
+
+def _fiscal_name_line(P: dict, root: str, A: dict | None = None):
     """The kit names a fiscal year column by the year in which that year ends. When the 10-K's own fiscal year number differs
-    (sec_원천.py records `회계연도이름차` = column year - company fiscal year), one line maps the names. None when the source
-    assembly records no difference."""
+    (sec_원천.py records `회계연도이름차` = column year - company fiscal year), one line maps the names. For a 52/53-week
+    company whose last reported year ends off the month-end the column is dated at (Deere fiscal 2025 ended 2025-11-02,
+    column FY2025A), one line says which company year the column is and when it ended. None otherwise."""
     src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
     d = src.get("회계연도이름차")
-    if not isinstance(d, int) or isinstance(d, bool) or d == 0:
-        return None
     at = P.get("자리") or {}
     fy = at.get("FY실적.끝") or ""
     y = _col_year(fy)
     if y is None:
         return None
+    ytd = at.get("누계") or ""
+    yy = _col_year(ytd)
+    if not isinstance(d, int) or isinstance(d, bool) or d == 0:
+        w, _why = _week53_record(root, A or {}, P)
+        hist = sorted(x for x in ((w or {}).get("이력") or []) if isinstance(x, str))
+        end = _actual_end(fy, P, hist) if hist else None
+        col_end = ((P.get("속성") or {}).get(fy) or {}).get("실제종료일")
+        if not end:
+            return None
+        names, _ends = _facts_10k_ends(root, ((A or {}).get("기간") or {}).get("결산월"))
+        try:
+            f = names.get(datetime.date.fromisoformat(end))
+        except ValueError:
+            f = None
+        if f != y:
+            return None
+        text = (f"- **Fiscal year names**: the model names each fiscal year by the calendar year in which it ends, and the "
+                f"company's 10-K uses the same number. `{fy}` is the company's fiscal {f}, which ended {end}")
+        if isinstance(col_end, str) and col_end != end:
+            text += f" (the model dates the column {col_end})"
+        if ytd and ytd != fy and yy is not None:
+            text += f", and `{ytd}` falls in the company's fiscal {yy}"
+        return text + f". A filing or call that says \"fiscal {f}\" refers to the `{fy}` column."
     text = (f"- **Fiscal year names**: the model names each fiscal year by the calendar year in which it ends, and the company's "
             f"10-K numbers its fiscal years {abs(d)} year{'s' if abs(d) != 1 else ''} {'earlier' if d > 0 else 'later'}. "
             f"`{fy}` is the company's fiscal {y - d}")
-    ytd = at.get("누계") or ""
-    yy = _col_year(ytd)
     if ytd and ytd != fy and yy is not None:
         text += f", and `{ytd}` falls in the company's fiscal {yy - d}"
     return text + f". A filing or call that says \"fiscal {y - d}\" refers to the `{fy}` column."
 
 
 def _week53_line(P: dict, root: str, A: dict):
-    """For a 52/53-week company (sec_원천.py `오십삼주`): the reported full years that had 53 weeks, from the 10-K year-end history,
-    and the 53-week years the same year-end rule puts in the forecast. None when the company does not use a 52/53-week year."""
-    src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
-    w = src.get("오십삼주")
+    """For a 52/53-week company (sec_원천.py `오십삼주`, else `_week53_record` here): the reported full years that had 53 weeks,
+    from the 10-K year-end history, and the 53-week years the same year-end rule puts in the forecast. None when the company
+    does not use a 52/53-week year."""
+    w, why = _week53_record(root, A, P)
     if not isinstance(w, dict):
         return None
     hist = sorted(x for x in (w.get("이력") or []) if isinstance(x, str))
     if not hist:
         hist = sorted(x for x in ((A.get("기간") or {}).get("회계연도말") or []) if isinstance(x, str))
-    attrs = P.get("속성") or {}
     found = []
     for col in (P.get("묶음") or {}).get("FY실적") or []:
-        end = (attrs.get(col) or {}).get("실제종료일")
-        if not end or end not in hist:
+        end = _actual_end(col, P, hist)
+        if not end:
             continue
         i = hist.index(end)
         if i == 0:
@@ -536,6 +644,15 @@ def _week53_line(P: dict, root: str, A: dict):
     if ahead:
         parts.append(f"under the same year-end rule {', '.join(ahead)} will have 53 weeks; the model counts every forecast year "
                      "as 12 months")
+    elif not rules:
+        parts.append("the 10-K year ends fit neither the nearest-weekday nor the last-weekday rule, so 53-week forecast years "
+                     "are not listed; the model counts every forecast year as 12 months")
+    if why == "mixed":
+        parts.append(f"the source assembly did not record a 52/53-week year because older 10-K balance dates in the XBRL facts "
+                     f"are calendar month-ends, so these year ends come from the 10-K balance dates since {hist[0]}")
+    elif why == "absent":
+        parts.append("the source assembly has no 52/53-week record, so these year ends come from the 10-K balance dates "
+                     "in the XBRL facts")
     return "- **52/53-week fiscal year**: " + "; ".join(parts) + "."
 
 
@@ -623,7 +740,7 @@ def _ytd_acquisition_line(P: dict, root: str, unit_raw: str, unit_en: str):
 
 def _period_lines(A: dict, P: dict, root: str, unit_raw: str, unit_en: str) -> list:
     out = []
-    for line in (_fiscal_name_line(P, root), _week53_line(P, root, A), _ytd_acquisition_line(P, root, unit_raw, unit_en)):
+    for line in (_fiscal_name_line(P, root, A), _week53_line(P, root, A), _ytd_acquisition_line(P, root, unit_raw, unit_en)):
         if line:
             out.append(line)
     return out
