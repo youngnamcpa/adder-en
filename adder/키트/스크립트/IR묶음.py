@@ -56,8 +56,12 @@ sys.path.insert(0, 여기)
 #   콜 문장 = 콜 낱말(콜꼴)과 행사 낱말(콜행사꼴)이 한 문장에 있고 부정(콜부정꼴)이 없는 문장. 「future investor conferences and earnings calls」 같은
 #   안내 글은 행사 낱말이 없어 세지 않는다
 콜꼴 = r"(?i)\b(?:conference\s+call|earnings\s+call|investor\s+call|analyst\s+call|web\s?cast)\b|컨퍼런스\s?콜|콘퍼런스\s?콜|웹캐스트|실적\s?발표회|기업\s?설명회"
+# 미국 고침 13회(미국시험 13 새 5, Deere). 8-K Item 7.01 「made available a presentation … in connection with its investor earnings call」 과
+#   EX-99.2 「4Q 2026 Earnings Call」 · 「earnings call is scheduled for 9:00 a.m.」 을 콜 문장으로 세지 않아 해당없음(콜 없음)이 받혔다.
+#   a.m. · p.m. 뒤 낱말 경계(\b)가 마침표 뒤에서 맞지 않던 것을 고치고, 일정 · 동반 · 분기 이름 꼴을 행사 낱말에 넣는다
 콜행사꼴 = (r"(?i)\b(?:host(?:s|ed|ing)?|hold(?:s|ing)?|held|broadcast(?:s|ing)?|live|listen|dial[\s-]?in|join|replay|today|tomorrow|"
-         r"a\.m\.|p\.m\.|ET|CT|PT|EST|EDT|CST|CDT)\b|개최|진행|예정|일시|시간")
+         r"ET|CT|PT|EST|EDT|CST|CDT|scheduled|accompanying|conduct(?:s|ed|ing)?|in\s+connection\s+with|made\s+available|"
+         r"[1-4]Q\s+(?:FY\s?)?\d{2,4}|Q[1-4]\s+(?:FY\s?)?\d{2,4})\b|\b(?:a\.m\.|p\.m\.)|개최|진행|예정|일시|시간")
 콜부정꼴 = (r"(?i)\b(?:no|not|n't|without|neither|nor)\b[^.]{0,40}?(?:conference\s+call|earnings\s+call|call|web\s?cast)|"
          r"\b(?:call|web\s?cast)(?:\s+\w+){0,2}\s+(?:not|no\s+longer)\b|"
          r"(?:콜|웹캐스트|발표회|설명회)[^.。]{0,40}?(?:없|않|미개최|아니)")
@@ -186,10 +190,9 @@ def 콜근거(판, 회차=None, 분기="이번", 까닭=None):
         if c.get("분기") != 분기:
             continue
         for a in c.get("첨부") or []:
-            문들 = a.get("콜문장")
-            if 문들 is None and a.get("파일"):
-                글 = _파일글(회차, a["파일"])
-                문들 = 콜문장들(글) if 글 is not None else None
+            # 미국 고침 13회. 받을 때 적어 둔 `콜문장` 은 그때의 꼴로 센 것이다. 파일을 읽을 수 있으면 지금 꼴로 다시 센다(Deere EX-99.2)
+            글 = _파일글(회차, a["파일"]) if a.get("파일") else None
+            문들 = 콜문장들(글) if 글 is not None else a.get("콜문장")
             if 문들 is None:
                 continue
             n += 1
