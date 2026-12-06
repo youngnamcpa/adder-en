@@ -1958,5 +1958,69 @@ class Sync44LetterCallTests(US9LetterCallTests):
         self.assertIn('The no-call reason itself mentions an "earnings call", so that record conflicts with its own reason.', text)
 
 
+class US11LetterPeriodTests(unittest.TestCase):
+    """build_en_letter (US test 11, defect 5): the fiscal year name map, 53-week reported years and an acquisition inside
+    the year-to-date column, each only when the kit's outputs carry it."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "_raw"))
+        self.P = {"재무기준일": "2026-11-01", "열": ["FY2024A", "FY2025A", "FY2026A", "9M27A", "4Q27E", "FY2028E", "FY2029E",
+                                                "FY2030E", "FY2031E", "TV"],
+                  "자리": {"FY실적.끝": "FY2026A", "누계": "9M27A"},
+                  "묶음": {"FY실적": ["FY2024A", "FY2025A", "FY2026A"]},
+                  "속성": {"FY2024A": {"실제종료일": "2024-01-28"}, "FY2025A": {"실제종료일": "2025-02-02"},
+                         "FY2026A": {"실제종료일": "2026-02-01"}, "9M27A": {"시작일": "2026-02-01"}}}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _put(self, rel, doc):
+        import json  # noqa: PLC0415
+        with open(os.path.join(self.tmp, rel), "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+
+    def _lines(self):
+        return "\n".join(self.L._period_lines({}, self.P, self.tmp, "백만달러", "USD mn"))
+
+    def test_nothing_without_kit_outputs(self):
+        self.assertEqual(self._lines(), "")
+        self._put("_raw/원천_조립.json", {"회계연도이름차": None, "오십삼주": None})
+        self.assertEqual(self._lines(), "")
+
+    def test_fiscal_names_and_53_weeks(self):
+        self._put("_raw/원천_조립.json", {
+            "회계연도이름차": 1,
+            "오십삼주": {"이력": ["2023-01-29", "2024-01-28", "2025-02-02", "2026-02-01"], "규칙": ["가까움"],
+                      "53주": {"가까움": [{"회계연도": "FY2030", "끝": "2030-02-03"}]}}})
+        text = self._lines()
+        self.assertIn("`FY2026A` is the company's fiscal 2025, and `9M27A` falls in the company's fiscal 2026", text)
+        self.assertIn('"fiscal 2025" refers to the `FY2026A` column', text)
+        self.assertIn("reported year `FY2025A` (ended 2025-02-02) had 53 weeks", text)
+        self.assertNotIn("`FY2024A` (ended", text)
+        self.assertIn("`FY2030E` (ends 2030-02-03) will have 53 weeks", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+    def test_acquisition_cash_in_the_year_to_date_column(self):
+        fact = lambda s, e, v, form="10-Q": {"start": s, "end": e, "val": v, "form": form, "fy": 2026, "fp": "Q3",  # noqa: E731
+                                             "accn": "0000000000-26-000001", "filed": "2026-11-25"}
+        self._put("_raw/companyfacts.json", {"facts": {"us-gaap": {"PaymentsToAcquireBusinessesNetOfCashAcquired": {"units": {"USD": [
+            fact("2025-02-03", "2026-02-01", 5410000000, "10-K"), fact("2026-02-02", "2026-08-02", 1333000000),
+            fact("2026-02-02", "2026-11-01", 1813000000)]}}}}})
+        text = self._lines()
+        self.assertIn("**Acquisition inside `9M27A`**: cash paid for business combinations in the year-to-date period is "
+                      "1,813.0 USD mn (10-Q tag PaymentsToAcquireBusinessesNetOfCashAcquired, 2026-02-02 to 2026-11-01)", text)
+        self.assertIn("does not list this column", text)
+        self._put("_raw/거친바퀴.json", {"편입크기": [{"해": 2027, "열": "9M27A", "글": "x"}]})
+        self.assertIn("acquisition check lists this column", self._lines())
+        self.P["자리"]["누계"] = "FY2026A"
+        self.assertEqual(self._lines(), "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
