@@ -1186,6 +1186,15 @@ CAPTX_REASONS = [
         ". Enter lines 131 and 134 from the cash flow statement and the statement of equity in the next 10-Q (or Form 4) "
         "(RSU vesting without cash goes to line 134 only; the latest quarter's value is a reference for an estimate only, "
         "not entered as a value)")],
+    # integration-47 (US fix 12, Caterpillar): an ASR final settlement read in (F, T], put before the regular repurchase reason
+    [_L("확인 불가: (F, T] ASR 정산 후보(", "Unverifiable: (F, T] ASR settlement candidate ("), _V(r"\S+", _form_en),
+     _L(" ", " "), _V(r"[^,\s]+"), _L(", ", ", "), _V(r"[^)]+"),
+     _L("): 약 ", "): about "), _V(_NUM, "{} shares"), _L("주 수령(135 후보), ", " received (line 135 candidate), "),
+     _O(_L("문장의 정산 현금 ", "settlement cash in the sentence "), _V(_NUM), _L(" USD", " USD")),
+     _O(_L("문장에 현금 없음(선지급이 F 전이면 132 밖)",
+           "no cash in the sentence (a prepayment before F is outside line 132)")),
+     _L(". 사람이 확인해 132 · 135 를 적는다: 「", '. A person checks it and enters lines 132 and 135: "'),
+     _V(r"[^」]*"), _L("」", '"')],
     [_L("확인 불가: 8-K 원문을 읽지 못했다(", "Unverifiable: the 8-K original could not be read ("),
      _V(r"[^)]*", lambda x: "no text" if x == "글 없음" else x), _L(")", ")")],
     [_L("확인 불가: ", "Unverifiable: the "), _V(r"\S+", "{} original could not be read ("), _L(" 원문을 읽지 못했다(", ""),
@@ -1621,6 +1630,23 @@ def _repl_debt_offer_ref(m):
             f'it does not reach sheet 13 lines 131 to 135): "{m.group(4)}"')
 
 
+# 사이자본거래.py 후속인수 (integration-47): a business combination completed in (F, T] with its cash, as a reference event
+ACQ_REF_RE = re.compile(r"^참고\(사람이 볼 사건: \(F, T\] 사업결합 완료 (.+?), (\S+) (\S+)\. "
+                        r"(?:인수 현금 (" + _NUM + r") USD 는 \(F, T\] 순차입 · 비영업 변화 후보다|"
+                        r"인수 현금은 읽지 못했다\(순차입 · 비영업 변화 후보\))\. 13번 131~135 에 닿지 않는다\. "
+                        r"재무기준일 순차입 · 비영업 자산과 가치에 넣을지 사람이 정한다\. 값으로 넣지 않는다\): "
+                        r"「([^」]*)」(?: · 「([^」]*)」)?$", re.S)
+
+
+def _repl_acq_ref(m):
+    cash = (f"The acquisition cash of {m.group(4)} USD is a candidate (F, T] change in net debt or non-operating assets"
+            if m.group(4) else "The acquisition cash was not read (a candidate (F, T] change in net debt or non-operating assets)")
+    return (f"Reference (an event for a person to review: (F, T] business combination completed {m.group(1)}, "
+            f"{_form_en(m.group(2))} {m.group(3)}. {cash}. It does not reach sheet 13 lines 131 to 135. A person decides "
+            f"whether to bring it into net debt or non-operating assets at the financial date and into the value. Not "
+            f'entered as a value): "{m.group(5)}"' + (f'; "{m.group(6)}"' if m.group(6) else ""))
+
+
 def _repl_partly_unverifiable(m):
     reasons = _tr_captx_reasons(m.group(1))
     # a reason with no template stays Korean after the English head, so the check reports that cell
@@ -1702,6 +1728,8 @@ US3_REGEXES = [
     (re.compile(r"^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)\. 까닭: (.*)\. 닫는 길: (.+)$", re.S), _repl_open_captx_reason_first),
     (re.compile(r"^참고\(사람이 볼 사건: (\S+) 사채 공모(?:\(표지 증권 ([^()]*?)(?: · 통화 ([^()]*))?\))?\. 현금과 부채가 함께 늘어 "
                 r"13번 131~135 에 닿지 않는다\): 「([^」]*)」$", re.S), _repl_debt_offer_ref),
+    # integration-47 (US fix 12, Caterpillar and P&G): a business combination completed in (F, T], kept as a reference event
+    (ACQ_REF_RE, _repl_acq_ref),
     # 공시채움 ⑦: what a 0 rests on, a search that found no event or a line the US path does not search
     (re.compile(r"^도구 채움\s*·\s*확인한 사건 없음: \(F, T\] 공시 목록에 해당 사건 없음$"),
      "Auto-populated; no event found: no matching event in the (F, T] filings"),

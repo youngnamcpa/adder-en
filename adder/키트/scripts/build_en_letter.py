@@ -374,6 +374,52 @@ def _hand_close_refused(A: dict, line: str, col) -> bool:
     return bool(why)
 
 
+def _between_event_lines(A: dict, root: str) -> list:
+    """integration-47 (US fix 12): (F, T] events the kit reads but does not enter as values, from `_raw/사이자본거래.json`:
+    an ASR final settlement (a candidate for lines 132 and 135, 근거.사이후보), a completed business combination with its cash
+    (a candidate change in net debt or non-operating assets), and hand-closed lines 131 to 135 whose value may not be an
+    (F, T] value (사이자본거래.닫힘값경보). No line when there are none."""
+    out = []
+    raw = _read_json(os.path.join(root, "_raw", "사이자본거래.json"))
+    if not isinstance(raw, dict):
+        return out
+    for e in raw.get("사건") or []:
+        g = e.get("근거") if isinstance(e, dict) else None
+        if not isinstance(g, dict) or not g.get("사이후보"):
+            continue
+        src = " ".join(x for x in ((e.get("제목") or "").split(" ")[0], e.get("접수번호") or "") if x)
+        when = g.get("때") or e.get("날짜") or "date not read"
+        if g.get("ASR"):
+            sh = g.get("주식수")
+            cash = g.get("금액")
+            out.append(f"- **Between-dates ASR settlement** ({src}, {when}): about "
+                       + (_fmt_num(sh, 0) + " shares received" if isinstance(sh, (int, float)) else "an unread number of shares received")
+                       + (f", settlement cash {_fmt_num(cash / 1e6, 1)} USD mn in the sentence" if isinstance(cash, (int, float))
+                          else ", no cash named in the sentence")
+                       + ". The kit lists it as a candidate for lines 132 and 135 and enters no value; a person closes those lines.")
+        elif g.get("사업결합"):
+            cash = g.get("현금")
+            name = re.sub(r"\s+", " ", "%s" % g.get("사업결합"))[:120]
+            out.append(f"- **Between-dates acquisition** ({src}): business combination completed {when} ({name})"
+                       + (f", cash {_fmt_num(cash / 1e6, 1)} USD mn as filed" if isinstance(cash, (int, float)) else ", cash not read")
+                       + ". The kit keeps it as a reference event, a candidate change in net debt or non-operating assets at the "
+                       "financial date. It is not in the value above; a person decides whether to bring it in.")
+    try:
+        S = importlib.import_module("사이자본거래")
+        warn = S.닫힘값경보(A, raw)
+    except Exception:                                       # noqa: BLE001: a note only
+        warn = []
+    for y in warn or []:
+        why = "%s" % (y.get("까닭") or "")
+        kinds = (["it equals the year-to-date value that ends at the financial data date"] if "F 전 누계" in why else []) \
+            + (["the closing text names a year-to-date period or a period that ends on or before the financial data date"]
+               if "기간 어긋남" in why else [])
+        out.append(f"- **Hand-closed line {y.get('번호')} may not be a between-dates value**: "
+                   + ("; ".join(kinds) or "the kit's closed-value check warns")
+                   + ". The line stays closed; a person checks that the value belongs to the period between the two dates.")
+    return out
+
+
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
     """One line on capital transactions between the financial data date (F) and the valuation date (T)."""
     meta = A.get("메타") or {}
@@ -405,6 +451,8 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
              f"stated): {'; '.join(parts)}.{net} Line status: "
              + "; ".join(f"{', '.join(v)} {k}" for k, v in status.items()) + "."
              + (f" Some of these entries are marked {TEST_ONLY_MARK}." if test else "")]
+    if have:
+        lines.extend(_between_event_lines(A, root))
     if not have:
         lines.append("- **Not checked**: `_raw/사이자본거래.json` is missing, so dividends, repurchases and share issues "
                      f"between {F} and {T} may be left out of the values above. Run `스크립트/사이자본거래.py` and then "

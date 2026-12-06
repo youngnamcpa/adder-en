@@ -545,6 +545,27 @@ class LetterStatusTests(unittest.TestCase):
         self.assertNotIn("is missing", "\n".join(self.L._bridge_lines(A, R, self.tmp, "USD mn")))
         self.assertNotIn("\u2014", out)
 
+    def test_between_dates_events_from_the_tool_output(self):
+        # integration-47 (US fix 12, Caterpillar): an ASR settlement and a completed acquisition in (F, T]
+        A = self._assump("2026-09-30", "2026-12-04")
+        self._put("_raw/사이자본거래.json", {"형식": "사이자본거래/1", "사건": [
+            {"날짜": "2026-10-31", "종류": "자기주식취득", "접수번호": "0000018230-26-000057", "제목": "10-Q (재무기준일 분기)",
+             "근거": {"ASR": True, "사이후보": "132 · 135", "때": "October 2026", "주식수": 400000.0, "금액": None}},
+            {"날짜": "2026-10-31", "종류": "자본부채", "접수번호": "0000018230-26-000057", "제목": "10-Q (재무기준일 분기)",
+             "근거": {"사업결합": "John Fabick Tractor Company", "사이후보": "순차입 · 비영업", "때": "October 31, 2026",
+                    "현금": 1240000000.0}},
+            {"날짜": "2026-10-15", "종류": "배당", "근거": {"x": 1}}]})
+        out = self.L._between_event_lines(A, self.tmp)
+        self.assertEqual(len(out), 2, out)
+        self.assertIn("about 400,000 shares received, no cash named in the sentence", out[0])
+        self.assertIn("candidate for lines 132 and 135", out[0])
+        self.assertIn("completed October 31, 2026 (John Fabick Tractor Company), cash 1,240.0 USD mn as filed", out[1])
+        for x in out:
+            self.assertFalse(re.search(r"[\uac00-\ud7a3]", x), x)
+            self.assertNotIn("\u2014", x)
+        os.remove(os.path.join(self.tmp, "_raw", "사이자본거래.json"))
+        self.assertEqual(self.L._between_event_lines(A, self.tmp), [])
+
     def test_memo_without_workbook_says_so(self):
         if E.KIT_SCRIPTS not in sys.path:
             sys.path.insert(0, E.KIT_SCRIPTS)
@@ -2202,6 +2223,42 @@ class US12CheckAndCutTests(unittest.TestCase):
             self.assertTrue(en.startswith(head), en)
             self.assertFalse(E.HANGUL_RE.search(E.IDENT_RE.sub("", en)), en)
         self.assertIsNone(E._tr_share_joined("FY2023A: [공시] 다른 글", self.B))
+
+    def test_asr_settlement_reason_and_acquisition_reference(self):
+        # integration-47 (US fix 12, Caterpillar): the ASR reason the kit puts before the regular repurchase reason, cut or whole
+        ko = ("0000018230-26-000057 확인 불가: (F, T] ASR 정산 후보(10-Q 0000018230-26-000057, October 2026): 약 400,000주 수령"
+              "(135 후보), 문장에 현금 없음(선지급이 F 전이면 132 밖). 사람이 확인해 132 · 135 를 적는다: 「In October 2026, upon "
+              "final settlement of the remaining first quarter 2026 ASR agreement, we received approximately 0.4 million」 /  "
+              "0000018230-26-000057 확인 불가: 자기주식 매입이 (F, T] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 "
+              "못했다. 근거: 10-Q 0000018230-26-000057 매입 표 F 직전 줄 「September 1-30, 20")
+        en = E._tr_captx_reasons(ko)
+        self.assertIsNotNone(en)
+        self.assertIn("ASR settlement candidate (10-Q 0000018230-26-000057, October 2026): about 400,000 shares received "
+                      "(line 135 candidate), no cash in the sentence", en)
+        self.assertTrue(en.endswith('"September 1-30, 20...'), en)
+        self.assertFalse(E.HANGUL_RE.search(E.IDENT_RE.sub("", en)), en)
+        # the whole evidence cell (Caterpillar test copy, line 132): the ASR reason fills the 300-character cut
+        cell = "확인 불가: 빈칸(엔진은 0 으로 읽는다). 까닭: 0000018230-26-000057 확인 불가: (F, T] ASR 정산 후보(10-Q 0000018230-26-000057, October 2026): 약 400,000주 수령(135 후보), 문장에 현금 없음(선지급이 F 전이면 132 밖). 사람이 확인해 132 · 135 를 적는다: 「In October 2026, upon final settlement of the remaining first quarter 2026 ASR agreement, we received approximately 0.4 million」 /  확인 . 닫는 길: 13번 132 기준일 열(9M26A)에 회사 발표 · 다음 10-Q 의 값을 적고(사건이 없으면 0) 원천근거.132 셋째 칸을 「사람 확인: 출처」(사건이 없으면 「없음 확인: 출처」)로 적는다(예: 사람 확인: 10-Q 2026-09-30 p.12). 출처는 문서 종류 · 날짜 · 쪽 · 접수번호 · 공시 이름 가운데 하나를 담는다. 출처가 비었거나 자리표시(미확인 · 추후 · N/A · TBD 따위) · 미결 낱말(예정 · 검토 중 · pending 따위)이면 닫히지 않는다"
+        en = E.translate_text(cell, self.B)
+        self.assertFalse(E.HANGUL_RE.search(E.IDENT_RE.sub("", en)), en)
+        self.assertIn('approximately 0.4 million" /... To close: ', en)
+        cash = E._tr_captx_reasons("확인 불가: (F, T] ASR 정산 후보(8-K 0000000000-26-000001, November 2026): 약 1,000,000주 "
+                                   "수령(135 후보), 문장의 정산 현금 250,000,000 USD. 사람이 확인해 132 · 135 를 적는다: 「In Nov")
+        self.assertIn("settlement cash in the sentence 250,000,000 USD", cash)
+        self.assertTrue(cash.endswith('"In Nov...'), cash)
+        ref = ("참고(사람이 볼 사건: (F, T] 사업결합 완료 October 1, 2026, 10-Q 0000080424-26-000256. 인수 현금 3,900,000,000 USD 는 "
+               "(F, T] 순차입 · 비영업 변화 후보다. 13번 131~135 에 닿지 않는다. 재무기준일 순차입 · 비영업 자산과 가치에 넣을지 사람이 "
+               "정한다. 값으로 넣지 않는다): 「On October 1, 2026, the Company completed the acquisition of Thorne」 · 「for $ 3.9 "
+               "billion in an all-cash」")
+        en = E.translate_text(ref, self.B)
+        self.assertTrue(en.startswith("Reference (an event for a person to review: (F, T] business combination completed "
+                                      "October 1, 2026, 10-Q 0000080424-26-000256. The acquisition cash of 3,900,000,000 USD"), en)
+        self.assertTrue(en.endswith('"On October 1, 2026, the Company completed the acquisition of Thorne"; "for $ 3.9 billion '
+                                    'in an all-cash"'), en)
+        unread = E.translate_text(ref.replace("인수 현금 3,900,000,000 USD 는 (F, T] 순차입 · 비영업 변화 후보다",
+                                              "인수 현금은 읽지 못했다(순차입 · 비영업 변화 후보)").split(" · 「for")[0], self.B)
+        self.assertIn("The acquisition cash was not read", unread)
+        self.assertFalse(E.HANGUL_RE.search(unread), unread)
 
     def test_cash_adjustment_marker(self):
         self.assertEqual(E.translate_text("현금 보정 마침", self.B), "Cash adjustment done")
