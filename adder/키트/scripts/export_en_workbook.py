@@ -929,7 +929,18 @@ def _tr_offer_unread(s: str) -> str:
     return s
 
 
+def _form_en(x: str) -> str:
+    return "periodic report" if x == "정기보고서" else x
+
+
 _BASIS_BUY = [
+    # integration-46 (us11 Coca-Cola): the last row before F of the repurchase table in the financial date's periodic report,
+    # put first so that the 300-character cut keeps it
+    _O(_V(r"\S+", _form_en), _L(" ", " "), _V(r"\S+"), _L(" 매입 표 F 직전 줄 「", ' repurchase table, last row before F: "'),
+       _V(r"[^」]*"), _L("」", '"'),
+       _O(_L(" · XBRL 누계 ", "; XBRL year to date "), _V(_TAG), _L(" ", " "), _V(_DATE), _L(" ~ ", " to "), _V(_DATE),
+          _L(" ", ", "), _V(_NUM), _L(" USD", " USD"))),
+    _O(_L(" · ", "; ")),
     _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: repurchases in "), _L(" 분기 매입 ", ""), _V(r"\d+", "{} quarters"),
        _L("번(끝 ", " (last "), _V(_DATE), _L(", 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD)", " USD)")),
     _O(_L(" · ", "; ")),
@@ -938,6 +949,16 @@ _BASIS_BUY = [
     _COVER_FROM,
 ]
 _BASIS_ISSUE = [
+    # integration-46 (us11 Alphabet): an at-the-market equity sales program read in the financial date's periodic report,
+    # put first as an issue event candidate
+    _O(_L("발행 사건 후보 ATM(at-the-market) 지분 판매 프로그램(",
+          "issue event candidate: an ATM (at-the-market) equity sales program ("), _V(r"\S+", _form_en), _L(" ", " "),
+       _V(r"[^,)\s]+"),
+       _O(_L(", 남은 한도 ", ", remaining capacity "), _V(_NUM), _L(" USD", " USD"),
+          _O(_L(" · ", " as of "), _V(_DATE), _L(" 기준", ""))),
+       _O(_L(", 남은 한도 못 읽음", ", remaining capacity not read")),
+       _L(")", ")"), _L(": 「", ': "'), _V(r"[^」]*"), _L("」", '"')),
+    _O(_L(" · ", "; ")),
     _O(_L("XBRL ", "XBRL "), _V(_TAG, "{}: inflows in "), _L(" 분기 유입 ", ""), _V(r"\d+", "{} quarters"),
        _L("번(끝 ", " (last "), _V(_DATE), _L(", 직전 분기 ", ", latest quarter "), _V(_NUM), _L(" USD)", " USD)")),
     _O(_L(" · ", "; ")),
@@ -1142,6 +1163,16 @@ CAPTX_REASONS = [
     # regular share issues (exercises, ESPP, treasury reissues) or a rise in the cover share count
     [_L("확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행 같은 주식 발행이 (F, T] 에도 이어졌을 수 있는데 금액 · 주식수를 공시에서 세우지 못했다. 근거: ",
         "Unverifiable: share issues such as stock award exercises, ESPP purchases and treasury share reissues may have "
+        "continued in (F, T], but the amount and the share count could not be established from filings. Basis: "),
+     *_BASIS_ISSUE,
+     _L(". 사람이 다음 10-Q 현금흐름표 · 자본변동표(또는 Form 4)로 131 · 134 를 적는다(현금 없는 RSU 가득은 134 만, "
+        "직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다)",
+        ". Enter lines 131 and 134 from the cash flow statement and the statement of equity in the next 10-Q (or Form 4) "
+        "(RSU vesting without cash goes to line 134 only; the latest quarter's value is a reference for an estimate only, "
+        "not entered as a value)")],
+    # integration-46: the same reason when an ATM equity sales program was read (" · ATM 판매" in the list of issues)
+    [_L("확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행 · ATM 판매 같은 주식 발행이 (F, T] 에도 이어졌을 수 있는데 금액 · 주식수를 공시에서 세우지 못했다. 근거: ",
+        "Unverifiable: share issues such as stock award exercises, ESPP purchases, treasury share reissues and ATM sales may have "
         "continued in (F, T], but the amount and the share count could not be established from filings. Basis: "),
      *_BASIS_ISSUE,
      _L(". 사람이 다음 10-Q 현금흐름표 · 자본변동표(또는 Form 4)로 131 · 134 를 적는다(현금 없는 RSU 가득은 134 만, "
@@ -1430,6 +1461,17 @@ CAPTX_REASONS += [
         "not entered as a value")],
     # the evidence cell cut (300 or 160 characters) ends inside the date verdict
     [*_PREF_HEAD, _V(r"(?:(?!\. 참고\(값으로 넣지 않음\):).)+$", _tr_pref_verdict_cut)],
+]
+
+
+# integration-46 (사이자본거래.이력요약): the preferred dividend XBRL history of an unverifiable dividend, put as its own
+# piece right after the placement head of the line 133 reason so that the 300-character cut keeps it
+_HIST_ONE = [_V(_TAG), _L(" 직전 분기 ", " latest quarter "), _V(_NUM), _L(" USD(", " USD (quarter ended "), _V(_DATE),
+             _L(", 분기 ", ", "), _V(r"\d+", "{} quarters"), _L("번", ""), _O(_L(", 짧은 이력", ", short history")), _L(")", ")")]
+CAPTX_REASONS += [
+    [_L("이력 참고(값으로 넣지 않음): 우선주 배당 XBRL ",
+        "History for reference (not entered as a value): preferred dividend XBRL "),
+     *_HIST_ONE, _O(_L(" · ", "; "), *_HIST_ONE), _O(_L(" · ", "; "), *_HIST_ONE)],
 ]
 
 

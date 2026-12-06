@@ -363,6 +363,17 @@ def _line_status(ev) -> str:
     return "source not stated" if not third else "see the evidence cells"
 
 
+def _hand_close_refused(A: dict, line: str, col) -> bool:
+    """True when the kit's own hand-close check (사이자본거래.사람닫음까닭) refuses the mark written for this line: the
+    memo must not call such a line confirmed. False when the check cannot be read."""
+    try:
+        S = importlib.import_module("사이자본거래")
+        why = S.사람닫음까닭(A, line, col)
+    except Exception:                                       # noqa: BLE001: a note only
+        return False
+    return bool(why)
+
+
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
     """One line on capital transactions between the financial data date (F) and the valuation date (T)."""
     meta = A.get("메타") or {}
@@ -380,6 +391,9 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
         parts.append(f"{name} " + ((_fmt_num(v, 0) + " shares" if unit == "shares" else _fmt_num(v, 1))
                                    if isinstance(v, (int, float)) and not isinstance(v, bool) else "blank"))
         st = "blank, read as 0" if not isinstance(v, (int, float)) else _line_status(ev.get(k))
+        if st.endswith("by hand") and _hand_close_refused(A, k, col):
+            # integration-46: the kit refuses a mark whose source negates it, is a test mark or hedges a no-event claim
+            st = "marked by hand but refused by the kit (the source is not accepted; see the hand-off ledger)"
         status.setdefault(st, []).append(k)
     test = any(TEST_ONLY_MARK in t for k, _n in INTERIM_LINES for t in _strings(ev.get(k)))
     s = Ra.get("요약") or {}
@@ -508,8 +522,9 @@ def _ytd_acquisition_line(P: dict, root: str, unit_raw: str, unit_en: str):
     cv = cand.get("값") if isinstance(cand, dict) else None
     per = cand.get("기간") if isinstance(cand, dict) else None
     from_src = False
-    if (isinstance(cv, (int, float)) and not isinstance(cv, bool) and cv > 0 and cand.get("열") == ytd
-            and isinstance(per, list) and len(per) == 2):
+    # the source assembly names the column by its sheet letter (G), so the period is matched as well
+    if (isinstance(cv, (int, float)) and not isinstance(cv, bool) and cv > 0 and isinstance(per, list) and len(per) == 2
+            and (cand.get("열") == ytd or (_close(per[1], F) and _close(per[0], start)))):
         amount, from_src = float(cv), True
         basis = f"filing tag {('%s' % (cand.get('태그') or '?')).split(':')[-1]}, {per[0]} to {per[1]}"
     us = _read_json(os.path.join(root, "_raw", "미국원천.json")) or {}
