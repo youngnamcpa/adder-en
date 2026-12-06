@@ -1526,9 +1526,15 @@ SHARE_FORM_RES = [rx for rx, _ in US3_REGEXES[-2:]]
 
 
 def _tr_share_joined(s: str, B: dict):
-    """A share count evidence cell with appended column pieces in English, or None when it is not that form."""
+    """A share count evidence cell with appended column pieces in English, or None when it is not that form.
+    The text before the first piece is either a share count form or the author's own earlier evidence (US test 9, P&G:
+    `[Filing] TEST ONLY: not disclosed / not used / FY2024A: [공시] 발행주식총수: ...`); the latter is translated as a
+    text of its own, and then every appended piece must be a share count form."""
     parts = SHARE_JOIN_RE.split(s)
-    if len(parts) < 3 or not any(rx.match(parts[0]) for rx in SHARE_FORM_RES):
+    if len(parts) < 3:
+        return None
+    if not any(rx.match(parts[0]) for rx in SHARE_FORM_RES) and \
+            not all(any(rx.match(p) for rx in SHARE_FORM_RES) for p in parts[2::2]):
         return None
     out = [translate_text(parts[0], B)]
     for col, piece in zip(parts[1::2], parts[2::2]):

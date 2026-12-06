@@ -138,6 +138,84 @@ def _strings(x):
         yield x
 
 
+def _ir_config() -> dict:
+    """`letter_ir` in en_workbook_bundle.json: the call pattern and the longest reason quoted."""
+    try:
+        with io.open(os.path.join(HERE, "en_workbook_bundle.json"), encoding="utf-8") as f:
+            return json.load(f).get("letter_ir") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _release_call(ir: dict, root: str, pattern: str):
+    """(exhibit name, matched words) of the first saved earnings release text of the financial data date's quarter that
+    names a conference call, or None. Reads the `.txt` the IR tool writes next to each exhibit (tags stripped otherwise)."""
+    if not pattern:
+        return None
+    rx = re.compile(pattern, re.I)
+    for pack in ir.get("실적묶음") or []:
+        if not isinstance(pack, dict) or pack.get("분기") != "이번":
+            continue
+        for att in pack.get("첨부") or []:
+            rel = att.get("파일") if isinstance(att, dict) else None
+            if not rel:
+                continue
+            path = os.path.join(root, *rel.split("/"))
+            text = None
+            for p, strip in ((path + ".txt", False), (path, True)):
+                try:
+                    with io.open(p, encoding="utf-8", errors="ignore") as f:
+                        text = f.read()
+                except OSError:
+                    continue
+                if strip:
+                    text = re.sub(r"<[^>]+>", " ", text)
+                break
+            m = rx.search(re.sub(r"\s+", " ", text or ""))
+            if m:
+                name = " ".join(x for x in (att.get("형식"), pack.get("양식"), pack.get("accession"),
+                                            ("filed %s" % pack["제출일"]) if pack.get("제출일") else None) if x)
+                return (name if name and not KO_RE.search(name) else "earnings release"), m.group(0)
+    return None
+
+
+def _ir_lines(root: str) -> list:
+    """The earnings call line (US test 9): whether the call transcript of the financial data date's quarter was read,
+    from `_raw/IR묶음.json` (IR묶음.py). A no-call record (`해당없음`) or a summary is "transcript not read", and a no-call
+    record is checked against the saved earnings release text, which may name a call."""
+    head = "- **Earnings call**: "
+    ir = _read_json(os.path.join(root, "_raw", "IR묶음.json"))
+    if not isinstance(ir, dict):
+        return [head + "earnings call transcript not read (no earnings material record in this folder; the IR stage has not run)."]
+    cfg = _ir_config()
+    calls = {c.get("분기"): c for c in ir.get("콜전사") or [] if isinstance(c, dict)}
+    c = calls.get("이번")
+    read = any(isinstance(x, dict) and x.get("누가") == "본선" for x in ir.get("읽음") or [])
+    tail = "" if read else " The earnings material is not marked as read either."
+    if not c:
+        return [head + "earnings call transcript not read (none recorded for the financial data date's quarter)." + tail]
+    state = c.get("상태")
+    if state == "해당없음":
+        why = ("%s" % (c.get("까닭") or "")).strip()
+        cut = int(cfg.get("reason_max") or 200)
+        quoted = (f' (reason given: "{why[:cut]}{"..." if len(why) > cut else ""}")' if why and not KO_RE.search(why)
+                  else " (the reason is recorded in the IR bundle record, not in English)")
+        txt = (head + "earnings call transcript not read. Self-check 63 was closed with a record that the company held no call "
+               "for the quarter" + quoted + ".")
+        hit = _release_call(ir, root, cfg.get("call_phrases") or "")
+        if hit:
+            txt += (f' The saved earnings release ({hit[0]}) mentions a "{hit[1]}", so that record conflicts with the filing. '
+                    "Read the call transcript before relying on the values below.")
+        return [txt + tail]
+    if state == "요약":
+        return [head + "earnings call transcript not read in full (only a summary or excerpt was recorded"
+                + (f": {c.get('까닭')}" if c.get("까닭") and not KO_RE.search("%s" % c.get("까닭")) else "") + ")." + tail]
+    if state == "전문":
+        return [head + "transcript read in full" + (f" ({c['출처']})" if c.get("출처") and not KO_RE.search("%s" % c["출처"]) else "")
+                + "." + tail]
+    return [head + "earnings call transcript status unknown in the IR bundle record, so treat it as not read." + tail]
+
+
 def _status_lines(A: dict, root: str) -> list:
     """Bullet lines on the delivery gate, the hand-off ledger, TEST ONLY entries and defaults awaiting a person."""
     out = []
@@ -173,6 +251,7 @@ def _status_lines(A: dict, root: str) -> list:
         if dflt:
             out.append(f"- **Defaults awaiting a person**: {dflt} judgment values hold a kit default or look like one "
                        "and have no answer from a person yet.")
+    out.extend(_ir_lines(root))
     n_test = sum(1 for t in _strings(A) if TEST_ONLY_MARK in t)
     if n_test:
         out.append(f"- **{TEST_ONLY_MARK}**: {n_test} entries in the assumptions file are marked {TEST_ONLY_MARK} "
