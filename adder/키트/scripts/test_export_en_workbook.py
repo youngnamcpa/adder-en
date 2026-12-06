@@ -2437,6 +2437,70 @@ class Sync48TextTests(unittest.TestCase):
         self.assertIn("names a year-to-date period", text)
         self.assertIsNone(re.search(r"[가-힣]", text))
 
+    def _ledger_lines(self, rows, value=900.0):
+        import json  # noqa: PLC0415
+        import types  # noqa: PLC0415
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "_raw"))
+        with open(os.path.join(tmp, "_raw", "사이자본거래.json"), "w", encoding="utf-8") as f:
+            json.dump({"사건": []}, f)
+        if rows is not None:
+            with open(os.path.join(tmp, "_raw", "넘긴몫.json"), "w", encoding="utf-8") as f:
+                json.dump({"줄": rows}, f, ensure_ascii=False)
+        fake = types.ModuleType("사이자본거래")
+        fake.닫힘값경보 = lambda A, raw: [{"번호": "132", "값": value, "까닭": "값 = F 전 누계: 900,000,000 는 누계와 같다"}]
+        saved = sys.modules.get("사이자본거래")
+        sys.modules["사이자본거래"] = fake
+        try:
+            return "\n".join(self.L._between_event_lines({}, tmp))
+        finally:
+            if saved is None:
+                sys.modules.pop("사이자본거래", None)
+            else:
+                sys.modules["사이자본거래"] = saved
+
+    def test_closed_value_warning_closed_by_reason(self):
+        """US test 14, defect 4: a closed-value warning closed with `--사유` in the hand-off ledger is marked closed."""
+        why = ("Kept at 900: the 10-Q statement of cash flows shows purchases of stock for treasury of 900 for the nine "
+               "months ended October 2, 2026; the (F, T] amount is not filed (2026-12-07)")
+        row = {"키": "사이닫힘값:132:900", "상태": "사유로 닫힘", "사유": why}
+        text = self._ledger_lines([row])
+        self.assertIn("Hand-closed line 132, between-dates value warning closed by reviewer", text)
+        self.assertIn('Closed by reviewer: "Kept at 900', text)
+        self.assertIn("...", text)
+        self.assertNotIn("may not be a between-dates value", text)
+        # open cases: no ledger, the line still open, reopened, a reason that was refused, or another value
+        for rows, value in ((None, 900.0), ([{"키": "사이닫힘값:132:900", "상태": "미결", "사유": None}], 900.0),
+                            ([dict(row, 상태="다시 열림(값 바뀜)")], 900.0),
+                            ([{"키": "사이닫힘값:132:900", "상태": "미결", "사유못닫음": {"사유": why}}], 900.0),
+                            ([row], 899.0)):
+            text = self._ledger_lines(rows, value)
+            self.assertIn("Hand-closed line 132 may not be a between-dates value", text, (rows, value))
+            self.assertNotIn("closed by reviewer", text)
+        text = self._ledger_lines([dict(row, 사유="사람 확인: 10-Q 누계 900 (2026-12-07)")])
+        self.assertIn("closed by reviewer", text)
+        self.assertIsNone(re.search(r"[가-힣]", text))
+
+
+class SummaryRootOfCopiedWorkbook(unittest.TestCase):
+    """US test 14: a workbook copied out of the run folder finds the run's `_raw/` through `--assumptions`."""
+
+    def test_root_from_assumptions(self):
+        run = tempfile.mkdtemp()
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, out, ignore_errors=True)
+        os.makedirs(os.path.join(run, "_raw"))
+        a = os.path.join(run, "가정_X.json")
+        wb = os.path.join(out, "copy.xlsx")
+        self.assertIsNone(E._kit_root(wb))
+        self.assertEqual(E._kit_root(wb, a), run)
+        os.makedirs(os.path.join(out, "_raw"))
+        self.assertEqual(E._kit_root(wb, a), out)        # the workbook's own folder still comes first
+        _p, _a, note = E.summary_pairs(os.path.join(tempfile.gettempdir(), "nowhere", "x", "copy.xlsx"), E.load_bundle())
+        self.assertIn("--assumptions", note)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2877,10 +2877,14 @@ def _read_json(p):
         return None
 
 
-def _kit_root(src_path: str):
-    """The working folder of the run (the one holding `_raw/`): the workbook's folder or its parent (`짓기/`)."""
+def _kit_root(src_path: str, assumptions: str | None = None):
+    """The working folder of the run (the one holding `_raw/`): the workbook's folder or its parent (`짓기/`), else
+    the folder of the assumptions file given with `--assumptions` (a workbook copied out of the run folder)."""
     d = os.path.dirname(os.path.abspath(src_path))
-    for cand in (d, os.path.dirname(d)):
+    cands = [d, os.path.dirname(d)]
+    if assumptions:
+        cands.append(os.path.dirname(os.path.abspath(assumptions)))
+    for cand in cands:
         if os.path.isdir(os.path.join(cand, "_raw")):
             return cand
     return None
@@ -2944,10 +2948,13 @@ def summary_pairs(src_path: str, B: dict, assumptions: str | None = None, summar
     summary record the workbook was poured from (`_raw/요약글.json`) and an English record of the same
     assumptions: `summary_en`, else `_raw/요약글.en.json` when its assumptions hash matches, else one built
     now with `요약글.py --언어 en`. Returns (pairs, assumptions path, note)."""
-    root = _kit_root(src_path)
+    root = _kit_root(src_path, assumptions)
     ko = _read_json(os.path.join(root, "_raw", "요약글.json")) if root else None
     if not isinstance(ko, dict):
-        return _summary_label_pairs(), assumptions, "no Korean summary record (_raw/요약글.json) next to the workbook"
+        return _summary_label_pairs(), assumptions, (
+            "no Korean summary record (_raw/요약글.json) next to the workbook" + (
+                "" if root else "; for a workbook copied out of the run folder, give the run's assumptions file "
+                "with --assumptions so the record is read from that folder"))
     want = ko.get("가정해시")
     assumptions = assumptions or find_assumptions(root, want)
     en, note = None, None
@@ -3504,7 +3511,7 @@ def convert_workbook(src_path: str, dst_path: str, recalc: bool = True, check: b
         B["summary_pairs"], assumptions, summary_note = summary_pairs(src_path, B, assumptions, summary_en)
         global _CURRENT_B
         _CURRENT_B = B
-        root = _kit_root(src_path)
+        root = _kit_root(src_path, assumptions)
         author = AuthorText(assumptions, B, [os.path.join(root, "_raw", "요약원고.ko.json")] if root else ())
         T = Translator(B, author)
         wb = openpyxl.load_workbook(src_copy)
