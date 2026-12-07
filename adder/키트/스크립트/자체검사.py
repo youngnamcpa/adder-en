@@ -1259,6 +1259,53 @@ def _키찾기(o, 키, 깊이=0):
     return None
 
 
+_무기한무형기본 = {"꼴": "^IndefiniteLived(?!.*(?:Impairment|Amortization|Period))", "유한태그": "FiniteLivedIntangibleAssetsNet", "몫": 0.5}
+
+
+def _무기한무형든가(가정, 행18):
+    """미국시험 16회 새 5(VZ 면허 18 행). 무형상각 = 상각률이면 164 상각률이 원천 18 전부에 걸린다. 기준일 companyfacts 의 무기한 무형자산
+    (IndefiniteLived… 태그 가운데 가장 큰 값, 주파수 면허 · 무기한 상표 따위)이 18 에 든 것으로 보이면(18 − 유한 무형 순액 ≥ 무기한 × 몫, 무기한 ≥ 18 × 몫 / 2)
+    경보 글을, 아니면 None. 판단값은 `자체검사문턱.json` 무기한무형({꼴, 유한태그, 몫}), 없으면 코드 기본값. 상각 범위 · 행은 사람이 정한다."""
+    if not isinstance(행18, (int, float)) or 행18 <= 0:
+        return None
+    try:
+        설 = dict(_무기한무형기본, **(_문턱("무기한무형") or {}))
+    except Exception:                                        # noqa: BLE001: 판단값이 없으면 코드 기본값
+        설 = dict(_무기한무형기본)
+    자 = _회차자리()
+    조 = _원천조립() or {}
+    날 = ((조.get("잔액일") or [None])[-1]) if isinstance(조.get("잔액일"), list) and 조.get("잔액일") else None
+    if not 자 or not 날:
+        return None
+    try:
+        cf = (json.load(io.open(os.path.join(자, "_raw", "companyfacts.json"), encoding="utf-8")).get("facts") or {}).get("us-gaap") or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+
+    def 날값(t):
+        vs = [x for u in ((cf.get(t) or {}).get("units") or {}).values() for x in (u or []) if isinstance(x, dict) and x.get("end") == 날 and "start" not in x]
+        vs.sort(key=lambda x: x.get("filed") or "")
+        return float(vs[-1]["val"]) if vs and isinstance(vs[-1].get("val"), (int, float)) else None
+    import re                                                # noqa: PLC0415
+    꼴 = re.compile(설.get("꼴") or _무기한무형기본["꼴"])
+    후 = [(날값(t), t) for t in cf if 꼴.search(t)]
+    후 = [(v, t) for v, t in 후 if v and v > 0]
+    if not 후:
+        return None
+    v, t = max(후)
+    모 = _수((가정.get("메타") or {}).get("환산배율")) or 1e6
+    v /= 모
+    유 = 날값(설.get("유한태그") or _무기한무형기본["유한태그"])
+    유 = (유 / 모) if 유 else 0.0
+    몫 = float(설.get("몫") or 0.5)
+    if 행18 - 유 < v * 몫 or v < 행18 * 몫 / 2:
+        return None
+    return ("  **무기한 무형자산이 상각 범위(18 무형자산)에 든 것으로 보입니다**. 기준일 %s 의 %s %s 가 18 기준일 값 %s 안에 있습니다(유한 무형 순액 %s %s). "
+            "무형상각 = 상각률이라 164 상각률이 무기한 자산에도 걸려 상각 · 법인세 · FCFF 가 바뀝니다. 무기한 자산(면허 · 상표 따위)을 18 밖 행(31 · 명시적 제외 · "
+            "비영업)으로 옮기거나 상각 범위에서 빼고 근거에 적습니다. 넣는 까닭이 있으면 검토 의견에 금액과 함께 적습니다(판단값 자체검사문턱.json 무기한무형, 없으면 코드 기본값)"
+            % (날, t, _금액글(v), _금액글(행18), 설.get("유한태그") or "", _금액글(유) if 유 else "없음"))
+
+
 def _모델단위로(가정, v, 단위):
     """원천 신호의 금액 v(단위 글)를 가정 금액 단위로. 단위를 모르면 그대로 돌려주고 두째 값 False."""
     메 = 가정.get("메타") or {}
@@ -2498,8 +2545,27 @@ def _세율까닭(근글, 갈래):
             칸들 = ["%s" % x for i_, x in enumerate(근글) if x and i_ != 2]
         # 고침 49회 B35-2. 열림 꼴(세율까닭열림꼴)은 첫 칸(출처 · 도구 표지 「[본선 임시값 · 사람 확정 전]」)과 둘째 칸(기준일)에는 걸지 않는다
         풀 = _문턱("세율까닭열림풀이꼴")
+        # 고침 51회 F37-1 · F37-3. 출처 이름 속 yet · 아직(사이자본거래 판단값 열림판별출처이름꼴)은 가리고, 「확정, 」 뒤 마디는 문장으로 끊는다(세율까닭확정끊음꼴)
+        try:
+            import 사이자본거래 as _사이0                                   # noqa: PLC0415
+            _이름 = _사이0.문턱["열림판별출처이름꼴"]
+        except (ImportError, KeyError):
+            _이름 = None
+        if _이름 and isinstance(근글, (list, tuple)):
+            근글 = [_세re.sub(_이름, " ", "%s" % x) if isinstance(x, str) else x for x in 근글]
+        elif _이름:
+            근글 = _세re.sub(_이름, " ", "%s" % (근글 or ""))
+            칸들 = [근글]
+        if isinstance(근글, (list, tuple)):
+            칸들 = ["%s" % x for x in 근글 if x]
+            if len(근글) >= 3 and _세상태칸(근글[2]):
+                칸들 = ["%s" % x for i_, x in enumerate(근글) if x and i_ != 2]
+        끊 = _문턱("세율까닭확정끊음꼴")
+        칸들 = [_세re.sub(끊, "확정. ", x) for x in 칸들]
         열칸 = (["%s" % x for i_, x in enumerate(근글) if x and i_ >= 2 and not (i_ == 2 and _세상태칸(근글[2]))]
               if isinstance(근글, (list, tuple)) and len(근글) >= 3 else None)
+        열칸 = ([_세re.sub(_문턱("세율까닭미결부정꼴"), " ", _세re.sub(끊, "확정. ", x), flags=_세re.I) for x in 열칸]   # 「not a draft」 는 칸들과 같게 푼다
+              if 열칸 is not None else None)
         # 고침 50회 D36-2 · D36-3. 부정 · 미결 꼴은 넘긴몫 마디 함수로 걷은 글(표지 인용 · 지난 진행 · 완료 뒤 다시 볼 예정 · 사업 사실 마디)에서 본다
         try:
             import 사이자본거래 as _사이                                    # noqa: PLC0415
@@ -2540,9 +2606,10 @@ def _세율까닭(근글, 갈래):
         # 고침 49회 B35-3. 넘긴몫 마디끝 판단값(`넘긴몫까닭경보.가림.마디끝`, 읽기 전용)의 열림 · 양태 규칙으로도 본다. 위 꼴은 ⑭ 몫만 덧붙인다
         try:
             import 사이자본거래 as _사이                                    # noqa: PLC0415
-            if _사이.마디끝열림(열글, 양태=True, 대상꼴=_문턱("세율까닭마디끝대상꼴")):   # 대상(회신 · 확인 · 검토)이 있는 마디만. 사업 사실 진행형은 까닭
+            if (_사이.마디끝열림(열글, 양태=True, 대상꼴=_문턱("세율까닭마디끝대상꼴"))   # 대상(회신 · 확인 · 검토)이 있는 마디만. 사업 사실 진행형은 까닭
+                    and _사이.마디판별(열글)[0] != "닫힘"):   # 고침 51회 F37-1. 넘긴몫 마디 판별이 해소로 닫은 글(「동의하지 않았다. 이후 동의했다」)은 사람닫음과 같게 받는다
                 return False
-            if _사이.마디판별(열글)[0] in ("열림", "미해소"):   # 고침 50회 D36-3. 넘긴몫 마디 판별 그대로(「이견이 있었고 지금도 있다」 · 「다시 볼 수 있음」)
+            if _사이.열림판별(열글):   # 고침 51회 F37-1. 넘긴몫과 같은 열림 판별 한 함수(넘긴몫 판별 차례 + 사이자본거래 판단값 열림판별덧꼴)
                 return False
         except ImportError:
             pass
@@ -8934,6 +9001,12 @@ def 상각률검사(가정, 라벨):
                     "내용연수 80g)" % p.구["투자"]["상각방식"])
     if p.구["투자"]["무형상각"] == "상각률":
         한벌(18, 78, 81, "164", "무형자산")
+        try:
+            _무기 = _무기한무형든가(가정, 줄(18)[-1] if 실 else None)
+        except Exception:                                    # noqa: BLE001: 재료를 못 읽으면 이 줄만 건너뛴다
+            _무기 = None
+        if _무기:
+            경보.append(_무기)
     else:
         목록.append("  무형자산 — 무형상각 = %s 이라 164행(상각률)을 읽지 않습니다(연 금액 856)" % p.구["투자"]["무형상각"])
 
