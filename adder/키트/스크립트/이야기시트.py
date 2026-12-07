@@ -5,11 +5,12 @@
   내용(가정) → {"글": {줄: 글}, "머리": {줄: [W1 … W5]}, "값": {줄: [W1 … W4]}, "연결": {줄: 글}, "서식": {줄: 서식}}
   줄 11~16 Narrative 글(W5 — 줄바꿈 글 열) · 21 칸 머리 · 22~27 가정 여섯 줄(평가기준일 전 실적 · 첫 예측 기간 · 최종 예측 연도 · 영구기간) + Link to story ·
   31~33 세 시나리오의 이름 · 주당가치 · 3P test 판정
-저자 글의 장부 키 「{키|꼴}」 는 엔진 값으로 편다(레터와 같은 꼴).
+저자 글의 장부 키 「{키|꼴}」 는 엔진 값으로 편다(요약 글과 같은 꼴).
 """
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import re
 import sys
@@ -76,13 +77,13 @@ def _값(R, 줄, 열, 영구):
 
 
 def _펴기(원, 글, 메타):
-    import 레터이야기                                       # noqa: PLC0415
-    return 레터이야기.키풀어글(원, 글, 메타) if isinstance(글, str) and "{" in 글 else (글 or "")
+    import 장부                                             # noqa: PLC0415
+    return 장부.키풀어글(원, 글, 메타) if isinstance(글, str) and "{" in 글 else (글 or "")
 
 
 def 내용(가정):
     계산 = importlib.import_module("엔진.계산")
-    import 레터이야기                                       # noqa: PLC0415
+    import 시나리오귀속                                     # noqa: PLC0415
     적용 = (가정.get("스위치") or {}).get("적용시나리오") or "기준"
     R = {s: 계산.계산(가정, s) for s in 시나리오들}
     원 = {"가정": 가정, "R": R, "민": None, "_대안": {}, "가성": None, "지난": None}
@@ -92,6 +93,11 @@ def 내용(가정):
     자리 = P["자리"]
     열 = [자리.get("FY실적.끝"), (P["묶음"].get("예측") or [None])[0], 자리.get("예측.끝"), 자리.get("영구")]
     N = 가정.get("Narrative") if isinstance(가정.get("Narrative"), dict) else {}
+    if "{민:" in json.dumps(N, ensure_ascii=False):          # 역산 표 자리표시({민:표4:…})가 있으면 민감도 표를 지어 편다(없으면 글자 그대로 남았다)
+        try:
+            원["민"] = importlib.import_module("엔진.민감도").표다섯(가정, "기준")
+        except Exception:                                    # noqa: BLE001
+            pass
     서사 = 가정.get("서사")
     서사들 = [v for _k, v in sorted(서사.items())] if isinstance(서사, dict) else ([x for x in re.split(r"\n\s*\n", 서사) if x.strip()]
                                                                          if isinstance(서사, str) else [])
@@ -119,7 +125,7 @@ def 내용(가정):
     for 줄, 절들 in _절줄.items():
         for k, v in 연결.items():
             문 = v if isinstance(v, str) else (v or {}).get("문장")
-            절 = 레터이야기.절가정("%s" % k)
+            절 = 시나리오귀속.절가정("%s" % k)
             if 줄 == 23 and "%s" % k not in ("213",) and 절 != "비용":
                 continue
             if 줄 == 27 and "%s" % k != "219":
@@ -128,9 +134,12 @@ def 내용(가정):
                 낸["연결"][줄] = _펴기(원, 문.strip(), 메타)
                 break
     이름 = ((가정.get("서술") or {}).get("이름") or {}) if isinstance(가정.get("서술"), dict) else {}
-    낸["머리"][31] = [s for s in 시나리오들]                       # 시나리오 이름(서술.이름)은 레터 12절에 — 칸 폭 안
+    낸["머리"][31] = [s for s in 시나리오들]                       # 시나리오 이름(서술.이름) — 칸 폭 안
     낸["값"][32] = [_n(R[s]["요약"]["주당가치"]) for s in 시나리오들] + [None]
     P3 = ((가정.get("3P") or {}).get("시나리오") or {}) if isinstance(가정.get("3P"), dict) else {}
-    낸["글"][33] = None
-    낸["판정"] = [((P3.get(s) or {}).get("판정") or "") for s in 시나리오들]
+    # 판정을 적지 않은 시나리오는 「미기재」 로 보인다(빈칸이면 글이 없는지 못 채운 것인지 모른다).
+    # 근거는 적용 시나리오의 것을 넓은 글 열에 싣는다(저자 원고 3P.시나리오.<이름>.근거)
+    낸["판정"] = [(((P3.get(s) or {}).get("판정") or "").strip() or "미기재") for s in 시나리오들]
+    근 = (P3.get(적용) or {}).get("근거")
+    낸["글"][33] = _펴기(원, 근.strip(), 메타) if isinstance(근, str) and 근.strip() else None
     return 낸

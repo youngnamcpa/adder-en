@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """미국원천읽기 — 받아 둔 미국 원천(companyfacts · submissions · 10-K · 10-Q · 20-F · 6-K 원문)을 읽어 `_raw/미국원천.json` 을 낸다
-(2026-10-25 FX-C · 설계 `연구/F도구수리_20261025/설계.md` 4-2 「미국원천/1」 · 뿌리 R6 · R7).
+(「미국원천/1」).
 
 왜 만들었나
   유니버스 F 물결에서 미국 21곳 모두가 같은 자리에서 손으로 메웠다 — 약정(구매의무 · 미개시 리스 · capex 약정)이 도구판 0 / 21,
   capex 가이던스 문장 · 기준일 분기 누계(1H · 9M) · RPO · 유형자산 자산군 표 · 인원 · 능력 문장을 읽는 곳이 없었다(F2 · F3 · F6 · F8 · F12 ·
-  F14 · F21 · F24 · F28 · F35 · F37 · F38 · F43 · F44 · F48 · F56 · F59 · F61). 동인원천(FX-A)은 이 파일이 있으면 읽고, 투자능력(FX-B)은
+  F14 · F21 · F24 · F28 · F35 · F37 · F38 · F43 · F44 · F48 · F56 · F59 · F61). 동인원천은 이 파일이 있으면 읽고, 투자능력은
   직접 읽는다.
 
 무엇을 읽나(네트워크 0 — 받는 일은 `sec_fetch.py --기준일`)
@@ -579,7 +579,7 @@ def 단위투자문장(글, 출처):
     return 낸
 
 
-# 금액 없는 방향 가이던스(R7 — 2026-10-25 FX2-C) — 「we expect … capital expenditures … to increase (relative to 2025)」 꼴. 연차 · 분기 보고의 MD&A 는
+# 금액 없는 방향 가이던스 — 「we expect … capital expenditures … to increase (relative to 2025)」 꼴. 연차 · 분기 보고의 MD&A 는
 # 금액을 콜에서만 말하고 보고서에는 방향만 적는 일이 많다(유니버스 미국 21곳 실측 — 금액 문장 4곳 · 방향 문장 더 여럿).
 # 방향 낱말은 **동사의 보어 자리**에서만 — 「to (significantly) increase」 · 「to be higher than」 · 「increased capital investments」.
 # 「to support growth」 · 「to expand production capacity」(목적) 는 방향이 아니다.

@@ -11,7 +11,10 @@
          쪽 넘김은 `?dbname=<db>&page=<N>&mode=search&area=…&keyword=…` · 한 쪽 10줄 · 「전체 <span>N</span> 개」
   줄     종목명(코드) · 제목 · 작성자 · 등록일자 · 첨부(PDF 바로 받기 a href) · 게시물 번호는 PDF 아이콘의 `add_hit(<번호>)` — 상세 쪽은 없다
   PDF    https://w4.kirs.or.kr/download/<research|valueup>/<YYMMDD>_<파일이름>.pdf — 로그인 없이 열린다. 여러 종목이 한 파일(산업 묶음)을 가리키기도 한다
-  인증서 — 사이트 인증서 사슬을 certifi 묶음이 못 잇는다(실측). `truststore`(운영체제 인증서 저장소)를 쓰고, 없으면 그 사실을 적고 멈춘다(검증을 끄지 않는다).
+  인증서 — 사이트 인증서 사슬을 certifi 묶음이 못 잇는다(실측. 서버가 중간 인증서를 보내지 않는다). `truststore`(운영체제 인증서 저장소)가 있으면 그것을 쓴다.
+         없으면 서버 인증서의 AIA 「CA Issuers」 주소에서 중간 인증서를 받아 certifi 묶음 곁에 둔다. 검증은 그대로 켠다.
+         중간 인증서는 신뢰 기준점이 아니라 사슬 재료일 뿐이다(부분 사슬 허용 안 함). 루트까지 이어지지 않으면 연결되지 않는다.
+         둘 다 안 되면 이 출처를 건너뛴다. 묶음 JSON 의 `건너뜀` 에 확인 불가 까닭을 적고 종료 코드 0 으로 끝나 갈래가 계속 간다.
 
 명령
   python 스크립트/kirs_리포트.py 목록 --종목 <6자리> [--기준일 YYYY-MM-DD] [--게시판 인소싱|아웃소싱|밸류업|모두] [-o 목록.json]
@@ -23,7 +26,7 @@
   요청 사이 간격(기본 1.5초) · 재시도(연결 오류 · 5xx 세 번까지) · 403 · 404 · PDF 가 아닌 응답(로그인 쪽 따위)이면 그 자리에서 멈추고 까닭을 적는다.
 출력에 발행기관 「한국IR협의회 기업리서치센터」 · 작성자 · 발행일 · 식별자(`KIRS-<게시판>-<게시물 번호>`)를 남긴다(리포트 기록 규칙 — 발행사 · 작성자 · 발행일 · 식별번호).
 보고서 본문 · 추정치 · 목표가는 이 도구의 JSON 에 넣지 않는다 — 글(.txt)은 읽기용으로 곁에 둘 뿐이다.
-회사 · 업종 이름은 이 도구에 없다(범용). 종료 코드 — 0 통과 · 1 발견(보고서 없음 · 받기 실패로 멈춤) · 2 입력오류.
+회사 · 업종 이름은 이 도구에 없다(범용). 종료 코드: 0 통과(인증서 사슬을 못 세워 건너뛴 경우 포함) · 1 발견(보고서 없음 · 받기 실패로 멈춤) · 2 입력오류.
 """
 from __future__ import annotations
 
@@ -57,7 +60,7 @@ from 종료코드 import 통과, 발견, 입력오류  # noqa: E402
 기본쪽상한 = 5
 기본간격 = 1.5
 기본재시도 = 3
-UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+UA = {"User-Agent": "DCF-research/1.0",
       "Accept-Language": "ko-KR,ko;q=0.9"}
 쓰는법 = ("모델의 축 · 사업 구조 · 원 출처가 달린 산업 자료 · 리스크 요인은 가져오고, 보고서가 낸 추정치 · 목표가 · 적정가치는 가져오지 않는다. "
        "회사가 공시하지 않는 과거 칸도 추정치로 본다. 기준일 앞 보고서만 근거 — 뒤 보고서는 `기준일뒤: true`.")
@@ -67,6 +70,10 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 
 class 멈춤(Exception):
     """받기를 더 이어 갈 수 없다 — 까닭을 적고 멈춘다."""
+
+
+class 연결불가(멈춤):
+    """인증서 사슬을 세우지 못해 이 출처에 닿지 못한다. 출처를 건너뛰고(확인 불가) 갈래는 계속 간다."""
 
 
 def _읽기(p, 기본=None):
@@ -228,15 +235,75 @@ def _준비():
     global _세션
     if _세션 is not None:
         return _세션
+    묶음 = None
     try:
         import truststore                                    # noqa: PLC0415
         truststore.inject_into_ssl()
-    except ImportError as e:
-        raise 멈춤("truststore 가 없다 — 사이트 인증서 사슬을 certifi 묶음이 못 잇는다(pip install truststore). 검증을 끄지 않는다") from e
+    except ImportError:
+        묶음 = _중간인증서묶음()                               # 못 세우면 연결불가
     import requests                                          # noqa: PLC0415
     _세션 = requests.Session()
     _세션.headers.update(UA)
+    if 묶음:
+        _세션.verify = 묶음
     return _세션
+
+
+인증서주인 = ("www.kirs.or.kr", "w4.kirs.or.kr")             # 목록 쪽 · PDF 쪽
+_AIA = bytes.fromhex("06082b06010505073002")                 # id-ad-caIssuers
+
+
+def _AIA주소(der):
+    """DER 인증서에서 AIA 「CA Issuers」 의 http 주소들."""
+    import re as _re                                         # noqa: PLC0415
+    out = []
+    for m in _re.finditer(_re.escape(_AIA) + rb"\x86", der):
+        n = der[m.end()]
+        if n < 0x80:
+            u = der[m.end() + 1:m.end() + 1 + n].decode("ascii", "replace")
+            if u.startswith("http://") or u.startswith("https://"):
+                out.append(u)
+    return out
+
+
+def _중간인증서묶음():
+    """truststore 가 없을 때. certifi 묶음 + 서버가 빠뜨린 중간 인증서(AIA 에서 받음)를 한 파일로 묶어 그 경로를 낸다.
+    서버 인증서는 사슬 재료(AIA 주소)를 읽으려고만 받는다(그 연결로 자료를 주고받지 않는다). 검증은 requests 가 이 묶음으로 한다.
+    못 세우면 연결불가."""
+    import ssl                                               # noqa: PLC0415
+    import tempfile                                          # noqa: PLC0415
+    try:
+        import certifi                                       # noqa: PLC0415
+        import requests                                      # noqa: PLC0415
+    except ImportError as e:
+        raise 연결불가("truststore · certifi 가 없다. 인증서 사슬을 세우지 못해 이 출처를 건너뛴다(검증을 끄지 않는다)") from e
+    중간, 까닭 = [], []
+    for 주인 in 인증서주인:
+        try:
+            der = ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((주인, 443), timeout=20))
+        except Exception as e:                               # noqa: BLE001
+            까닭.append("%s 인증서 못 읽음(%s)" % (주인, type(e).__name__))
+            continue
+        for u in _AIA주소(der):
+            try:
+                r = requests.get(u, timeout=20, headers=UA)
+                if r.status_code != 200 or not r.content:
+                    까닭.append("%s HTTP %s" % (u, r.status_code))
+                    continue
+                pem = r.text if r.content.lstrip().startswith(b"-----BEGIN") else ssl.DER_cert_to_PEM_cert(r.content)
+                if pem not in 중간:
+                    중간.append(pem)
+            except Exception as e:                           # noqa: BLE001
+                까닭.append("%s(%s)" % (u, type(e).__name__))
+    if not 중간:
+        raise 연결불가("truststore 가 없고 AIA 중간 인증서도 받지 못했다(%s). 인증서 사슬을 세우지 못해 이 출처를 건너뛴다(검증을 끄지 않는다)"
+                    % (" · ".join(까닭) or "AIA 주소 없음"))
+    with io.open(certifi.where(), encoding="utf-8") as f:
+        뿌리묶음 = f.read()
+    fd, 경로 = tempfile.mkstemp(prefix="kirs_사슬_", suffix=".pem")
+    with io.open(fd, "w", encoding="utf-8") as f:
+        f.write(뿌리묶음.rstrip("\n") + "\n" + "".join(중간))
+    return 경로
 
 
 def _get(url, params=None, timeout=40):
@@ -263,6 +330,8 @@ def _부르기(url, params=None, 간격=기본간격, 재시도=기본재시도,
         except 멈춤:
             raise
         except Exception as e:                               # noqa: BLE001 — 연결 오류는 재시도
+            if type(e).__name__ == "SSLError":               # 인증서 검증 실패는 재시도해도 같다. 건너뛴다(검증을 끄지 않는다)
+                raise 연결불가("%s 인증서 검증 실패(%s). 이 출처를 건너뛴다" % (urlparse(url).netloc, str(e)[:120])) from e
             마지막 = "%s %s" % (type(e).__name__, str(e)[:120])
             continue
         if st >= 500:
@@ -355,6 +424,9 @@ def 목록(종목, 기준일=None, 게시판=("인소싱",), 쪽상한=기본쪽
     for g in 게시판:
         try:
             r = 목록받기(종목, g, 쪽상한, 간격, 재시도, 셈)
+        except 연결불가 as e:
+            판["건너뜀"] = "확인 불가: %s" % e
+            break
         except 멈춤 as e:
             판["멈춤"] = str(e)
             break
@@ -364,7 +436,7 @@ def 목록(종목, 기준일=None, 게시판=("인소싱",), 쪽상한=기본쪽
         판["목록"] += 기준일가르기(r["줄"], 기준일)
     판["목록"].sort(key=lambda r: (r["발행일"], r.get("게시물번호") or 0), reverse=True)
     판["호출"] = 셈.get("호출", 0)
-    판["커버리지"] = "있음" if 판["목록"] else ("봤고 없었다" if not 판["멈춤"] else "못 봤다")
+    판["커버리지"] = "있음" if 판["목록"] else ("확인 불가(건너뜀)" if 판.get("건너뜀") else ("봤고 없었다" if not 판["멈춤"] else "못 봤다"))
     return 판
 
 
@@ -376,7 +448,7 @@ def 받기(종목, 기준일, raw=None, 최근=1, 게시판=("인소싱",), 쪽�
     폴더 = os.path.join(raw, "리포트")
     판 = 목록(종목, 기준일, 게시판, 쪽상한, 간격, 재시도, 조회일)
     판["받음"] = []
-    if not 판["멈춤"]:
+    if not 판["멈춤"] and not 판.get("건너뜀"):
         고른 = 고르기(판["목록"], 기준일, 최근)
         같은날 = {}
         for r in 고른:
@@ -387,6 +459,9 @@ def 받기(종목, 기준일, raw=None, 최근=1, 게시판=("인소싱",), 쪽�
             셈 = {"호출": 1}                                     # 목록을 이미 불렀다 — 첫 PDF 앞에도 간격을 둔다
             try:
                 d = pdf받기(r["pdf"], p, 간격, 재시도, 셈)
+            except 연결불가 as e:
+                판["건너뜀"] = "확인 불가: %s" % e
+                break
             except 멈춤 as e:
                 판["멈춤"] = str(e)
                 break
@@ -407,7 +482,8 @@ def _요약(판):
     앞 = sum(1 for r in 판["목록"] if r.get("기준일뒤") is False)
     뒤 = sum(1 for r in 판["목록"] if r.get("기준일뒤") is True)
     return "KIRS %s — 보고서 %d건(기준일 앞 %d · 뒤 %d) · 호출 %d%s" % (
-        판["종목"], len(판["목록"]), 앞, 뒤, 판.get("호출", 0), (" · 멈춤: %s" % 판["멈춤"]) if 판["멈춤"] else "")
+        판["종목"], len(판["목록"]), 앞, 뒤, 판.get("호출", 0), (" · 멈춤: %s" % 판["멈춤"]) if 판["멈춤"] else "") + (
+        " · 건너뜀(%s)" % 판["건너뜀"] if 판.get("건너뜀") else "")
 
 
 def main(argv=None):
@@ -447,6 +523,8 @@ def main(argv=None):
                 print(_요약(판) if 판.get("종목") else "KIRS 목록 %d건 → %s" % (len(판["목록"]), a.출력))
             else:
                 print(글)
+            if 판.get("건너뜀"):
+                return 통과
             return 발견 if (판["멈춤"] or not 판["목록"]) else 통과
         if a.명령 == "받기":
             if not a.종목:
@@ -457,6 +535,8 @@ def main(argv=None):
                 print("  %s %s · %s · %s%s" % (x["식별자"], x["발행일"], x["파일"], x.get("글판정"), " · 캐시" if x["캐시"] else ""))
             for x in 판["오류"]:
                 print("  ※ %s" % x)
+            if 판.get("건너뜀"):
+                return 통과
             return 발견 if (판["멈춤"] or not 판["받음"]) else 통과
     except ValueError as e:
         print("입력 오류 — %s" % e)

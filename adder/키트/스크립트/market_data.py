@@ -19,7 +19,7 @@
 여전히 공시(DART·SEC)에서만 받는다 — 거시지표만 예외이고 그 사실을 근거 칸에 적는다.
 저자 가정: 받은 값이 **추정기간 내내 그대로 유지된다.** 연도별로 다르게 만들지 않는다.
 
-**국가 부도위험을 두 번 세지 않는다(2026-10-17, S7-01 — 무위험이자율 · 시장위험프리미엄 입력 규칙).** 표시통화 국채 수익률에는 그 나라의
+**국가 부도위험을 두 번 세지 않는다(무위험이자율 · 시장위험프리미엄 입력 규칙).** 표시통화 국채 수익률에는 그 나라의
 부도 스프레드가 들어 있고, 다모다란 국가 행의 「Total Equity Risk Premium」 은 성숙시장 ERP + 국가위험프리미엄(CRP)이다.
 국채를 그대로 Rf 로 두고 Total 을 MRP 로 곱하면 국가위험이 Rf 와 MRP 에 두 번 들어간다. 다모다란 성숙시장 ERP 자체가
 「부도 스프레드를 뺀 달러 무위험이자율」 위에서 계산된 값이다(같은 판 3행 설명). 그래서 이 도구는 국가 행에서 넷을 따로 담는다 —
@@ -27,7 +27,7 @@
 그리고 `--가정제안` 이 가정의 `구조.할인.무위험이자율 = 부도스프레드차감` 과 WACC 넷(`국채수익률 · 부도스프레드 · 성숙시장프리미엄 ·
 국가위험프리미엄`)을 낸다. 부도 스프레드 · CRP 는 **같은 판 같은 국가 행**에서 읽는다(판이 섞이면 짝이 어긋난다).
 
-**표시통화 국가(`--country`)는 ISO 두 글자 또는 다모다란 국가 이름이다**(S7-12). KR · US 밖의 나라는 ERP · 부도 스프레드 · CRP 를
+**표시통화 국가(`--country`)는 ISO 두 글자 또는 다모다란 국가 이름이다**. KR · US 밖의 나라는 ERP · 부도 스프레드 · CRP 를
 같은 ctryprem 국가 행에서 읽고, 국채 수익률은 ① `--국채수익률`(그 나라 재무부 · 중앙은행 공표 값 — 사람이 출처와 함께 준다) 또는
 ② `--기대물가 현지,미국`(다모다란 대체식 — 미 국채 10년 × (1 + 현지 기대물가) ÷ (1 + 미국 기대물가) − 1)로 낸다. 대체식이면
 확인상태가 「참고」다. 둘 다 없으면 국채 수익률은 「확인 불가」로 남긴다 — 비슷한 나라 값으로 메우지 않는다.
@@ -62,15 +62,18 @@ import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "_raw")          # 폴더는 쓸 때 만든다(import 때 만들면 본체에 빈 `_raw/` 가 생긴다)
-H = {"User-Agent": "Mozilla/5.0"}
+H = {"User-Agent": "DCF-research/1.0"}
 TODAY = dt.date.today().isoformat()
-# **다모다란 주소를 박아 두지 않는다**(키트 CLAUDE.md 「데이터 소스」 — 자료 페이지의 링크에서 찾는다 · 안 보이면 멈춘다, 2026-10-16 S1 리뷰).
+# **다모다란 주소를 박아 두지 않는다**(키트 CLAUDE.md 「데이터 소스」 — 자료 페이지의 링크에서 찾는다 · 안 보이면 멈춘다).
 # 자료 페이지를 읽어 파일 링크를 고르고(`다모다란주소`), 그 디렉터리를 판 파일들(July · 보관판)의 바탕으로 쓴다.
 # 아래 주소는 링크를 못 찾았을 때 「확인 불가」 안내 문장에만 쓴다 — 받는 데 쓰지 않는다.
 자료페이지 = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html"
+# 회사별 산업 매핑(indname.xls)은 자료 페이지가 아니라 「Data Breakdown」 페이지에 링크가 있다(2026-12-03 확인).
+# 두 페이지의 링크를 합쳐 고른다. 앞 페이지가 이긴다
+자료페이지들 = (자료페이지, "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/databreakdown.html")
 _DAMO안내 = "https://pages.stern.nyu.edu/~adamodar/pc/datasets/"
 # 캐시 꼴의 판 — 공용 캐시가 이 판이 아니면(옛 꼴) 쓰지 않는다. 꼴(칸 · 경보 규칙)을 바꾸면 올린다
-# 2026-10-17(S7-01) — 국가 행 넷(부도 스프레드 · 성숙시장 · CRP · Total)과 차감 무위험이자율 · 국가 세율 칸을 더했다
+# 2026-10-17 — 국가 행 넷(부도 스프레드 · 성숙시장 · CRP · Total)과 차감 무위험이자율 · 국가 세율 칸을 더했다
 캐시판 = "2026-10-17"
 
 # ISO 두 글자 → 다모다란 ctryprem 「ERPs by country」 의 국가 이름. 표에 없는 나라는 `--국가이름` 으로 다모다란 표기를 준다
@@ -91,27 +94,31 @@ _링크표 = None
 
 
 def 다모다란주소(fn):
-    """자료 페이지(datacurrent.html)의 링크에서 파일 `fn` 의 주소 → (주소, None) · 못 찾으면 (None, 까닭)."""
+    """자료 페이지(datacurrent.html · databreakdown.html)의 링크에서 파일 `fn` 의 주소. 찾으면 (주소, None), 못 찾으면 (None, 까닭)."""
     global _링크표
     import re
     from urllib.parse import urljoin
     if _링크표 is None:
-        try:
-            r = _get(자료페이지, timeout=60)
-            r.raise_for_status()
-            _링크표 = {}
-            for x in re.findall(r"""href\s*=\s*["']([^"'#]+)["']""", r.text, re.I):
-                u = urljoin(자료페이지, x.strip())
-                _링크표.setdefault(os.path.basename(u).lower(), u)
-        except Exception as e:                               # noqa: BLE001 — 오프라인 · 막힘
-            _링크표 = {"__실패": "%s" % type(e).__name__}
+        _링크표, 실패 = {}, []
+        for 쪽 in 자료페이지들:
+            try:
+                r = _get(쪽, timeout=60)
+                r.raise_for_status()
+                for x in re.findall(r"""href\s*=\s*["']([^"'#]+)["']""", r.text, re.I):
+                    u = urljoin(쪽, x.strip())
+                    _링크표.setdefault(os.path.basename(u).lower(), u)
+            except Exception as e:                           # noqa: BLE001 — 오프라인 · 막힘
+                실패.append("%s %s" % (os.path.basename(쪽), type(e).__name__))
+        if 실패:                                              # 한 페이지만 막혀도 적는다. 못 찾은 까닭이 「링크 없음」인지 「못 열었음」인지 가른다
+            _링크표["__실패"] = " · ".join(실패)
     u = _링크표.get(fn.lower())
     if u:
         return u, None
     if "__실패" in _링크표:
         return None, "자료 페이지를 못 열었다(%s) — 받지 않는다. 손으로 확인할 곳: %s · 옛 주소 %s%s" % (
             _링크표["__실패"], 자료페이지, _DAMO안내, fn)
-    return None, "자료 페이지에 %s 링크가 없다 — 멈춘다(주소를 짐작하지 않는다). 옛 주소 %s%s 는 손으로만 확인" % (fn, _DAMO안내, fn)
+    return None, "자료 페이지(%s)에 %s 링크가 없다 — 멈춘다(주소를 짐작하지 않는다). 옛 주소 %s%s 는 손으로만 확인" % (
+        " · ".join(os.path.basename(x) for x in 자료페이지들), fn, _DAMO안내, fn)
 
 
 def DAMO바탕():
@@ -192,27 +199,62 @@ def 캐시읽기(country, val_date):
 
 
 # ── 미국: 무위험이자율 — 미 재무부 수익률 곡선 ─────────────────────────
-def us_rf(val_date: str):
-    p = os.path.join(RAW, "ust_yield_%s.csv" % val_date[:4])
-    if not os.path.exists(p):
+ust묵음일수 = 7          # 직전 영업일로 받는 간격(일) — 연휴를 넘는 간격이면 묵은 캐시로 본다
+
+
+def _ust받기(연도, 다시=False):
+    """미 재무부 연간 수익률 곡선 CSV → 행 목록. 폴더에 있으면 그대로 읽고, `다시` 면 새로 받아 덮는다(못 받으면 있던 파일을 읽는다)."""
+    p = os.path.join(RAW, "ust_yield_%s.csv" % 연도)
+    if 다시 or not os.path.exists(p):
         u = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
              "daily-treasury-rates.csv/%s/all?type=daily_treasury_yield_curve"
-             "&field_tdr_date_value=%s&page&_format=csv" % (val_date[:4], val_date[:4]))
-        r = requests.get(u, headers=H, timeout=120)
-        r.raise_for_status()
-        io.open(p, "w", encoding="utf-8").write(r.text)
-    rows = list(csv.DictReader(io.open(p, encoding="utf-8")))
+             "&field_tdr_date_value=%s&page&_format=csv" % (연도, 연도))
+        try:
+            r = requests.get(u, headers=H, timeout=120)
+            r.raise_for_status()
+            os.makedirs(RAW, exist_ok=True)
+            io.open(p, "w", encoding="utf-8").write(r.text)
+        except Exception:                                    # noqa: BLE001
+            if not os.path.exists(p):
+                raise
+    return list(csv.DictReader(io.open(p, encoding="utf-8")))
 
-    def key(row):
-        m, d, y = row["Date"].split("/")
-        return "%s-%s-%s" % (y, m, d)
 
-    le = sorted((r for r in rows if key(r) <= val_date), key=key)
+def _ust날(row):
+    m, d, y = row["Date"].split("/")
+    return "%s-%s-%s" % (y, m, d)
+
+
+def _날간격(앞, 뒤):
+    import datetime as _dt
+    return (_dt.date(*map(int, 뒤.split("-"))) - _dt.date(*map(int, 앞.split("-")))).days
+
+
+def us_rf(val_date: str):
+    """평가기준일의 미 국채 10년 수익률. 연간 CSV 는 받은 날까지만 담고 있다 — 같은 해에 평가기준일을 뒤로 옮기면 파일의 마지막 행이
+    기준일보다 한참 앞이다(실측: 7월 2일까지 든 파일로 11월 27일을 물으면 7월 2일 값이 「직전 영업일」 로 나왔다). 그때는 다시 받는다.
+    연초라 그 해 행이 아직 없으면 전년 파일의 마지막 영업일을 쓴다. 그래도 간격이 `ust묵음일수` 를 넘으면 확인 불가로 낸다."""
+    연도 = val_date[:4]
+    rows = _ust받기(연도)
+    le = sorted((r for r in rows if _ust날(r) <= val_date), key=_ust날)
+    if not le or _날간격(_ust날(le[-1]), val_date) > ust묵음일수:
+        rows = _ust받기(연도, 다시=True)                      # 묵은 파일 — 다시 받는다
+        le = sorted((r for r in rows if _ust날(r) <= val_date), key=_ust날)
+    if not le:                                               # 그 해 첫 영업일 전 — 전년 파일
+        try:
+            rows = _ust받기("%d" % (int(연도) - 1), 다시=True)
+        except Exception:                                    # noqa: BLE001
+            rows = []
+        le = sorted((r for r in rows if _ust날(r) <= val_date), key=_ust날)
     if not le:
         return _four(None, "미국 재무부 Daily Treasury Par Yield Curve", val_date,
                      "확인 불가", "평가기준일 이전 데이터가 연간 CSV 에 없다")
     r = le[-1]
-    d = key(r)
+    d = _ust날(r)
+    간격 = _날간격(d, val_date)
+    if 간격 > ust묵음일수:
+        return _four(None, "미국 재무부 Daily Treasury Par Yield Curve Rates, 10 Yr", d, "확인 불가",
+                     "받은 CSV 의 마지막 행(%s)이 평가기준일보다 %d일 앞이다 — 직전 영업일이 아니다. 다시 받지 못했다(연결을 확인한다)" % (d, 간격))
     return _four(float(r["10 Yr"]) / 100,
                  "미국 재무부 Daily Treasury Par Yield Curve Rates, 10 Yr",
                  d, "확인완료" if d == val_date else "확인완료(직전영업일)",
@@ -221,7 +263,7 @@ def us_rf(val_date: str):
 
 
 def 그밖국채(a):
-    """KR · US 밖 나라의 10년 국채 수익률(S7-12) — ① 사람이 준 공표 값(--국채수익률 + --국채출처) ② 다모다란 대체식
+    """KR · US 밖 나라의 10년 국채 수익률 — ① 사람이 준 공표 값(--국채수익률 + --국채출처) ② 다모다란 대체식
     (--기대물가 현지,미국: 미 국채 × (1 + 현지) ÷ (1 + 미국) − 1 — 확인상태 참고). 둘 다 없으면 확인 불가(비슷한 나라 값으로 메우지 않는다)."""
     if getattr(a, "국채수익률", None) is not None:
         if not getattr(a, "국채출처", None):
@@ -235,7 +277,10 @@ def 그밖국채(a):
             sys.exit("--기대물가 는 「현지,미국」 소수 둘입니다(예: 0.045,0.025)")
         us, 어디 = None, ""
         d, 곳 = 캐시읽기("US", a.date)
-        if d and (d.get("무위험이자율 (미 국채 10년)") or {}).get("값") is not None:
+        뺀 = False                                               # 미국 쪽 부도 스프레드를 이미 뺀 값을 밑으로 썼는가
+        if d and (d.get("무위험이자율 (부도스프레드 차감)") or {}).get("값") is not None:
+            us, 어디, 뺀 = d["무위험이자율 (부도스프레드 차감)"], "US 캐시의 차감 후 값(%s)" % 곳, True
+        elif d and (d.get("무위험이자율 (미 국채 10년)") or {}).get("값") is not None:
             us, 어디 = d["무위험이자율 (미 국채 10년)"], "US 캐시(%s)" % 곳
         elif 네트워크:
             try:
@@ -246,17 +291,21 @@ def 그밖국채(a):
             return _four(None, "다모다란 대체식(미 국채 × 기대물가 비)", a.date, "확인 불가",
                          "미 국채 10년을 못 읽었다 — `--country US` 캐시를 먼저 받거나 --국채수익률 을 준다")
         v = (1 + us["값"]) * (1 + 현지) / (1 + 미국) - 1
-        return _four(v, "다모다란 대체식 — 미 국채 10년 %.4f(%s) × (1 + 현지 기대물가 %.4f) ÷ (1 + 미국 기대물가 %.4f) − 1"
-                     % (us["값"], 어디, 현지, 미국), us.get("기준일") or a.date, "참고",
-                     "공표 국채가 없거나 못 받을 때의 대체식이다 — 현지 국채에 든 부도 위험이 이미 빠진 값이 아니다. "
-                     "이 값에서도 국가 부도스프레드를 뺀다. 기대물가의 출처는 사람이 근거 칸에 적는다")
+        낸 = _four(v, "다모다란 대체식 — 달러 무위험이자율 %.4f(%s) × (1 + 현지 기대물가 %.4f) ÷ (1 + 미국 기대물가 %.4f) − 1"
+                  % (us["값"], 어디, 현지, 미국), us.get("기준일") or a.date, "참고",
+                  "공표 국채가 없거나 못 받을 때의 대체식이다. 달러 무위험이자율을 물가 차로 옮긴 값이라 **그 자체가 현지 통화의 무위험이자율이다** — "
+                  "현지 국채를 거치지 않았으므로 현지 국가 부도스프레드가 들어 있지 않다. 이 값에서 현지 부도스프레드를 다시 빼지 않는다(빼면 두 번 뺀다). "
+                  + ("밑값은 미국 쪽 부도스프레드를 뺀 값이다. " if 뺀 else "밑값은 미 국채 10년 그대로다 — 미국 행의 부도스프레드가 있으면 `--country US` 캐시를 먼저 받아 뺀 값을 쓴다. ")
+                  + "기대물가의 출처는 사람이 근거 칸에 적는다")
+        낸["대체식"] = True
+        return 낸
     return _four(None, "그 나라 재무부 · 중앙은행 공표 10년 국채", a.date, "확인 불가",
                  "KR · US 밖 나라는 이 도구가 국채를 받지 않는다 — --국채수익률(+ --국채출처) 또는 --기대물가 를 준다. "
                  "비슷한 나라 값으로 메우지 않는다")
 
 
 def WACC제안(d, country):
-    """캐시 → 가정 `구조.할인` 과 `WACC.<구간>` 의 무위험이자율 · 시장위험프리미엄 넷 · 근거(101 ~ 104) 제안(S7-01).
+    """캐시 → 가정 `구조.할인` 과 `WACC.<구간>` 의 무위험이자율 · 시장위험프리미엄 넷 · 근거(101 ~ 104) 제안.
 
     **기본 갈래는 `부도스프레드차감` 이다.** 국채를 그대로 Rf 로 쓰고 Total ERP 를 곱하는 「직접」 은 국가위험을 두 번 센다."""
     g = d.get(국채칸이름(country)) or {}
@@ -268,6 +317,11 @@ def WACC제안(d, country):
     def 넷(x, 비고=None):
         return [x.get("출처"), x.get("기준일"), x.get("확인상태"), 비고 if 비고 is not None else x.get("비고")]
     값 = {"국채수익률": g.get("값"), "부도스프레드": 부도.get("값"), "성숙시장프리미엄": 성숙.get("값"), "국가위험프리미엄": 국가.get("값")}
+    대체 = bool(g.get("대체식"))
+    if 대체:                                                  # 대체식 값은 이미 무위험이다 — 현지 부도스프레드를 Rf 에서 빼지 않는다
+        값["부도스프레드"] = 0.0
+        부도 = dict(부도, 비고="대체식 무위험이자율에는 현지 부도 위험이 들어 있지 않다 — Rf 차감은 0. 국가 행의 부도스프레드 %s 는 타인자본비용의 스프레드 칸에만 얹는다"
+                  % ("%.4f" % 부도["값"] if 부도.get("값") is not None else "확인 불가"))
     빈 = [k for k, v in 값.items() if v is None]
     out = {"구조.할인.무위험이자율": "부도스프레드차감",
            "WACC.예측기간": dict(값), "WACC.영구기간": dict(값),
@@ -317,7 +371,10 @@ def _판후보(val_date: str, 정책: str = None):
     ARCH = DAMO.replace("/datasets/", "/archives/") if DAMO else None
     july = lambda k: ("ctrypremJuly%02d.xlsx" % (k % 100), (DAMO + "ctrypremJuly%02d.xlsx" % (k % 100)) if DAMO else None,
                       "%04d-06-30" % k)
-    jan_arch = lambda k: ("ctryprem%02d_archive.xlsx" % (k % 100), (ARCH + "ctryprem%02d.xlsx" % (k % 100)) if ARCH else None,
+    # 보관판 이름의 두 자리 해는 **자료의 해**다(실측 2026-11-29: archives/ctryprem24.xlsx 의 Date of update 2025-01-01 · ctryprem23.xlsx 는 2024-01-01 ·
+    # ctryprem25.xlsx 는 404 — 2026년 1월판은 아직 현행 파일이다). k 해 1월판(자료 k − 1 해 말)의 파일은 ctryprem{k − 1} 이다. 종전에는 ctryprem{k} 로 찾아
+    # 그 해 1월판을 못 받고(404), 한 해 앞 판에는 명목 자료 시점을 한 해 이르게 붙여 7월판에 밀려 건너뛰었다(2025년 상반기 기준일에 2024년 7월판)
+    jan_arch = lambda k: ("ctryprem%02d_archive.xlsx" % ((k - 1) % 100), (ARCH + "ctryprem%02d.xlsx" % ((k - 1) % 100)) if ARCH else None,
                           "%04d-12-31" % (k - 1))
     현행 = ("ctryprem.xlsx", 다모다란주소("ctryprem.xlsx")[0], None)
     if 정책 == "가까운":
@@ -538,7 +595,7 @@ def 경보낮춤(d, val_date):
 def 국가행(val_date: str, country_name: str, 정책: str = None):
     """다모다란 ctryprem 한 판의 국가 행 → {칸 이름: 근거 4칸} — 성숙시장 · 부도 스프레드 · CRP · Total · 국가 세율.
 
-    **같은 판 같은 행에서 넷을 함께 읽는다**(S7-01). 부도 스프레드를 다른 판(예: 1월판)에서, ERP 를 7월판에서 읽으면
+    **같은 판 같은 행에서 넷을 함께 읽는다**. 부도 스프레드를 다른 판(예: 1월판)에서, ERP 를 7월판에서 읽으면
     짝이 어긋난다. 칸 위치는 머리줄(8행)의 이름으로 찾는다 — 위치를 박지 않는다(판마다 열이 늘 수 있다)."""
     import openpyxl
     p, fn, 판, 사유 = _ctryprem_file(val_date, 정책)
@@ -938,7 +995,7 @@ def 거시지표(country, val_date, 물가=None):
             None, "열쇠 없는 공개 API 없음", val_date, "확인 불가",
             "한전 요금표는 기계로 읽을 자리가 없다. 지수 2(요금류)는 사람이 채운다")
     elif country != "US":
-        # KR · US 밖(S7-12) — 세계은행 CPI 만 열쇠 없이 받는다. 나머지는 사람이 채운다(미국 계열을 대신 쓰지 않는다)
+        # KR · US 밖 — 세계은행 CPI 만 열쇠 없이 받는다. 나머지는 사람이 채운다(미국 계열을 대신 쓰지 않는다)
         iso3 = _ISO3.get(country)
         if 물가 and 물가[0] is not None:
             out["소비자물가 상승률 (CPI)"] = _four(물가[0], 물가[1], 물가[2] or val_date, "확인완료(사람 입력 — 공표 통계)",
@@ -991,7 +1048,7 @@ def 거시지표(country, val_date, 물가=None):
 ]
 
 
-영구비우는행 = ("504",)      # S4-04 — 영구 열 1인당 상승률 = g − 영구 열 인원 증가율(= g). 거시값을 영구 열에 넣지 않는다 — 회차가 212 를 보고 넣는다
+영구비우는행 = ("504",)      # 영구 열 1인당 상승률 = g − 영구 열 인원 증가율(= g). 거시값을 영구 열에 넣지 않는다 — 회차가 212 를 보고 넣는다
 
 
 def 열배열(값, 예측열수, 영구=True):
@@ -1071,12 +1128,21 @@ def 가정행제안(country, val_date, 예측열수=4, 거시=None):
             "확인상태": 원["확인상태"],
             "근거4칸": [원["출처"], 원["기준일"], 원["확인상태"], 원.get("비고", "")],
         }
+        if 대용:
+            # 98(원재료류) · 102(요금류)에 CPI 를 대신 낸 사실이 비고에만 있어 원재료 지수가 물가로 조용히 들어갔다.
+            #   확인상태를 「참고(대용)」 로 낮추고 경보를 붙인다. 값은 제안 그대로 두고 지수 근거는 사람이 정한다
+            칸["대용"] = {"1순위": 순위1, "쓴것": 쓴것}
+            칸["확인상태"] = "참고(대용: %s)" % 쓴것
+            칸["근거4칸"][2] = 칸["확인상태"]
+            칸["경보"] = ("%s행 %s · 1순위 「%s」 이 없어 「%s」 값을 대신 냈다. 이 줄이 원가 줄의 가격지수로 쓰이면 원재료 · 요금 가격 대신 일반 물가가 "
+                        "원가를 민다. 회사 원재료 단가 · 업종 지수 근거를 찾아 바꾸거나, 물가로 두는 까닭을 근거 칸에 적는다(사람이 정한다)"
+                        % (행, 행이름, 순위1, 쓴것))
         if 종류 == "비율":
             칸["값"] = 원["값"]
             칸["배열"] = 열배열(원["값"], 예측열수, 영구=행 not in 영구비우는행)
             칸["비고"] = ("거시지표 「%s」 에서 왔다%s. 제안값일 뿐 강제로 덮지 않는다 — "
                          "사람이 보고 정한다" % (쓴것, 대용)) + (
-                " · **영구 열은 비웠다** — 영구 열 1인당 상승률은 g − 영구 열 인원 증가율(엔진은 인원을 평평하게 두므로 g · S4-04). "
+                " · **영구 열은 비웠다** — 영구 열 1인당 상승률은 g − 영구 열 인원 증가율(엔진은 인원을 평평하게 두므로 g). "
                 "회차가 212(영구성장률)를 넣는다. 비워 두면 0 으로 읽혀 자체검사 ㉔ ②-4 가 경보한다" if 행 in 영구비우는행 else "")
         else:
             # 수준 행 — 상승률을 그대로 넣으면 안 된다. 기저가 있어야 배열이 선다.
@@ -1108,7 +1174,7 @@ def main():
                     help="평가기준일 T YYYY-MM-DD(분석일) — 시장 자료 · 캐시 이름이 이 날에 선다(재무기준일이 아니다)")
     ap.add_argument("--가정", default=None, help="가정 파일 — --date 를 비우면 기준일.py 로 평가기준일 T 를 푼다")
     ap.add_argument("--country", default="US",
-                    help="표시통화 국가 — ISO 두 글자(US · KR · JP · TW · IN …) 또는 다모다란 국가 이름(S7-12)")
+                    help="표시통화 국가 — ISO 두 글자(US · KR · JP · TW · IN …) 또는 다모다란 국가 이름")
     ap.add_argument("--국가이름", default=None, help="다모다란 ctryprem 의 국가 표기를 직접 준다(ISO 표에 없는 나라)")
     ap.add_argument("--국채수익률", type=float, default=None,
                     help="KR · US 밖의 나라 — 그 나라 재무부 · 중앙은행 공표 10년 국채 수익률(소수). 출처를 --국채출처 로 함께 준다")
@@ -1159,7 +1225,7 @@ def main():
             for 줄 in 판경보(d, a.date):
                 print("  ⚠ 경보 — %s. 다시 받으려면 --refresh (기본 정책 「데이터기준일」)" % 줄)
             if "국가 부도스프레드" not in d:
-                # 옛 꼴 캐시(S7-01 전) — 국가 행 넷이 없다. 받아 둔 판 파일이 있으면 그 판에서 채운다(네트워크 없이도)
+                # 옛 꼴 캐시(국가 행을 두기 전) — 국가 행 넷이 없다. 받아 둔 판 파일이 있으면 그 판에서 채운다(네트워크 없이도)
                 try:
                     행 = 국가행(a.date, a.국가이름 or 국가이름.get(a.country) or a.country)
                     if 행["국가 부도스프레드"].get("값") is not None:
@@ -1205,13 +1271,18 @@ def main():
             if not 네트워크:
                 raise requests.RequestException("오프라인 지정")
             out.update(kr_table(a.date))
-        except Exception as e:                                 # noqa: BLE001
+        except (Exception, SystemExit) as e:                   # kofia 도구는 SystemExit 로 끝낸다 — 잡지 않으면 다모다란 국가 행까지 못 받는다(2026-11-29 회차 시험)                                 # noqa: BLE001
             out["무위험이자율 (국고채 10년)"] = _못받음("금융투자협회", e)
             out["회사채 전 등급 (무보증 공모, 10년)"] = _못받음("금융투자협회", e)
     else:
         out[국채칸이름(a.country)] = 그밖국채(a)
     out.update(국가행(a.date, 다모이름))
-    out["무위험이자율 (부도스프레드 차감)"] = 차감무위험(out.get(국채칸이름(a.country)), out.get("국가 부도스프레드"))
+    if (out.get(국채칸이름(a.country)) or {}).get("대체식"):   # 대체식 — 그 값이 곧 무위험이자율이다(현지 부도스프레드를 다시 빼지 않는다)
+        _g = out[국채칸이름(a.country)]
+        out["무위험이자율 (부도스프레드 차감)"] = _four(_g.get("값"), _g.get("출처"), _g.get("기준일"), "참고" if _g.get("값") is not None else "확인 불가",
+                                              "대체식 값 그대로 — 현지 국가 부도스프레드를 빼지 않았다(달러 무위험이자율을 물가 차로 옮긴 값이다)")
+    else:
+        out["무위험이자율 (부도스프레드 차감)"] = 차감무위험(out.get(국채칸이름(a.country)), out.get("국가 부도스프레드"))
     # 등급 스프레드 표 — 미국 Kd · 국내 BBB- 미만 · 그 밖 나라의 합성등급 재료
     out["합성등급 스프레드 표"] = spreads(a.date)
 
@@ -1264,12 +1335,15 @@ def _제안쓰기(a, d):
         for v in (w["WACC.예측기간"]["국채수익률"], w["WACC.예측기간"]["부도스프레드"], w["무위험이자율_차감후"],
                   w["WACC.예측기간"]["성숙시장프리미엄"], w["WACC.예측기간"]["국가위험프리미엄"], w["시장위험프리미엄_합"],
                   w["대조_TotalERP"])) + (("" if not w["확인불가"] else " · 확인 불가: " + ", ".join(w["확인불가"])),)))
-    if not os.path.dirname(a.가정제안):          # S10-20 — 파일 이름만 주면 키트 뿌리가 아니라 _raw/ 에 낸다(캐시와 같은 자리)
+    if not os.path.dirname(a.가정제안):          # 파일 이름만 주면 키트 뿌리가 아니라 _raw/ 에 낸다(캐시와 같은 자리)
         os.makedirs(RAW, exist_ok=True)
         a.가정제안 = os.path.join(RAW, a.가정제안)
     json.dump(제안, io.open(a.가정제안, "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     print("가정 행 제안: %s" % a.가정제안)
+    for 행, *_나머지 in 행배선:
+        if (제안.get(행) or {}).get("경보"):
+            print("  경보 · %s" % 제안[행]["경보"])
     for 행, 행이름, _1, _2, 종류 in 행배선:
         p = 제안.get(행) or {}
         v = p.get("값")

@@ -60,7 +60,8 @@ import json
 from collections import OrderedDict
 
 여기 = os.path.dirname(os.path.abspath(__file__))
-새시트파일 = [os.path.join(여기, "납품시트", "S14.jsonl"), os.path.join(여기, "납품시트", "S15.jsonl"),
+새시트파일 = [os.path.join(여기, "납품시트", "S00.jsonl"),         # 요약(2026-11-30): 0. 요약(맨 앞. 시트 순서는 서식표준의 시트표가 정한다)
+          os.path.join(여기, "납품시트", "S14.jsonl"), os.path.join(여기, "납품시트", "S15.jsonl"),
           os.path.join(여기, "납품시트", "S16.jsonl"),          # L2(M11) — 16. Narrative와 숫자
           os.path.join(여기, "납품시트", "S17.jsonl")]          # W4(2026-10-23) — 17. 동인 지도와 근거
 기본낼곳 = os.path.join(여기, "배치_납품.json")
@@ -133,6 +134,10 @@ from collections import OrderedDict
 종류고침.update((rid, "산출") for rid in ["S14R%03d" % n for n in (152, 153, 154, 155, 157, 158, 161, 162, 163)])
 종류고침.update((rid, "머리보조") for rid in ("S14R151",))
 종류고침.update((rid, "산출") for rid in ["S17R%03d" % n for n in [6] + list(range(101, 181)) + [191, 196]])
+# 요약(2026-11-30): 0. 요약: 붓기가 글을 적는 칸은 줄바꿈하는 글 칸(곁이름: 검정 글 · 줄바꿈)으로 선다. 줄 ID 를 적어 두지 않고 규칙으로 낸다
+# (납품배치 「6-가」: 구획의 글 줄 · 수식 줄마다. 줄을 더하거나 빼도 이 파일은 안 고친다). 안내 줄(3)만 못 박는다: 회색 글(근거)
+줄글시트 = ("S00",)
+칸꼴고침["S00R003"] = {"글": "근거"}
 칸꼴고침.update((rid, {"값2~값3": "산출"}) for rid in ["S01R136", "S01R137", "S01R138"] + ["S01R23%d" % s for s in range(1, 6)])
 # 붓기가 근거를 적는데 명세의 「입력」에 없는 칸 — 키트의 가정 틀(가정_템플릿.json)이 열쇠를 대는 자리다(L1/묶기/붓는자리.py 가 본다)
 #   · 12번 한시적 현금흐름의 금액 · 잔여액 줄 — 근거 네 칸(다른 가정 머리 줄은 근거 네 칸이 입력 칸이다)
@@ -418,7 +423,7 @@ def 납품배치(명세):
         줄들 = list(명["행"])
         종 = {c["id"]: c.get("종류") for c in 명["열"]}
         열 = [c["id"] for c in 명["열"]]
-        b = OrderedDict([("id", sid), ("이름", 사.get("탭") or 명.get("옛이름") or 명.get("이름"))])
+        b = OrderedDict([("id", sid), ("이름", 명.get("탭") or 사.get("탭") or 명.get("옛이름") or 명.get("이름"))])      # 명의 「탭」: 다른 언어의 시트 이름(라벨입히기)
         줄서식, 덧칸, 묶음, 열묶음 = OrderedDict(), OrderedDict(), [], []
 
         # 10. 1번 시트 — 색 범례 · 약어 구획을 맨 아래로(인쇄 영역 밖)
@@ -542,6 +547,23 @@ def 납품배치(명세):
                 except 배치오류:
                     continue
                 줄서식.setdefault(rid, OrderedDict()).setdefault("칸꼴", OrderedDict()).update((c, 종류) for c in 풀린)
+        # 6-가. 줄글 시트(0. 요약): 구획 안의 글 줄 · 수식 줄: 번호 칸은 주석, 글 열(머리 · 글)은 줄바꿈하는 글 칸(곁이름).
+        #   그 구획의 머리 줄에 글이 있는 값 열 가운데 그 줄에 수식이 없는 칸(추정 블록의 시트 링크 칸)도 곁이름이다
+        if sid in 줄글시트:
+            이름열 = 이름열of(명)
+            for 머리, 안 in 묶:
+                if 머리 is None:
+                    continue
+                머리줄 = next((r for r in 안 if r.get("종류") == "머리"), None)
+                머리값열 = [c for c in 값열 if 머리줄 is not None and ((머리줄.get("칸") or {}).get(c) or {}).get("v") not in (None, "")]
+                for r in 안:
+                    if r.get("종류") not in ("글", "계산"):
+                        continue
+                    꼴 = 줄서식.setdefault(r["id"], OrderedDict()).setdefault("칸꼴", OrderedDict())
+                    꼴.setdefault(이름열, "주석")
+                    for c in 열:
+                        if 종.get(c) in 글열종류 or (c in 머리값열 and "f" not in ((r.get("칸") or {}).get(c) or {})):
+                            꼴.setdefault(c, "곁이름")
         for rid, 칸들 in 사유칸.items():      # 15. 점검 줄의 사유 칸 — 명세의 「입력」에 빠진 줄에도 입력 칸으로 세운다
             if rid in 있는:
                 꼴 = 줄서식.setdefault(rid, OrderedDict()).setdefault("칸꼴", OrderedDict())
@@ -715,7 +737,10 @@ def 납품배치(명세):
         # 18. 배치가 끼우는 새 줄 — 그 줄이 읽는 새 시트가 명세에 있을 때만
         for 뒤, 읽는시트, 항 in 끼울새줄.get(sid, ()):
             if 읽는시트 in 명세["시트"] and 뒤 in b["행"]:
-                b["행"].insert(b["행"].index(뒤) + 1, OrderedDict(항))
+                새 = OrderedDict(항)
+                if 명세.get("라벨규칙"):      # 다른 언어로 입힌 명세면 그 말(라벨입히기)
+                    새["이름"] = 라벨옮기기(명세["라벨규칙"], 새["이름"]) or 새["이름"]
+                b["행"].insert(b["행"].index(뒤) + 1, 새)
         if 줄서식:
             b["줄서식"] = OrderedDict((k, v) for k, v in 줄서식.items() if v)
         if 덧칸:
@@ -735,15 +760,245 @@ def 납품배치(명세):
     return 배치
 
 
-def 명세읽기(폴더, 기간=None):
-    """납품 명세 — 정본 폴더 + 14 · 15번 뼈대(납품시트/). 정본이 이미 14 · 15번을 갖고 있으면 뼈대는 읽지 않는다.
+언어들 = ("ko", "en")
+언어사전이름 = "요약시트.json"      # templates/<언어>/요약시트.json: 0. 요약의 시트 이름 · 줄 머리글(「틀」) · 부제 수식 속의 글(「수식글」)
+언어입는시트 = ("S00",)
 
-    기간 : 가정 사전 · 가정 파일 경로 따위(줄무늬.읽기). 주면 시간축 열을 그 회차의 열로 편다 — 회차의 워크북은 이렇게 짓는다."""
+
+def 언어사전(언어, 키트=None):
+    """templates/<언어>/요약시트.json 을 읽은 사전. 키트(스크립트/ 의 부모) · 생성기의 부모 차례로 찾는다. 없으면 None(명세의 글 = 한국어판 그대로)."""
+    for 뿌리 in (키트, os.path.join(여기, "..")):
+        if not 뿌리:
+            continue
+        곳 = os.path.join(뿌리, "templates", 언어, 언어사전이름)
+        if os.path.isfile(곳):
+            with open(곳, encoding="utf-8") as f:
+                return json.load(f)
+    return None
+
+
+def 언어입히기(명세, 언어="ko", 키트=None):
+    """읽은 명세의 0. 요약에 그 언어의 글을 입힌다: 시트 이름 · 이름 열과 머리 줄의 글(사전의 「틀」: {행 ID: {열 ID: 글}}) ·
+    부제 수식 속의 글 조각(「수식글」: {옛 글: 새 글}). 명세 파일(납품시트/S00.jsonl)은 한국어판이고 명세 지문은 언어와 무관하다
+    (지문은 읽은 파일에서 낸다: 입히기는 그 뒤다). 줄 이름 지문은 지은 워크북에서 내므로 그 언어의 글로 선다. 줄 · 열 · 수식의 자리는 바꾸지 않는다.
+    돌려주는 것은 입힌 언어다(사전이 없으면 「ko」: 명세 그대로)."""
+    if 언어 not in 언어들:
+        raise SystemExit("언어는 %s 가운데 하나다: %r" % (" · ".join(언어들), 언어))
+    사전 = 언어사전(언어, 키트)
+    if 사전 is None:
+        if 언어 != "ko":
+            raise SystemExit("templates/%s/%s 이 없다: 그 언어의 0. 요약을 짓지 못한다" % (언어, 언어사전이름))
+        return "ko"
+    for sid in 언어입는시트:
+        명 = 명세["시트"].get(sid)
+        if 명 is None:
+            continue
+        if isinstance(사전.get("시트이름"), str) and 사전["시트이름"].strip():
+            명["이름"] = 사전["시트이름"].strip()
+        이름열 = 이름열of(명)
+        열들 = {c["id"] for c in 명["열"]}
+        틀, 수식글 = 사전.get("틀") or {}, 사전.get("수식글") or {}
+        모르는 = sorted(set(틀) - {r["id"] for r in 명["행"]})
+        if 모르는:
+            raise SystemExit("templates/%s/%s 의 「틀」에 명세에 없는 행 ID 가 있다: %s" % (언어, 언어사전이름, " · ".join(모르는[:6])))
+        for 줄 in 명["행"]:
+            for cid, 글 in (틀.get(줄["id"]) or {}).items():
+                if cid not in 열들 or not isinstance(글, str) or not 글.strip() or 글.startswith("="):
+                    raise SystemExit("templates/%s/%s 의 「틀」 %s.%s 는 그 시트의 열에 놓는 글이어야 한다: %r" % (언어, 언어사전이름, 줄["id"], cid, 글))
+                한 = 줄.setdefault("칸", {}).setdefault(cid, {})
+                if "f" in 한:
+                    raise SystemExit("templates/%s/%s 의 「틀」 %s.%s 는 수식 칸이다: 글로 덮지 않는다" % (언어, 언어사전이름, 줄["id"], cid))
+                한["v"] = 글
+                if cid == 이름열:
+                    줄["이름"] = 글
+            for 한 in (줄.get("칸") or {}).values():      # 부제 수식 속의 글 조각(「 | 평가기준일 」 따위)
+                if isinstance(한.get("f"), list) and 수식글:
+                    새 = []
+                    for p in 한["f"]:
+                        if isinstance(p, str):
+                            for 옛, 바꿀 in 수식글.items():
+                                p = p.replace(옛, 바꿀)
+                        새.append(p)
+                    한["f"] = 새
+    머리입히기(명세, 사전.get("수식글") or {})
+    라벨입히기(명세, 언어, 키트)
+    return 언어
+
+
+def 머리입히기(명세, 수식글):
+    """0. 요약 밖 시트의 2행 머리(「회사 | 평가기준일 … | 적용 시나리오: … | (단위: …)」)도 0. 요약과 같은 부제 수식이다.
+    0. 요약의 「수식글」 을 같은 꼴의 칸에만 입힌다(첫 조각 「 | 평가기준일 」 이 든 수식 칸). 다른 수식의 「&")"」 같은 조각은 건드리지 않는다.
+    셈과 참조는 그대로이고 글 조각만 바뀐다. 바꾼 칸 수를 돌려준다."""
+    if not 수식글:
+        return 0
+    표 = " | 평가기준일 " if " | 평가기준일 " in 수식글 else next(iter(수식글))
+    수 = 0
+    for sid, 명 in 명세["시트"].items():
+        if sid in 언어입는시트:
+            continue
+        for 줄 in 명["행"]:
+            칸들 = list((줄.get("칸") or {}).values())
+            if isinstance(줄.get("무늬"), dict):
+                칸들 += [v for v in 줄["무늬"].values() if isinstance(v, dict)]
+            for 한 in 칸들:
+                f = 한.get("f")
+                if not (isinstance(f, list) and any(isinstance(p, str) and 표 in p for p in f)):
+                    continue
+                새 = []
+                for p in f:
+                    if isinstance(p, str):
+                        for 옛, 바꿀 in 수식글.items():
+                            p = p.replace(옛, 바꿀)
+                    새.append(p)
+                한["f"] = 새
+                수 += 1
+    return 수
+
+
+라벨사전이름 = "시트라벨.json"     # templates/<언어>/시트라벨.json: 0. 요약 밖 시트의 고정 글(「글」) · 수식이 견주는 글(「식글」 · 「식글그대로」) · 이름 자리 글(「자리글」)
+_글상수 = re.compile(r'"((?:[^"]|"")*)"')
+
+
+def 라벨사전(언어, 키트=None):
+    """templates/<언어>/시트라벨.json 을 읽은 사전. 없으면 None(0. 요약 밖 시트는 명세의 글 그대로)."""
+    for 뿌리 in (키트, os.path.join(여기, "..")):
+        if not 뿌리:
+            continue
+        곳 = os.path.join(뿌리, "templates", 언어, 라벨사전이름)
+        if os.path.isfile(곳):
+            with open(곳, encoding="utf-8") as f:
+                return json.load(f)
+    return None
+
+
+def 라벨옮기기(규칙, v):
+    """라벨 규칙(라벨입히기가 사전에서 낸 「글」 · 「번호이름」 · 「머리꼴」 · 「꼬리꼴」)으로 글 하나를 옮긴다. 못 옮기면 None."""
+    글 = 규칙.get("글") or {}
+    if v in 글:
+        return 글[v]
+    for 옛, 새 in (규칙.get("번호이름") or {}).items():
+        m = re.match(r"^%s (\d+)$" % re.escape(옛), v)
+        if m:
+            return "%s %s" % (새, m.group(1))
+    for 옛, 새 in 규칙.get("머리꼴") or ():
+        if v.startswith(옛) and len(v) > len(옛):
+            return 새 + (라벨옮기기(규칙, v[len(옛):]) or v[len(옛):])
+    for 옛, 새 in sorted(규칙.get("꼬리꼴") or (), key=lambda x: -len(x[0])):
+        if v.endswith(옛) and len(v) > len(옛):
+            return (라벨옮기기(규칙, v[:-len(옛)]) or v[:-len(옛)]) + 새
+    return None
+
+
+def 표준탭(sid):
+    """그 시트의 한국어판 탭 이름(서식표준 시트표의 「탭」). 없으면 None."""
+    import 서식표준
+    return (서식표준.시트사양(sid) or {}).get("탭")
+
+
+def 라벨입히기(명세, 언어="ko", 키트=None):
+    """0. 요약 밖 시트의 고정 글 칸에 그 언어의 글을 입힌다. 한 칸의 글을 이렇게 옮긴다(라벨옮기기).
+      「글」       {한국어 글: 그 언어 글} — 글 전체가 같으면 그 말
+      「번호이름」 {머리: 그 언어 머리} — 「매출 구분 3」「경비 2」처럼 머리 뒤에 번호만 붙은 글
+      「머리꼴」 · 「꼬리꼴」 [[한국어 머리(꼬리), 그 언어 머리(꼬리)]] — 앞(뒤)이 같으면 나머지를 다시 옮겨 잇는다.
+                   나머지를 못 옮기면(가정 파일에서 온 이름) 나머지는 그대로 둔다
+    입히지 않는 칸: 수식 칸 · 날짜 칸 · 입력 칸(줄의 「입력」 열 — 붓는 값이고 수식과 도구가 그 글자를 읽는다).
+    수식 속 글 상수와 글이 같은 칸은 사전이 정한 대로 한다. 「식글」은 수식의 상수도 같은 말로 바꾸고(견주는 칸도 생성기 글이다),
+    「식글그대로」는 수식을 두고 글 칸만 바꾼다(수식은 입력 칸 · 붓는 값과 견준다). 어느 쪽에도 없으면 멈춘다(모델을 깨지 않게).
+    「시트이름」 {시트 ID: 그 언어 탭 이름}(시트 번호는 그대로) — 시트 이름을 적은 글 칸(15번 「시트」 열)도 같이 바꾼다.
+    「자리글」(이름 칸의 기본 이름 머리 → 그 언어 머리)은 명세에 실어 이름칸 표가 읽는다(이름입히기.이름칸_명세).
+    줄의 「이름」은 둔다: 수식이 참조에 덧붙인 이름과 견주는 열쇠다. 한국어판은 고치지 않는다. 명세 지문은 파일에서 내므로 바뀌지 않는다.
+    바꾼 칸 수를 돌려준다."""
+    if 언어 == "ko":
+        return 0
+    사전 = 라벨사전(언어, 키트)
+    if 사전 is None:
+        return 0
+    글 = dict(사전.get("글") or {})
+    식글 = 사전.get("식글") or {}
+    그대로 = set(사전.get("식글그대로") or ())
+    어긋 = sorted(k for k, v in 식글.items() if 글.get(k) != v)
+    if 어긋:
+        raise SystemExit("templates/%s/%s 의 「식글」은 「글」과 같은 말이어야 한다: %s" % (언어, 라벨사전이름, " · ".join(어긋[:6])))
+    if 사전.get("자리글"):
+        명세["자리글"] = dict(사전["자리글"])
+    for sid, 새이름 in (사전.get("시트이름") or {}).items():      # 시트 이름 — 수식 · 도구는 시트 번호와 좌표 지도로 시트를 찾는다
+        명 = 명세["시트"].get(sid)
+        if 명 is None or sid in 언어입는시트:
+            continue
+        if not isinstance(새이름, str) or 새이름.split(".")[0].strip() != (표준탭(sid) or 명.get("이름") or "").split(".")[0].strip():
+            raise SystemExit("templates/%s/%s 의 「시트이름」 %s 는 시트 번호를 그대로 두어야 한다: %r" % (언어, 라벨사전이름, sid, 새이름))
+        for 옛 in {명.get("이름"), 명.get("옛이름"), 표준탭(sid)} - {None}:
+            글.setdefault(옛, 새이름)          # 15번 「시트」 열처럼 시트 이름을 적은 글 칸
+        명["탭"] = 새이름
+    규칙 = {"글": 글, "번호이름": dict(사전.get("번호이름") or {}),
+          "머리꼴": [list(x) for x in 사전.get("머리꼴") or ()], "꼬리꼴": [list(x) for x in 사전.get("꼬리꼴") or ()]}
+    명세["라벨규칙"] = 규칙          # 배치가 끼우는 새 줄의 이름도 이것으로 옮긴다(납품배치)
+
+    def 옮김(v):
+        return 라벨옮기기(규칙, v)
+    # 수식 속 글 상수 — 「식글」은 같이 바꾸고, 나머지는 그 글자 그대로인 칸을 옮기지 않게 모은다
+    상수들, 모름, 수 = set(), set(), 0
+
+    def 상수(m):
+        상수들.add(m.group(1))
+        if m.group(1) in 식글:
+            return '"%s"' % 식글[m.group(1)].replace('"', '""')
+        return m.group(0)
+
+    for sid, 명 in 명세["시트"].items():
+        for 줄 in 명["행"]:
+            for 한 in (줄.get("칸") or {}).values():
+                if isinstance(한.get("f"), list):
+                    새 = []
+                    for p in 한["f"]:
+                        if isinstance(p, str) and '"' in p:
+                            if p.count('"') % 2:
+                                모름.add(p[:40])
+                            elif sid not in 언어입는시트:
+                                p = _글상수.sub(상수, p)
+                            else:
+                                상수들.update(m.group(1) for m in _글상수.finditer(p))
+                        새.append(p)
+                    한["f"] = 새
+    for sid, 명 in 명세["시트"].items():
+        if sid in 언어입는시트:
+            continue
+        for 줄 in 명["행"]:
+            입력 = set(줄.get("입력") or ())
+            for cid, 한 in (줄.get("칸") or {}).items():
+                if "f" in 한 or "t" in 한 or cid in 입력:
+                    continue
+                v = 한.get("v")
+                if not isinstance(v, str):
+                    continue
+                새 = 옮김(v)
+                if 새 is None or 새 == v:
+                    continue
+                if v in 상수들 and v not in 식글 and v not in 그대로:
+                    모름.add(v)
+                    continue
+                한["v"] = 새
+                수 += 1
+    if 모름:
+        raise SystemExit("templates/%s/%s: 수식이 견주는 글 상수와 같은 글이 있다 — 「식글」(같이 바꿈) 또는 「식글그대로」(수식 그대로)에 적는다: %s"
+                         % (언어, 라벨사전이름, " · ".join(sorted(모름)[:8])))
+    return 수
+
+
+def 명세읽기(폴더, 기간=None, 언어=None, 키트=None):
+    """납품 명세 — 정본 폴더 + 새 시트 뼈대(납품시트/). 정본이 이미 그 시트를 갖고 있으면 뼈대는 읽지 않는다.
+
+    기간 : 가정 사전 · 가정 파일 경로 따위(줄무늬.읽기). 주면 시간축 열을 그 회차의 열로 편다 — 회차의 워크북은 이렇게 짓는다.
+    언어 : 「ko」 · 「en」. 주면 0. 요약의 시트 이름 · 머리글을 그 언어로 입힌다(언어입히기: templates/<언어>/요약시트.json. 키트 = 그 사전을 찾을 키트 폴더).
+           안 주면 명세의 글 그대로다(한국어판: 명세를 고치는 도구 · 새시트지문이 읽는 꼴)."""
     import 짓기
     with open(os.path.join(폴더, "책.json"), encoding="utf-8") as f:
         있는 = set(json.load(f).get("시트순서") or ())
     덧 = [p for p in 새시트파일 if os.path.splitext(os.path.basename(p))[0] not in 있는]
-    return 짓기.명세읽기(폴더, 옛서식=False, 덧파일=덧, 기간=기간), 덧
+    명 = 짓기.명세읽기(폴더, 옛서식=False, 덧파일=덧, 기간=기간)
+    if 언어:
+        언어입히기(명, 언어, 키트)
+    return 명, 덧
 
 
 def 새시트지문(폴더=None):

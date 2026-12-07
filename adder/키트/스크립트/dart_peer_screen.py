@@ -142,7 +142,7 @@ def 공용C1():
 
 
 def fetch(codes, year: int, reprt: str, fs_div: str = "CFS", 진행=None):
-    """100곳씩 묶어 주요계정을 받는다. 진행 = 배치마다 받은 것을 적는 파일 — 끊겨도 받은 만큼 남고 다음 실행이 이어받는다(2026-10-24 W15)."""
+    """100곳씩 묶어 주요계정을 받는다. 진행 = 배치마다 받은 것을 적는 파일 — 끊겨도 받은 만큼 남고 다음 실행이 이어받는다."""
     import json
     got, misses, 끝난 = {}, [], set()
     if 진행 and os.path.exists(진행):

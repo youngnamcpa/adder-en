@@ -19,7 +19,7 @@ Updating the plugin cache does not automatically overwrite files inside existing
    python -X utf8 "${CLAUDE_PLUGIN_ROOT}/키트/scripts/init_kit.py" --target . --update
    ```
 
-   - Modified kit files from the prior version are backed up under `_raw/_before_update_<old_version>_<date>/`.
+   - Modified kit files from the prior version are backed up under `_raw/_키트갱신전_<old_version>_<date>/` (`_2`, `_3` and so on are added when that folder already exists). The folder name is Korean in both editions; it is the name the update tool writes.
    - Your own deliverables (assumptions JSON, `.xlsx` workbooks, valuation letters, and `_raw/` filings) are never touched.
 3. **Prompt to reopen Claude Code.** Tell the user:
    > "Reopen Claude Code in this folder to load the updated `CLAUDE.md` rules, then run `/preflight` once."

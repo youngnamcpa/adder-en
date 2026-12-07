@@ -4,6 +4,7 @@
     python 스크립트/이례표시.py 가정.json                                   # → 가정 곁 _raw/이례표시.json · 표를 찍는다
     python 스크립트/이례표시.py 가정.json --자리 앵커,운전자본               # 재는 자리를 고른다(앵커 · 운전자본 · 성격별 · 유사기업)
     python 스크립트/이례표시.py 가정.json --낼 경로.json --설정 다른설정.json
+    python 스크립트/이례표시.py 가정.json --βU _raw/peers/βU_핵심예비.json  # 유사기업 자리의 βU 재료를 명시(짝 csv 도 그 표본)
 
 무엇 — Modified Z = 0.6745 × (x − 중앙값) ÷ MAD(중앙값 절대편차). |Z| 가 문턱(설정 3.5)을 넘는 점을 표시한다.
   평균 · 표준편차로 재면 튀는 점이 기준 자체를 끌어당겨 제 자신을 가린다. 중앙값 · MAD 는 그 영향을 거의 안 받는다 —
@@ -30,6 +31,7 @@
   {"형식": "이례표시 1", "만든날", "설정", "입력", "계열": [자리 · 항목 · 표본 · 관측수 · 중앙값 · MAD · 상태 · 위아래],
    "표시": [자리 · 항목 · 표본 · 대상 · 값 · MZ · 중앙값 · MAD · 표시 · 쪽 · 반복 · 최근4표시 · 판정], "건너뜀": [자리 · 까닭], "신호": […]}
   신호 종류 — 「일회성 후보」(경보) · 「유사기업 극단」(경보) · 「반복 — 사이클」(참고) · 「잴 수 없음」(참고) · 「표본 부족」(참고)
+  더한 신호: 「기준 해 구성 다름」(경보. 운전자본 기타 13번 행 구성이 해마다 달라 기준이 옛 자로 섬)
 종료 코드 — 0 통과(경보 신호 없음) · 1 발견(경보 신호 있음) · 2 입력오류(가정 파일 없음 · JSON 파손 · 설정 없음 · 모르는 자리).
 회사 · 업종 이름은 이 도구에 한 글자도 없다.
 """
@@ -306,8 +308,10 @@ def _대상행인가(r):
     return nm.endswith("(대상)") or (r.get("경로") or "").strip() == "-" or "대상회사 참고행" in ("%s" % r.get("왜", ""))
 
 
-def 유사기업계열(가정경로, 설정):
-    """표본마다 [(항목, [(회사, 값)])]. → ([(표본, 항목, 점들)], [경로], 까닭)."""
+def 유사기업계열(가정경로, 설정, βU경로=None, 고름=None):
+    """표본마다 [(항목, [(회사, 값)])]. 반환: ([(표본, 항목, 점들)], [경로], 까닭).
+    `βU경로` 를 주면 그 재료와 짝 csv 만 본다(자동 고르기가 같은 창 끝의 가장 늦게 쓴 판을 집어 CP3 뒤
+    재실행이면 넓은 표본을 읽었다). `고름`(dict)을 주면 고른 파일과 까닭을 담는다."""
     항목들 = 설정.get("유사기업항목") or ["βU", "βU_현금보정", "PER", "PBR"]
     표본 = {}
     json표본 = set()      # βU 산출(json)이 있는 표본은 βU 를 json 에서만 — csv 와 회사 키가 달라도 두 번 세지 않는다
@@ -319,9 +323,15 @@ def 유사기업계열(가정경로, 설정):
         가정 = None
     for raw in _raw폴더(가정경로):
         peer = os.path.join(raw, "peers")
-        # 1.1.4 — 레터 · 갭해석과 같은 βU 재료 하나(창 끝 날짜로 고른 판)와 그 짝 csv 만 본다. 종전에는 폴더의 βU 산출 · csv 를 다 읽어
+        # 1.1.4 — 갭해석과 같은 βU 재료 하나(창 끝 날짜로 고른 판)와 그 짝 csv 만 본다. 종전에는 폴더의 βU 산출 · csv 를 다 읽어
         # 옛 창 · 오염 판 표본(「핵심예비_T」)의 중앙값으로 경보했다(1.1.3 재실행 회차)
-        고 = 피어경로.βU재료고르기(os.path.dirname(raw), 가정)
+        if βU경로:
+            _p = βU경로 if os.path.isabs(βU경로) else os.path.join(os.path.dirname(raw), βU경로)
+            고 = {"경로": os.path.abspath(_p), "까닭": "명시(--βU)"} if os.path.exists(_p) else None
+        else:
+            고 = 피어경로.βU재료고르기(os.path.dirname(raw), 가정)
+        if isinstance(고름, dict) and 고:
+            고름.update({"βU": os.path.relpath(고["경로"], os.path.dirname(raw)), "까닭": 고.get("까닭"), "후보수": 고.get("후보수")})
         jsons = [고["경로"]] if 고 else []
         짝 = 피어경로.βU짝csv(os.path.dirname(raw), 고["경로"]) if 고 else None
         for p in jsons:
@@ -382,7 +392,45 @@ def _퍼(x, 항목):
     return "%.1f%%" % (x * 100)
 
 
-def 돌기(가정경로, 설정, 고른=None):
+def 운전자본구성(가정경로):
+    """A3 `운전자본.기타행`({기간: {13번 행: 값}})에서 사업연도마다 든 행의 모음을 낸다. {"기타순운전자본비율": {해 글: frozenset(행)}}.
+    없으면 {}. 행 구성이 해마다 다르면(재분류 · 새 계정) 옛 해와 최근 해는 같은 자로 잰 값이 아니다."""
+    j, _p = 파일찾기("동인원천.json", 가정경로)
+    운 = j.get("운전자본") if isinstance(j, dict) else None
+    행들 = 운.get("기타행") if isinstance(운, dict) else None
+    if not isinstance(행들, dict):
+        return {}
+    낸 = {}
+    for k, v in 행들.items():
+        m = _FY.match("%s" % k)
+        if m and isinstance(v, dict) and v:
+            낸[str(int(m.group(1)))] = frozenset(r for r, x in v.items() if _수(x) and abs(float(x)) > 0)
+    return {"기타순운전자본비율": 낸} if 낸 else {}
+
+
+def _구성표지(표시, 신호, 구성):
+    """표시된 점의 행 구성이 중앙값을 낸 다른 해의 구성과 다르면 그 점에 `구성다름` 을 달고 경보 신호를 낸다.
+    표시를 지우지 않는다. 같은 구성 해만으로 다시 잴지는 사람이 정한다."""
+    for x in 표시:
+        해별 = 구성.get(x.get("항목")) if x.get("자리") == "운전자본" else None
+        if not x.get("표시") or not 해별 or x["대상"] not in 해별:
+            continue
+        내 = 해별[x["대상"]]
+        다른 = sorted(t for t, r in 해별.items() if t != x["대상"] and r != 내)
+        if not 다른:
+            continue
+        더 = sorted(내 - frozenset().union(*(해별[t] for t in 다른)))
+        덜 = sorted(frozenset().union(*(해별[t] for t in 다른)) - 내)
+        글 = ("%s년 값의 13번 행 구성(%s)이 다른 해 %d개(%s)와 다르다%s%s. 기준(중앙값)이 재분류 앞 해의 자로 섰을 수 있다. "
+             "이 표시는 재분류 효과일 수 있다. 같은 구성 해만으로 다시 잴지 사람이 정한다" % (
+                 x["대상"], " · ".join(sorted(내)), len(다른), " · ".join(다른[:6]) + (" 외" if len(다른) > 6 else ""),
+                 (". 그 해들에 없는 행 %s" % " · ".join(더)) if 더 else "", (". 그 해들에만 있는 행 %s" % " · ".join(덜)) if 덜 else ""))
+        x["구성다름"] = 글
+        신호.append({"출처": "이례표시", "종류": "기준 해 구성 다름", "대상": "운전자본 %s %s" % (x["항목"], x["대상"]), "값": x["값"],
+                   "문턱": "행 구성 같음", "글": "운전자본 %s %s" % (x["항목"], 글), "등급": "경보"})
+
+
+def 돌기(가정경로, 설정, 고른=None, βU경로=None):
     고른 = list(고른 or 설정.get("자리") or 자리들)
     문턱 = 설정.get("문턱", 3.5)
     계열, 표시, 건너뜀, 신호 = [], [], [], []
@@ -431,7 +479,9 @@ def 돌기(가정경로, 설정, 고른=None):
             if not 묶음:
                 건너뜀.append({"자리": 자리, "까닭": 까})
                 continue
+            앞 = len(표시)
             담기(자리, 묶음, "시계열")
+            _구성표지(표시[앞:], 신호, 운전자본구성(가정경로))
         elif 자리 == "성격별":
             묶음, p, 까 = 성격별계열(가정경로)
             입력["동인원천"] = p
@@ -440,8 +490,11 @@ def 돌기(가정경로, 설정, 고른=None):
                 continue
             담기(자리, 묶음, "시계열")
         elif 자리 == "유사기업":
-            묶음, ps, 까 = 유사기업계열(가정경로, 설정)
+            고름 = {}
+            묶음, ps, 까 = 유사기업계열(가정경로, 설정, βU경로, 고름)
             입력["유사기업"] = ps
+            if 고름:
+                입력["유사기업재료"] = 고름
             if not 묶음:
                 건너뜀.append({"자리": 자리, "까닭": 까})
                 continue
@@ -477,6 +530,7 @@ def main(argv=None):
     ap.add_argument("--자리", default=None, help="쉼표로 — 앵커 · 운전자본 · 성격별 · 유사기업 (기본: 설정의 자리 전부)")
     ap.add_argument("--낼", default=None, help="산출 경로(기본: 가정 곁 _raw/이례표시.json)")
     ap.add_argument("--설정", default=None, help="설정 파일(기본: 스크립트 곁 이례표시설정.json)")
+    ap.add_argument("--βU", dest="βU", default=None, help="유사기업 자리의 βU 재료(_raw/peers/βU_*.json: 가정 폴더 기준 또는 절대 경로). 없으면 자동으로 고르고 고른 파일을 찍는다")
     a = ap.parse_args(argv)
     if not os.path.exists(a.가정):
         print("가정 파일이 없습니다: %s" % a.가정)
@@ -495,7 +549,14 @@ def main(argv=None):
     if 고른 and any(x not in 자리들 for x in 고른):
         print("모르는 자리: %s (앵커 · 운전자본 · 성격별 · 유사기업)" % ", ".join(x for x in 고른 if x not in 자리들))
         return 입력오류
-    결과 = 돌기(a.가정, 설정, 고른)
+    결과 = 돌기(a.가정, 설정, 고른, a.βU)
+    _고 = (결과.get("입력") or {}).get("유사기업재료")
+    if _고:
+        print("유사기업 재료: %s. 까닭: %s%s" % (_고["βU"], _고.get("까닭") or "",
+                                       (" · 다른 표본이면 --βU 로 준다(후보 %d판)" % _고["후보수"]) if (_고.get("후보수") or 0) > 1 else ""))
+    elif a.βU and (고른 is None or "유사기업" in 고른):
+        print("--βU 파일이 없습니다: %s" % a.βU)
+        return 입력오류
     밖 = a.낼 or os.path.join(os.path.dirname(os.path.abspath(a.가정)), "_raw", "이례표시.json")
     os.makedirs(os.path.dirname(밖), exist_ok=True)
     io.open(밖, "w", encoding="utf-8").write(json.dumps(결과, ensure_ascii=False, indent=1))

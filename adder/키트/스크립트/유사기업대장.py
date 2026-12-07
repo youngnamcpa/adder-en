@@ -11,7 +11,7 @@
 ADS 배율·표지·sub 메타는 회사 속성이라 `무기한/` 에 둔다 — 다만 sub 는 꺼낼 때
 갱신 여부를 확인하라는 알림을 낸다.
 
-**주봉 창구를 전제로 기록한다.** naver(금요일 종료 라벨)와 Yahoo(월요일 시작 라벨)를
+**주봉 창구를 전제로 기록한다.** 국내 주봉(주의 끝 날 라벨)과 미국 주봉(`sec_주봉.py` · 월요일 시작 라벨)을
 한 회차에 섞으면 주 키가 안 겹쳐 회귀 표본이 0 이 된다(sec_주봉.py 머리말).
 꺼낼 때 창구가 섞이면 경고한다.
 
@@ -50,7 +50,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 여기 = os.path.dirname(os.path.abspath(__file__))
 시작키트 = os.path.dirname(여기)
 _옛뿌리 = os.path.join(os.path.dirname(시작키트), "데이터", "유사기업대장")
-# 2026-10-24 W16 — 키트 사본(회사마다의 작업 폴더)에서는 옛 자리(사본 옆 `데이터/`)가 회사 폴더 안이라 쌓인 것이 다음 회사로 안 넘어갔다(유니버스 조사 물결 실측).
+# 키트 사본(회사마다의 작업 폴더)에서는 옛 자리(사본 옆 `데이터/`)가 회사 폴더 안이라 쌓인 것이 다음 회사로 안 넘어갔다.
 # 차례: 환경변수 `DCF_유사기업대장` → 옛 자리가 이미 있으면 그대로(저장소) → 공용 캐시 `<공용>/유사기업대장`
 대장뿌리 = (os.environ.get("DCF_유사기업대장")
          or (_옛뿌리 if os.path.isdir(_옛뿌리) else
@@ -114,10 +114,16 @@ def 창판정(경로, 기준일):
     return True, ""
 
 
+# 국내 주봉은 창구가 바뀌어도(naver · 공식 시세 창구) 주의 끝 날 라벨이다. 라벨에 창구 이름을 박지 않는다.
+#   옛 대장의 「naver주봉(금요일라벨)」 은 읽을 때 같은 라벨로 본다(섞임 오경보 방지)
+금요일라벨 = "국내주봉(주끝라벨)"
+옛라벨 = {"naver주봉(금요일라벨)": 금요일라벨}
+
+
 def _주봉창구(peer, 기준일=None):
     """주봉 라벨의 **요일**로 창구를 가른다 — 접두(wk_)는 두 창구가 같이 쓴다.
 
-    Yahoo 는 월요일 시작 라벨, naver 는 금요일 종료 라벨이다(sec_주봉.py 머리말 실측)."""
+    미국 주봉(sec_주봉.py)은 월요일 시작 라벨, 국내 주봉과 옛 naver 캐시는 주의 끝 날 라벨이다(sec_주봉.py 머리말)."""
     창구 = set()
     for f in os.listdir(peer):
         경로 = os.path.join(peer, f)
@@ -132,11 +138,11 @@ def _주봉창구(peer, 기준일=None):
                 if 요일 and sum(1 for x in 요일 if x == 0) > len(요일) / 2:
                     창구.add("yahoo주봉(월요일라벨)")
                 elif 요일:
-                    창구.add("naver주봉(금요일라벨)")
+                    창구.add(금요일라벨)
             except Exception:
                 pass
         if f.startswith("sise_") and "_week_" in f:
-            창구.add("naver주봉(금요일라벨)")
+            창구.add(금요일라벨)
     return sorted(창구)
 
 
@@ -292,12 +298,12 @@ def 꺼내기(a):
         전제 = json.load(io.open(전제경로, encoding="utf-8"))
         창구들 = set()
         for x in 전제.get("수집", []):
-            창구들 |= set(x.get("주봉창구") or [])
+            창구들 |= {옛라벨.get(c, c) for c in (x.get("주봉창구") or [])}
         기준일들 = sorted({x.get("기준일") or "미기재" for x in 전제.get("수집", [])})
         print("전제 — 주봉창구 %s · 수집 이력 %d건 · 기준일 %s"
               % (sorted(창구들) or "기록 없음", len(전제.get("수집", [])), ",".join(기준일들)))
         if len(창구들) > 1:
-            print("★ 주봉 창구가 섞여 있습니다(naver 금요일 라벨 vs Yahoo 월요일 라벨) — "
+            print("★ 주봉 창구가 섞여 있습니다(국내 주끝 라벨 vs 미국 주봉 월요일 라벨). "
                   "한 회귀에 섞으면 주 키가 안 겹쳐 표본이 0 이 됩니다. 한 창구만 쓰십시오.")
         if not a.기준일 and (len(기준일들) > 1 or "미기재" in 기준일들):
             print("★ 이 칸에는 기준일이 다르거나 미기재인 수집이 있습니다 — --기준일 을 주면 옛 창을 거릅니다")
@@ -328,11 +334,11 @@ def main():
     p1 = sub.add_parser("넣기", allow_abbrev=False)
     p1.add_argument("--회차", required=True, help="회차 폴더 (…/_raw/peers 를 가진)")
     p1.add_argument("--기준분기", required=True, help="예: 2026Q2")
-    p1.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시(2026-10-24 W15)
+    p1.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시
     p1.add_argument("--기준일", default=None, help="YYYY-MM-DD — 주면 기준일 창이 아닌 시세·종가·환율을 거른다")
     p2 = sub.add_parser("꺼내기", allow_abbrev=False)
     p2.add_argument("--기준분기", required=True)
-    p2.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시(2026-10-24 W15)
+    p2.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시
     p2.add_argument("--대상폴더", default=시작키트, help="꺼낼 회차(키트) 폴더 — 기본은 이 키트(2026-10-24 W16 — 문서 예시와 맞춤)")
     p2.add_argument("--기준일", default=None, help="YYYY-MM-DD — 주면 옛 창을 안 꺼낸다")
     sub.add_parser("목록", allow_abbrev=False)

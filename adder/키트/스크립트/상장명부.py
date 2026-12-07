@@ -44,7 +44,7 @@ KIND경로 = os.path.join(캐시칸, "상장명부_KIND.csv")
 
 def _kind받기():
     url = "https://kind.krx.co.kr/corpgeneral/corpList.do?method=download&searchType=13"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "DCF-research/1.0"})
     데이터 = urllib.request.urlopen(req, timeout=60).read().decode("euc-kr", errors="ignore")
     행들 = re.findall(r"<tr>(.*?)</tr>", 데이터, re.S)
     표 = {}
@@ -176,6 +176,62 @@ def 확정(표, 세세분류들):
     return 걸림
 
 
+def 코드판정(종목, 부터=None, 까지=None, 뿌리=None):
+    """시세가 비었을 때 까닭을 가른다. 캐시만 읽고 망을 타지 않는다.
+    재료: KIND 상장법인목록 캐시(현재 상장사 · 상장일)와 corpCode.xml 캐시(상장폐지사도 종목코드를 단 채 남는다).
+    돌려주는 것: {"판정", "까닭", "회사명"}. 판정은 넷 가운데 하나다.
+      상장 중      KIND 에 있다. 기간 끝보다 늦게 상장했으면 그 사실을 까닭에 적는다. 아니면 창구 쪽(응답 · 지연 · 키)을 본다
+      상장폐지     KIND 에 없고 corpCode 에 그 종목코드가 있다(폐지 · 합병 · 이전 상장). 폐지일은 이 재료에 없다
+      코드 오류    KIND 에도 corpCode 에도 없다
+      판정 못 함   캐시가 없다"""
+    코드 = ("%s" % 종목).strip().upper().lstrip("A").zfill(6)
+    뿌리 = 뿌리 or os.getcwd()
+    공용 = os.environ.get("DCF_공용캐시") or os.environ.get("DCF_SHARED_CACHE") or os.path.join(os.path.expanduser("~"), ".dcf캐시")
+    kind = None
+    for p in (os.path.join(뿌리, "_dartcache", "상장명부_KIND.csv"), KIND경로):
+        if os.path.exists(p):
+            try:
+                kind = {r["종목코드"]: r for r in csv.DictReader(io.open(p, encoding="utf-8-sig"))}
+                break
+            except (OSError, KeyError, ValueError):
+                continue
+    corp = None
+    for p in (os.path.join(뿌리, "_dartcache", "corpCode.xml"), os.path.join(캐시칸, "corpCode.xml"),
+              os.path.join(공용, "원천", "_dartcache", "corpCode.xml")):
+        if os.path.exists(p):
+            try:
+                본문 = io.open(p, encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            i = 본문.find("<stock_code>%s</stock_code>" % 코드)
+            if i < 0:
+                corp = ""
+            else:
+                조각 = 본문[본문.rfind("<list>", 0, i):본문.find("</list>", i)]
+                m = re.search(r"<corp_name>([^<]*)</corp_name>", 조각)
+                corp = (m.group(1).strip() if m else "") or 코드
+            break
+    if kind is None and corp is None:
+        return {"판정": "판정 못 함", "까닭": "KIND 상장명부 · corpCode 캐시가 없다(상장명부.py · dart_fetch.py 로 받는다)", "회사명": None}
+    if kind is not None and 코드 in kind:
+        r = kind[코드]
+        상장일 = (r.get("상장일") or "").replace("-", "")
+        끝 = ("%s" % (까지 or "")).replace("-", "")
+        if 상장일 and 끝 and 상장일 > 끝:
+            return {"판정": "상장 중", "까닭": "상장일 %s 이 기간 끝 %s 보다 늦다. 그 기간에 시세가 없는 것이 맞다" % (r.get("상장일"), 까지),
+                    "회사명": r.get("회사명")}
+        시작 = ("%s" % (부터 or "")).replace("-", "")
+        덧 = ". 상장일 %s 이 기간 시작보다 늦어 앞쪽이 빈다" % r.get("상장일") if (상장일 and 시작 and 상장일 > 시작) else ""
+        return {"판정": "상장 중", "까닭": "KIND 현재 상장사(%s)라 코드와 상장 상태는 맞다. 창구 응답 · 지연 · 키를 본다%s" % (r.get("시장"), 덧),
+                "회사명": r.get("회사명")}
+    if corp:
+        return {"판정": "상장폐지", "까닭": "KIND 현재 상장사에 없고 corpCode 에 종목코드가 남아 있다(상장폐지 · 합병 · 이전 상장). 폐지일은 KIND 상장폐지 현황에서 본다",
+                "회사명": corp}
+    if kind is None:
+        return {"판정": "판정 못 함", "까닭": "corpCode 에 없고 KIND 캐시가 없다", "회사명": None}
+    return {"판정": "코드 오류", "까닭": "KIND 현재 상장사에도 corpCode 에도 없는 종목코드다", "회사명": None}
+
+
 def main():
     ap = argparse.ArgumentParser(allow_abbrev=False, description="상장명부 — 경로 ① 스크린 (KIND 1콜 + 버킷만 기업개황)")
     ap.add_argument("--버킷", help="KIND 업종명 부분일치 (쉼표로 여러 개)")
@@ -183,7 +239,14 @@ def main():
     ap.add_argument("--확정", action="store_true", help="--세세분류의 미결분을 기업개황으로 확정")
     ap.add_argument("--새로고침", action="store_true", help="KIND 캐시를 무시하고 다시 받는다")
     ap.add_argument("-o", "--출력", default=None, help="결과 CSV 경로")
+    ap.add_argument("--판정", default=None, metavar="종목코드", help="시세가 빈 종목의 까닭을 캐시로 가른다(상장 중 · 상장폐지 · 코드 오류)")
+    ap.add_argument("--부터", default=None)
+    ap.add_argument("--까지", default=None)
     a = ap.parse_args()
+    if a.판정:
+        r = 코드판정(a.판정, a.부터, a.까지)
+        print("%s %s: %s. %s" % (a.판정, r["회사명"] or "", r["판정"], r["까닭"]))
+        return
     표 = 명부(a.새로고침)
     결과 = 표
     if a.버킷:

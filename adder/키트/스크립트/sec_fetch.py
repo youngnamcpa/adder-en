@@ -13,7 +13,7 @@ SEC 는 브라우저 흉내 없는 요청을 403 으로 막는다. 이 스크립
 기간 끝. 아래 「기준일」 은 모두 F 다(지금 뜻 그대로). `--평가기준일`(T · 분석일)은 받기를 바꾸지 않고 재무기준일 점검에만 쓴다 —
 F 의 보고가 T 뒤에 제출됐거나 T 전에 더 늦은 정기 보고가 제출됐으면 `sec_공시고르기.json` 의 경보에 적는다.
 
-`--기준일` 을 주면(2026-10-25 FX-C · 뿌리 R7) **기준일을 담은 분기 보고**를 반드시 받는다 — 기간 끝 ≤ 기준일 + 7일(52/53주 결산) 가운데
+`--기준일` 을 주면 **기준일을 담은 분기 보고**를 반드시 받는다 — 기간 끝 ≤ 기준일 + 7일(52/53주 결산) 가운데
 가장 늦은 정기 보고(10-Q · 10-K · 20-F · 40-F — 제출이 기준일 뒤여도 그 기간을 담았으면 첫 출처) + 그 직전 보고 + 기준일 앞 마지막 연차 보고 +
 기준일 뒤 첫 정기 보고 하나(「평가기준일 뒤 정보」 — 값 칸에 섞지 않는다). 해외 발행사(20-F · 40-F)는 기준일 분기 실적이 6-K 로 오므로
 기준일 − 30일 ~ + 120일에 낸 6-K 의 첨부(EX-99)를 열어 기준일 분기를 담은 것만 남긴다. 무엇을 왜 받았는지 `_raw/sec_공시고르기.json` 에 적는다.
@@ -37,7 +37,7 @@ import sys
 import time
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_raw")
-# 폴더는 본체 판정 뒤에 만든다(main) — import 때 만들면 멈추기도 전에 본체에 빈 `_raw/` 가 생긴다(S1 리뷰)
+# 폴더는 본체 판정 뒤에 만든다(main) — import 때 만들면 멈추기도 전에 본체에 빈 `_raw/` 가 생긴다
 
 HEAD = HEAD_DATA = None
 log = []
@@ -70,7 +70,7 @@ def get(url, headers, tries=4):
 
 def _본체면멈춘다(뿌리):
     """**본체에서 원본을 받으면 정본이 더러워진다.** 회차 폴더에서 돌린다 — 판정은 `본체가드.py`
-    (폴더 이름 「시작키트」 · 저장소 안의 회귀기준선 본체). 종전에는 이름 하나만 봤다(S1 리뷰)."""
+    (폴더 이름 「시작키트」 · 저장소 안의 회귀기준선 본체). 종전에는 이름 하나만 봤다."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import 본체가드                                          # noqa: PLC0415
     본체가드.본체면멈춘다(뿌리)
@@ -389,10 +389,45 @@ def main():
         with io.open(gp, "w", encoding="utf-8") as f:
             json.dump(판, f, ensure_ascii=False, indent=1)
 
+    결산어긋 = _결산월점검(a.가정)
+    for x in 결산어긋:
+        log.append("")
+        log.append("※ " + x)
     with io.open(os.path.join(OUT, "_fetch_log.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(log))
     print("\n".join(log))
+    if 결산어긋:
+        sys.exit(1)
+
+
+def _결산월점검(가정=None):
+    """첫 사용자 시험(MSFT 6월 결산). 받은 submissions 의 회계연도 끝 달과 가정 기간.결산월(템플릿 기본 12)이 다르면 고칠 명령 글.
+    가정은 --가정 하나, 없으면 키트 뿌리의 가정_*.json(템플릿 · 예시 빼고). 받기는 끝낸 뒤 종료코드 1 로 멈춘다"""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import 기준일 as _기준일                                   # noqa: PLC0415
+    뿌리 = os.path.dirname(OUT)
+    if 가정:
+        후보 = [가정]
+    else:
+        후보 = sorted(os.path.join(뿌리, n) for n in os.listdir(뿌리)
+                    if n.startswith("가정_") and n.endswith(".json") and not re.search(r"템플릿|예시|스키마", n))
+    낸 = []
+    for p in 후보:
+        try:
+            with io.open(p, encoding="utf-8") as f:
+                g = json.load(f)
+        except (OSError, ValueError):
+            continue
+        어 = _기준일.결산월어긋남(g, OUT)
+        if 어:
+            m = g.get("메타") or {}
+            인자 = "".join(" --%s %s" % (k, m.get(k)) for k in ("평가기준일", "재무기준일") if m.get(k))
+            낸.append("결산월 어긋남: %s 의 기간.결산월 %d 인데 회사 회계연도 끝은 %d월이다(%s). 열 ID 가 회사 분기와 어긋나게 선다. "
+                     "고칠 명령: python 스크립트/가정열맞춤.py %s --결산월 %d%s" % (os.path.basename(p), 어[0], 어[1], 어[2],
+                                                                         가정 or os.path.relpath(p, 뿌리), 어[1], 인자))
+    return 낸
 
 
 if __name__ == "__main__":
+    import en_screen; en_screen.on()  # English edition: English screen text (scripts/en_messages.py)
     main()

@@ -44,7 +44,7 @@ if 여기 not in sys.path:
 from 종료코드 import 통과, 입력오류  # noqa: E402
 
 주소 = "https://tradedata.go.kr/cts/hmpg/retrieveTrade.do"
-머리H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128", "Referer": "https://tradedata.go.kr/cts/index.do",
+머리H = {"User-Agent": "DCF-research/1.0", "Referer": "https://tradedata.go.kr/cts/index.do",
        "X-Requested-With": "XMLHttpRequest", "isAjax": "true", "Accept": "application/json, text/javascript, */*; q=0.01"}
 
 
@@ -256,7 +256,7 @@ def main():
     ap.add_argument("--낼")
     a = ap.parse_args()
     if not a.가정:
-        # 2026-10-24 W16 — 조사 단계(가정 전 · B1 공시 밖 관측치)에서도 돈다(유니버스 조사 물결 실측).
+        # 조사 단계(가정 전 · B1 공시 밖 관측치)에서도 돈다.
         # 상태공간 대조(--구분)는 가정이 있을 때만이다
         if not a.기준일:
             print("입력오류 — 가정 없이 돌리려면 --기준일 YYYY-MM-DD 를 준다")

@@ -30,10 +30,14 @@
   [].원문인용 · [].원문접수(2026-10-21 — 선택 칸, 다섯 블록 모두) 원문인용은 원문을 글자 그대로 옮긴 글(1,200자 안) ·
                           원문접수는 DART 접수번호 14자리 · SEC accession · 미국 원문 이름(10K_YYYYMM). 인용이 원문에 정말 있는지는 원문이 있어야 보므로
                           `조항추출.py --대조` 가 본다(여기서는 꼴만)
+  [].공표일 · [].기준일뒤 · [].반영(선택 칸, 다섯 블록 모두) 평가기준일 뒤에 공표된 규칙을 적는 칸.
+                          공표일은 YYYY-MM-DD 글, 기준일뒤 · 반영은 true/false. 기준일뒤 true 면 공표일이 있어야 하고,
+                          공표일과 평가기준일(파일 머리 · 가정 메타)이 있으면 기준일뒤가 (공표일 > 평가기준일)과 같아야 한다
 형식 — 경고(rc 0)
   영구화금지 true 인데 경로 마지막 값이 0 이 아님 · 적용행이 비었는데 반영 표시가 없음 ·
   산업상한[].값 이 문자열 · 재무약정[].닿는_행 이 list 가 아님 · 모르는 블록 이름 ·
-  재무약정[] 항목에 원문인용이 없음(2026-10-21 — 조항은 원문 문단을 옮겨 단다)
+  재무약정[] 항목에 원문인용이 없음(2026-10-21: 조항은 원문 문단을 옮겨 단다) ·
+  공표일이 평가기준일 뒤인데 기준일뒤가 없음 · 기준일뒤 true 인데 반영 true 이고 `반영사유` 가 없음 · 반영 false 인데 `미반영사유` 가 없음
 """
 from __future__ import annotations
 
@@ -133,8 +137,8 @@ def _짧게(v, n=60):
     return s if len(s) <= n else s[:n] + "…"
 
 
-def 검사(제약, 머리="제약"):
-    """(위반[], 경고[]) — 각 원소는 (키 사슬, 문장)."""
+def 검사(제약, 머리="제약", 평가기준일=None):
+    """(위반[], 경고[]). 각 원소는 (키 사슬, 문장). 평가기준일(YYYY-MM-DD)을 주면 공표일과 기준일뒤가 맞는지도 본다."""
     위반, 경고 = [], []
     if not isinstance(제약, dict):
         위반.append((머리, "`제약` 이 dict 가 아니다 (받은 값: %s)" % _짧게(제약)))
@@ -160,6 +164,7 @@ def 검사(제약, 머리="제약"):
                 위반.append((s, "항목이 dict 가 아니다 (받은 값: %s)" % _짧게(x)))
                 continue
             _인용(x, s, b, 위반, 경고)
+            _기준일뒤(x, s, 평가기준일, 위반, 경고)
             if b == "법령":
                 _법령(x, s, 위반, 경고)
             elif b == "산업상한":
@@ -192,6 +197,52 @@ def _인용(x, s, b, 위반, 경고):
         위반.append((s + ".원문접수", "DART 접수번호 14자리 · SEC accession(0000000000-00-000000) · 미국 원문 이름(10K_YYYYMM)이어야 한다 (받은 값: %s)" % _짧게(접)))
     if b == "재무약정" and 인 is None:
         경고.append((s, "`원문인용` 이 없다 — 재무약정은 원문 조항을 옮겨 단다(`조항추출.py` 후보 → `--대조`)"))
+
+
+_날 = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _기준일뒤(x, s, T, 위반, 경고):
+    """평가기준일 뒤 공표(EU 반덤핑 채택 · 미국 연례재심 최종처럼 기준일 뒤에 나온 규칙)를 적는 칸.
+    `공표일`(YYYY-MM-DD) · `기준일뒤`(true/false) · `반영`(true/false · 값에 실었나) · `반영사유` · `미반영사유`.
+    기준일 뒤 정보를 값에 싣는지는 사람과 본선의 판단이다. 여기서는 꼴과 날짜가 서로 맞는지만 본다."""
+    공 = x.get("공표일")
+    if 공 is not None and not (isinstance(공, str) and _날.fullmatch(공.strip()[:10]) and len(공.strip()) == 10):
+        위반.append((s + ".공표일", "YYYY-MM-DD 글이어야 한다 (받은 값: %s)" % _짧게(공)))
+        공 = None
+    뒤 = x.get("기준일뒤", "__없음__")
+    if 뒤 != "__없음__" and not isinstance(뒤, bool):
+        위반.append((s + ".기준일뒤", "true/false 가 아니다 (받은 값: %s)" % _짧게(뒤)))
+        뒤 = "__없음__"
+    반 = x.get("반영", "__없음__")
+    if 반 != "__없음__" and not isinstance(반, bool):
+        위반.append((s + ".반영", "true/false 가 아니다 (받은 값: %s)" % _짧게(반)))
+        반 = "__없음__"
+    if 뒤 is True and not 공:
+        위반.append((s + ".공표일", "`기준일뒤: true` 인데 공표일이 없다. 기준일 뒤라는 판단의 근거가 공표일이다"))
+    T = ("%s" % (T or "")).strip()[:10]
+    if 공 and _날.fullmatch(T):
+        늦음 = 공.strip() > T
+        if 뒤 == "__없음__":
+            if 늦음:
+                경고.append((s + ".기준일뒤", "공표일 %s 이 평가기준일 %s 뒤다. `기준일뒤: true` 와 `반영` 을 적는다" % (공, T)))
+        elif 뒤 != 늦음:
+            위반.append((s + ".기준일뒤", "공표일 %s 과 평가기준일 %s 로 보면 %s 이어야 한다 (받은 값: %s)"
+                        % (공, T, "true" if 늦음 else "false", 뒤)))
+    if 뒤 is True and 반 is True and not str(x.get("반영사유") or "").strip():
+        경고.append((s + ".반영", "기준일 뒤 공표를 값에 실었다. 기준일에 알 수 있었던 근거를 `반영사유` 에 적는다"))
+    if 반 is False and not str(x.get("미반영사유") or "").strip():
+        경고.append((s + ".반영", "`반영: false` 인데 `미반영사유` 가 없다"))
+
+
+def 기준일뒤목록(제약):
+    """[(블록, 번호, 이름, 공표일, 반영)]: 기준일뒤 true 인 항목(보고 줄)."""
+    낸 = []
+    for b in 블록:
+        for i, x in enumerate((제약 or {}).get(b) or []) if isinstance(제약, dict) and isinstance((제약 or {}).get(b), list) else ():
+            if isinstance(x, dict) and x.get("기준일뒤") is True:
+                낸.append((b, i, x.get("이름") or x.get("지표") or "", x.get("공표일"), x.get("반영")))
+    return 낸
 
 
 def _원가(x, s, 위반, 경고):
@@ -286,7 +337,8 @@ def 파일검사(p):
         if os.path.basename(p).startswith("외부제약"):
             return [("제약", "`제약` 블록이 없다 — 해당 없음이어도 블록들을 `[]` 로 두고 `_비고` 에 사유를 쓴다")], [], 표
         return [], [("제약", "가정에 `제약` 블록이 없다(선택 칸) — 외부 제약이 없는 회사면 괜찮다")], 표
-    위, 경 = 검사(j["제약"])
+    T = j.get("평가기준일") or ((j.get("메타") or {}).get("평가기준일") if isinstance(j.get("메타"), dict) else None)
+    위, 경 = 검사(j["제약"], 평가기준일=T)
     return 위, 경, 표
 
 
@@ -320,11 +372,17 @@ def main(argv=None):
             찍(x, "위반")
         for x in 경:
             찍(x, "경고")
+        try:
+            뒤들 = 기준일뒤목록(json.loads(io.open(p, encoding="utf-8-sig").read()).get("제약"))
+        except (ValueError, AttributeError):
+            뒤들 = []
+        for b, i, 이름, 공, 반 in 뒤들:
+            print("  기준일뒤 %s[%d] %s: 공표 %s · 반영 %s" % (b, i, 이름, 공, {True: "함", False: "안 함"}.get(반, "미기재")))
         print("  → 위반 %d · 경고 %d%s" % (len(위), len(경), "" if 위 else " · 통과"))
         if 위:
             rc = max(rc, 1)
     if rc == 1:
-        print("\n**형식 위반이 있습니다.** 붓기·레터가 받기 전에 고치십시오 — 규약은 .claude/갈래/D_외부제약.md 「산출물」 절")
+        print("\n**형식 위반이 있습니다.** 붓기가 받기 전에 고치십시오 — 규약은 .claude/갈래/D_외부제약.md 「산출물」 절")
     return rc
 
 

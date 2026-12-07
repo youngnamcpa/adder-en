@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """평가기준일 국내 종가 — peer_기준일종가.py 가 해외 창구(chart/foreign)만 쓰는 탓에
 국내 6자리 코드가 전부 'reutersCode 확인 불가'로 떨어진다(실측 21/21).
-국내는 api.finance.naver.com/siseJson.naver 기간 지정 창구를 쓴다.
+국내는 `시세창구.py` 공식 창구(공공데이터포털 주식시세, 미조정 종가)를 쓴다.
+종전 네이버 기간 창구(api.finance.naver.com)는 robots.txt 가 자동 접근을 막아 2026-11-29 에 뺐다.
 
 산출: _raw/peers/종가_{기준일}.json  = {종목코드: 종가(float)}
       _raw/peers/종가상세_{기준일}.json = {종목코드: {종가·일자·일치}}
@@ -12,12 +13,10 @@ import argparse, io, json, os, sys, time, ast
 import requests
 
 sys.stdout.reconfigure(encoding="utf-8")
-# 2026-10-25 FX4-P — DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
+# DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
 ROOT = os.environ.get("DCF_RUN_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PEER = os.path.join(ROOT, "_raw", "peers")
-H = {"User-Agent": "Mozilla/5.0"}
-URL = ("https://api.finance.naver.com/siseJson.naver?symbol=%s&requestType=1"
-       "&startTime=%s&endTime=%s&timeframe=day")
+H = {"User-Agent": "DCF-research/1.0"}
 
 
 def 일봉(code, 부터, 까지):
@@ -27,19 +26,17 @@ def 일봉(code, 부터, 까지):
     p = os.path.join(PEER, "day_%s_%s_%s.json" % (code, 부터, 까지))
     if os.path.exists(p):
         return json.load(io.open(p, encoding="utf-8")), "캐시"
-    for i in range(3):
-        try:
-            t = requests.get(URL % (code, 부터, 까지), headers=H, timeout=40).text.strip()
-            arr = ast.literal_eval(t.replace("\n", " "))
-            rows = [(str(r[0]), float(r[4])) for r in arr[1:]]
-            if rows:
-                json.dump(rows, io.open(p, "w", encoding="utf-8"))
-                time.sleep(0.25)
-                return rows, "신규"
-        except Exception:
-            pass
-        time.sleep(1.2 * (i + 1))
-    return None, "조회 실패"
+    # 2026-11-29 — 공식 창구(공공데이터포털 주식시세 · `시세창구.py`). 평가기준일 종가는 미조정 종가다(그날 거래된 값).
+    import 시세창구 as _창                                       # noqa: PLC0415
+    try:
+        rows, _사건, _시장 = _창.국내일별(code, 부터, 까지, 조정=False)
+    except _창.키없음 as e:
+        return None, "%s" % e
+    except _창.받기실패 as e:
+        return None, "조회 실패(%s)" % e
+    rows = [[d, c] for d, c in rows]
+    json.dump(rows, io.open(p, "w", encoding="utf-8"))
+    return rows, "신규"
 
 
 def main():
@@ -48,13 +45,13 @@ def main():
     ap.add_argument("--명단", default="1차통과.json")
     ap.add_argument("--추가", default="", help="명단 밖 종목코드(쉼표 구분)")
     a = ap.parse_args()
-    # 기준일을 「20260630」 꼴로 정규화한다 — 대시 형식이 그대로 네이버 API 의
+    # 기준일을 「20260630」 꼴로 정규화한다 — 대시 형식이 그대로 시세 창구(종전 네이버 API)의
     # 종료일 파라미터에 들어가면 조용히 무시되어 창구가 전년 말에서 끊긴다
     # (실측: 3곳 모두 2025-12-30 「직전 거래일」로 위장 — 6개월 낡은 종가).
     a.기준일 = a.기준일.replace("-", "")
     # **명단이 없어도 돈다.** 대상회사 종가(원천 99행)는 유사기업 갈래와 무관하게
     # 늘 필요하다 — peer_기준일종가.py(미국판)와 같은 결함이 여기에도 있었다.
-    import 피어경로 as _pp                              # 2026-10-24 W16 — 「_raw/peers/x.json」 을 PEER 에 겹쳐 붙여 동종 종가를 안 받던 결함(유니버스 조사 물결 실측)
+    import 피어경로 as _pp                              # 「_raw/peers/x.json」 을 PEER 에 겹쳐 붙여 동종 종가를 안 받던 결함
     명단길 = _pp.명단경로(a.명단, PEER, ROOT) if a.명단 else ""
     티커 = []
     if 명단길 and os.path.exists(명단길):
@@ -86,8 +83,8 @@ def main():
         상세[t] = {"종가": v, "일자": d, "일치": ok}
         print("%-7s %10.1f (%s%s) [%s]" % (t, v, d, "" if ok else " ← 직전 거래일", how))
     os.makedirs(PEER, exist_ok=True)   # 실측(알테오젠): 폴더가 없어 조회 뒤 저장에서 죽었다
-    # 2026-10-24 W18 — 기존 파일에 **병합**한다(미국 사슬 `peer_기준일종가.py` 와 같은 규칙). 국내 사슬이 새로 써 미국 사슬이 받아 둔 티커 종가를
-    # 지우던 결함(유니버스 조사 — 국내 · 미국 두 사슬을 한 회차에서 돌리면 서로 덮었다)
+    # 기존 파일에 **병합**한다(미국 사슬 `peer_기준일종가.py` 와 같은 규칙). 국내 사슬이 새로 써 미국 사슬이 받아 둔 티커 종가를
+    # 지우던 결함(국내 · 미국 두 사슬을 한 회차에서 돌리면 서로 덮었다)
     def _합쳐(이름, 새것):
         p = os.path.join(PEER, 이름)
         옛 = {}

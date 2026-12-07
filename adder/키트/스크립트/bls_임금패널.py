@@ -94,7 +94,7 @@ def 받기(패널=None, 부터=2014, 까지=None, 씨앗=None):
             continue
         try:
             import requests                                  # noqa: PLC0415
-            r = requests.get(주소 % y, headers={"User-Agent": "Mozilla/5.0 (DCF research; public statistics)"}, timeout=180)
+            r = requests.get(주소 % y, headers={"User-Agent": "DCF-research/1.0"}, timeout=180)
             time.sleep(0.5)
             if r.status_code == 200 and len(r.content) > 1000:
                 io.open(p, "wb").write(r.content)
@@ -132,7 +132,7 @@ def 대응읽기():
     import bls_qcew as Q                                     # noqa: PLC0415 — 읽기만
     p = os.path.join(Q.공용뿌리(), "naics", "1987_SIC_to_1997_NAICS.xls")
     if not os.path.exists(p):
-        p = Q.대응표받기({"User-Agent": "Mozilla/5.0 (DCF research; public statistics)"})
+        p = Q.대응표받기({"User-Agent": "DCF-research/1.0"})
     if not p:
         return None
     return Q.대응읽기(p)

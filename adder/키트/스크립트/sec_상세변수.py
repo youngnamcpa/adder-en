@@ -3,7 +3,7 @@
 
 왜
   지금 미국 패널(`sec_fsds_패널.py` — SEC Financial Statement Data Sets)은 **재무제표 본표만** 담는다. 그래서 유형자산 총액(취득원가) · 유효세율의 짝 ·
-  순수 감가상각비처럼 주석에 있는 값이 비고, 레터 근거 표의 세율 · 내용연수 · 설비계수 칸이 「같은 집단 띠」 없이 남았다(연구/패널변수_20261024/P1 · P3).
+  순수 감가상각비처럼 주석에 있는 값이 비고, 근거 표의 세율 · 내용연수 · 설비계수 칸이 「같은 집단 띠」 없이 남았다(연구/패널변수_20261024/P1 · P3).
   SEC 가 매일 다시 짓는 `companyfacts.zip`(회사마다 모든 **비차원** 사실 — 본표 · 주석 · 표지)을 한 번 받아 칸 정의대로 변수를 짓는다.
 
 변수(모델 칸과 1:1 — 정의 글은 `목록.json` 에 같이 남는다)
@@ -723,6 +723,12 @@ _전체말 = re.compile(r"(?:as of|we (?:had|employed|employ)|employed|workforce
 _직원뒤꼴 = re.compile(r"(?:employee headcount|headcount|total workforce|workforce|full-time employees|employees)\s+(?:[a-z]+\s+){0,3}?"
                     r"(?:was|were|of|totaled|totalled|numbered|consisted of)\s+(?:approximately\s+|about\s+|over\s+|more than\s+)?" + _직원수, re.I)
 
+# 두 해의 수를 한 문장에 적는 꼴(KO 「As of December 31, 2025 and 2024, our Company had approximately 65,900 and 69,700 employees,
+#   respectively」). 앞 「as of」 절의 해 차례로 가장 최근 해의 수를 고르고, 둘째 수가 따로 후보가 되지 않게 그 자리를 뺀다. 해 차례를 못 가리면 둘 다 뺀다
+_직원짝꼴 = re.compile(r"as of ([^.]{0,80}?)(?:[A-Za-z]+\s+){0,3}?(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
+                    r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,7})\s+and\s+(?:approximately\s+|about\s+)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,7})\s+"
+                    r"(?:[A-Za-z\-]+\s+){0,2}?(?:employees|team members|associates|people|persons|workers|staff)\b", re.I)
+
 
 def 본문직원(htm):
     """10-K · 20-F 본문 → (직원 수 | None, 자리, 근거 글). 「Human Capital」(없으면 「employees」 낱말) 절에서 수 + 직원 낱말 꼴을 찾고,
@@ -735,7 +741,15 @@ def 본문직원(htm):
     후 = []
     for i in 자리들:
         창 = t[i:i + 8000]
+        뺄 = []
+        for m in _직원짝꼴.finditer(창):
+            뺄.append((m.start(), m.end()))
+            해 = [int(x) for x in re.findall(r"\b(?:19|20)\d{2}\b", m.group(1))]
+            if len(해) >= 2 and 해[0] != 해[-1]:
+                후.append((2, int((m.group(2) if 해[0] > 해[-1] else m.group(3)).replace(",", "")), m.group(0)[:160]))
         for m in _직원꼴.finditer(창):
+            if any(a <= m.start() < b for a, b in 뺄):
+                continue
             g = m.group(1).lower().replace(",", "").strip()
             try:
                 n = int(float(g.replace("million", "").strip()) * 1_000_000) if "million" in g else int(float(g))

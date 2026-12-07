@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""평가기준일 **당일** 종가 — 해외 종목도 일봉 창구가 열려 있다.
+"""평가기준일 **당일** 종가(미국 종목). 공식 창구(`시세창구.미국일별` · Alpha Vantage `TIME_SERIES_DAILY` · 미조정 종가)에서 받는다.
 
-`naver_price.py` 는 「기간 지정 창구는 국내 전용」이라고 적어 두었는데, 그것은
-`api.finance.naver.com/siseJson.naver` 이야기다. **`api.stock.naver.com` 의
-`periodType=dayCandle` 은 해외 종목에도 열려 있고 110거래일(약 5개월)을 준다.**
-평가기준일이 최근 5개월 안이면 **주봉의 마지막 캔들 대신 당일 종가를 쓸 수 있다.**
+무료 키의 일별 시세는 최근 100거래일(약 다섯 달)뿐이다. 평가기준일이 그 안이면 **주봉의 마지막 캔들 대신 당일 종가를 쓸 수 있다.**
+그보다 앞이면 「못 닿음」 으로 적고 값을 만들지 않는다. 지수와 미국 밖 종목은 무료 공식 창구가 없어 「실패」 로 적는다.
+대안은 그 회사의 종가를 사람이 `종가_{기준일}.json` 에 출처와 함께 넣는 것이다.
+종전 창구(네이버 `api.stock.naver.com` dayCandle)는 robots.txt 가 자동 접근을 금지해 2026-12-05 에 끊었다(이력).
 
 왜 중요한가 (실측)
   IREN 의 2026-06-30 종가는 **45.73** 인데, 주봉에서 평가기준일 이전 마지막 캔들은
@@ -16,55 +16,40 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import io
-import importlib.util
 import json
 import os
 import sys
-import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙(2026-10-24 W15)
-
-import requests
+import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PEER = 피경.피어폴더(ROOT)                    # 사슬 `--캐시` 가 DCF_PEER_CACHE 로 닿는다(2026-10-24 W15 — 종전에는 이 도구만 키트 _raw/peers 에 썼다)
-H = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
-
-spec = importlib.util.spec_from_file_location(
-    "naver_price", os.path.join(ROOT, "스크립트", "naver_price.py"))
-np = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(np)
+PEER = 피경.피어폴더(ROOT)                    # 사슬 `--캐시` 가 DCF_PEER_CACHE 로 닿는다(종전에는 이 도구만 키트 _raw/peers 에 썼다)
 
 
 def 일봉(tic):
+    """미국 종목 일봉 [(YYYYMMDD, 미조정 종가)]. 공식 창구에서 받고 캐시한다. 지수 · 미국 밖 종목은 받지 않는다."""
     # 캐시 폴더가 없으면 저장이 죽고 except 가 「조회 실패」로 위장한다(국내판 실측)
     os.makedirs(PEER, exist_ok=True)
     p = os.path.join(PEER, "day_%s.json" % tic)
     if os.path.exists(p):
         return json.load(io.open(p, encoding="utf-8")), "캐시"
-    rc = np.resolve_code(tic) if not tic.startswith(".") else tic
-    if not rc:
-        return None, "reutersCode 확인 불가"
-    base = ("https://api.stock.naver.com/chart/foreign/index/%s" if tic.startswith(".")
-            else "https://api.stock.naver.com/chart/foreign/item/%s")
-    for i in range(3):
-        try:
-            r = requests.get((base % rc) + "?periodType=dayCandle&count=110",
-                             headers=H, timeout=40)
-            if r.status_code == 200 and r.text.strip() not in ("{}", ""):
-                j = r.json()
-                infos = j.get("priceInfos") or (j if isinstance(j, list) else None)
-                if infos:
-                    rows = [(x["localDate"], float(x["closePrice"])) for x in infos]
-                    json.dump(rows, io.open(p, "w", encoding="utf-8"))
-                    time.sleep(0.2)
-                    return rows, "신규"
-        except (requests.RequestException, ValueError, KeyError):
-            pass
-        time.sleep(1.2 * (i + 1))
-    return None, "조회 실패"
+    if tic.startswith(".") or tic.startswith("^"):
+        return None, "지수 %s 의 일봉을 주는 무료 공식 창구가 없다. 종가를 사람이 넣는다" % tic
+    import 시세창구 as _창                                       # noqa: PLC0415
+    try:
+        rows, _사건 = _창.미국일별(tic, "19990101", datetime.date.today().strftime("%Y%m%d"), 조정=False)
+    except _창.키없음 as e:
+        return None, "%s" % e
+    except _창.받기실패 as e:
+        return None, "조회 실패(%s). 다른 출처(네이버 · 야후)로 물러서지 않는다" % e
+    if not rows:
+        return None, "조회 실패(빈 응답)"
+    rows = [[d, c] for d, c in rows]
+    json.dump(rows, io.open(p, "w", encoding="utf-8"))
+    return rows, "신규"
 
 
 def main():
@@ -107,7 +92,7 @@ def main():
         elif 앞:
             종가[t] = {"종가": 앞[-1][1], "일자": 앞[-1][0], "일치": False}
         else:
-            실패.append((t, "일봉 창구가 평가기준일까지 못 닿음(110거래일 상한)"))
+            실패.append((t, "일봉 창구가 평가기준일까지 못 닿음(무료 키 최근 100거래일)"))
             print("%-6s *** 일봉이 평가기준일에 못 닿음 (시작 %s)" % (t, rows[0][0]))
             continue
         print("%-6s %10.4f  (%s%s) [%s]"

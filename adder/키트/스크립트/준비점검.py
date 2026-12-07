@@ -1,22 +1,25 @@
 # -*- coding: utf-8 -*-
 """준비점검 — 이 컴퓨터에서 키트(ADDER)를 돌릴 준비가 됐는지 한 번에 본다(설계: 연구/준비점검_mcp_설계_20261023.md 3절).
 
-    python -X utf8 스크립트/준비점검.py                       # 열일곱 항목을 끝까지 보고 표 한 장
+    python -X utf8 스크립트/준비점검.py                       # 열여덟 항목을 끝까지 보고 표 한 장
     python -X utf8 스크립트/준비점검.py --언어 en             # 영문 표 · 안내(templates/en)
-    python -X utf8 스크립트/준비점검.py --설치                # 미비한 키(DART · SEC · 선택 셋)를 하나씩 묻고 저장(터미널에서만 — 화면에 보이지 않는다)
+    python -X utf8 스크립트/준비점검.py --설치                # 빠진 키 일곱(DART · 국내 시세 · 한국은행 · SEC · 미국 시세 · 선택 둘)을 한 번에 차례로 묻고 저장(터미널에서만 — 화면에 보이지 않는다)
     python -X utf8 스크립트/준비점검.py --저장 OPENDART_API_KEY   # 값 하나를 받아 저장(표준 입력 · getpass — 인자로 받지 않는다)
                                                               # 받는 이름: OPENDART_API_KEY · SEC_CONTACT_EMAIL · LAW_OC · ECOS_API_KEY · KOSIS_API_KEY
+                                                              #            DATA_GO_KR_KEY · ALPHAVANTAGE_API_KEY
     python -X utf8 스크립트/준비점검.py --망없이 --엑셀안봄    # 접속 시험 · 엑셀 띄우기 없이(시험용)
 
-점검 열일곱(멈추지 않고 끝까지 돈 뒤 표 한 장)
-  ① 파이썬 ≥ 3.11(필수)  ② requests · openpyxl(필수)  ③ 엑셀 계산 — Excel + pywin32 또는 formulas(선택)  ④ Excel 프로그램(선택 · Windows 에서
-  따로 띄운 인스턴스만 열고 닫는다 — 열어 둔 엑셀에 붙지 않는다)  ⑤ Edge · Chrome · ffmpeg(선택)  ⑥ OPENDART_API_KEY(한국 회사면 필요)
-  ⑦ SEC_CONTACT_EMAIL(미국 회사면 필요)  ⑧ DART 접속 1회(⑥ 이 있을 때)  ⑨ SEC 접속 1회(⑦ 이 있을 때)  ⑩ DART MCP(한국 회사면 필요) — `.mcp.json` 의 `dart`
+점검 열여덟(멈추지 않고 끝까지 돈 뒤 표 한 장)
+  ① 파이썬 ≥ 3.11(필수)  ② requests · openpyxl(필수)  ③ 엑셀 계산 — Excel + pywin32 · formulas · LibreOffice 가운데 하나(선택)  ④ Excel 프로그램(선택 · Windows 에서
+  따로 띄운 인스턴스만 열고 닫는다 — 열어 둔 엑셀에 붙지 않는다)  ⑤ 쓰지 않는 번호(비워 둔다)  ⑥ OPENDART_API_KEY(한국 회사면 필요)
+  ⑦ SEC_CONTACT_EMAIL(미국 회사 · 한국 회사의 해외 유사기업 경로에 필요)  ⑧ DART 접속 1회(⑥ 이 있을 때)  ⑨ SEC 접속 1회(⑦ 이 있을 때)  ⑩ DART MCP(한국 회사면 필요): `.mcp.json` 의 `dart`
   서버로 initialize · tools/list 한 번(주소가 없으면 「주소 없음」)  ⑪ 기저율 패널(KR · US 가공 CSV)  ⑫ 버전(`버전.json` ↔ 저장소 최신 tag)
   ⑬ 쓰기 자리(이 폴더의 `_raw` · 공용 캐시 — 필수)  ⑭ 법령 조회 — LAW_OC(법제처 DRF 인증값) 있음 · 접속 1회(선택 — 없으면 D 갈래가
   조문 원문을 못 연다)  ⑮ 갈래 권한 — 클로드 설정의 허용 규칙(permissions.allow · defaultMode)에 python 실행 · WebSearch · WebFetch 가
   있는지 읽기만 한다(선택 — 없으면 갈래 서브에이전트가 권한 거부로 멈출 수 있다. 실측 2026-10-23: B1 · C1 이 그 자리에서 멈췄다)
-  ⑯ ECOS_API_KEY · ⑰ KOSIS_API_KEY(선택 — 있음 · 꼴만 본다. 키트 지금 판은 두 키 없이 돈다)
+  ⑯ ECOS_API_KEY(국내 지수 · 원화 환율 — `시세창구.py`) · ⑰ KOSIS_API_KEY(선택) · ⑱ DATA_GO_KR_KEY(공공데이터포털 — 국내 종목 시세)
+  ⑲ ALPHAVANTAGE_API_KEY(미국 종목 시세) — 있음 · 꼴만 본다. ⑯ ⑱ 은 한국 회사, ⑲ 는 미국 회사의 종가와 베타 회귀에 쓴다(2026-11-29 —
+  종전 시세 창구가 robots.txt 로 자동 접근을 금지해 공식 창구로 옮겼다)
   ⑥ · ⑦ 은 하나만 있어도 통과다 — 다른 나라 회사는 처음 부를 때 다시 묻는다(「나중에」 는 `보류` 로 적는다).
   첫 시작 안내(2026-10-25 결정) — ⑥ · ⑦ 이 둘 다 없고 둘 다 「나중에」도 아니면 표 앞에 첫 시작 안내(대본 `첫시작`)를 띄우고
   종료 1(발견)로 멈춘다. 발급 · 설치 절차는 키트 폴더의 `시작하기_인증키.md`. 배포본에는 어떤 키도 넣지 않는다.
@@ -39,7 +42,6 @@ import importlib.util
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 
@@ -55,11 +57,15 @@ from 종료코드 import 통과, 발견, 입력오류  # noqa: E402
 
 형식 = "준비점검/1"
 번호글 = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥", 7: "⑦", 8: "⑧", 9: "⑨", 10: "⑩", 11: "⑪", 12: "⑫", 13: "⑬", 14: "⑭", 15: "⑮",
-         16: "⑯", 17: "⑰"}
+         16: "⑯", 17: "⑰", 18: "⑱", 19: "⑲"}
 필수번호 = (1, 2, 13)
-키이름 = {6: "OPENDART_API_KEY", 7: "SEC_CONTACT_EMAIL", 14: "LAW_OC", 16: "ECOS_API_KEY", 17: "KOSIS_API_KEY"}
-선택키빠짐 = {16: "ECOS 경제통계를 키트가 직접 받지 않는다(지금 판은 이 키 없이 돈다)",
+키이름 = {6: "OPENDART_API_KEY", 7: "SEC_CONTACT_EMAIL", 14: "LAW_OC", 16: "ECOS_API_KEY", 17: "KOSIS_API_KEY",
+        18: "DATA_GO_KR_KEY", 19: "ALPHAVANTAGE_API_KEY"}
+선택키빠짐 = {16: "국내 지수(KOSPI · KOSDAQ)와 원화 환율을 받지 못한다 — 한국 회사의 베타 회귀가 서지 않는다",
+          18: "국내 종목 시세를 받지 못한다 — 한국 회사의 평가기준일 종가와 베타 회귀가 서지 않는다",
+          19: "미국 종목 시세를 받지 못한다 — 미국 회사의 평가기준일 종가와 베타 회귀가 서지 않는다",
           17: "KOSIS 국가통계를 키트가 직접 받지 않는다(지금 판은 이 키 없이 돈다)"}
+설치차례 = (6, 18, 16, 7, 19, 14, 17)                 # `--설치` 가 묻는 차례 — 한국 회사에 쓰는 셋 · 미국 회사에 쓰는 둘 · 선택 둘
 안내문서 = "시작하기_인증키.md"
 DART주소 = "https://opendart.fss.or.kr/api/company.json"
 DART시험회사 = "00126380"                             # 접속 시험용 고유번호 한 건(값을 쓰지 않는다 — 응답의 status 만 본다)
@@ -137,43 +143,25 @@ def 엑셀있나(띄우기=True):
 
 
 def 점검_엑셀(띄우기=True):
-    """④ Excel 프로그램 · ③ 엑셀 계산(Excel + pywin32 이면 그것, 아니면 formulas)."""
+    """④ Excel 프로그램 · ③ 엑셀 계산(Excel + pywin32 이면 그것, 아니면 formulas, 그것도 없으면 LibreOffice)."""
     엑 = 엑셀있나(띄우기)
     py = _있나("win32com") and _있나("pythoncom")
     fo = _있나("formulas")
+    try:
+        import 리브레재계산                               # noqa: PLC0415
+        리 = 리브레재계산.있나()
+    except Exception:                                    # noqa: BLE001
+        리 = False
     if 엑 == "있음" and py:
         셋 = _항목(3, "통과", "Excel · pywin32")
     elif fo:
         셋 = _항목(3, "통과", "formulas" + ("(Excel 은 보지 않음)" if 엑 == "보지 않음" else ""))
+    elif 리:
+        셋 = _항목(3, "통과", "LibreOffice" + ("(Excel 은 보지 않음)" if 엑 == "보지 않음" else ""))
     else:
-        셋 = _항목(3, "선택없음", "Excel 도 formulas 도 없다 — 워크북은 값만 붓고 수식 재계산은 건너뛴다", 다음=3)
+        셋 = _항목(3, "선택없음", "Excel 도 formulas 도 LibreOffice 도 없다. 워크북 마감과 엔진 대조가 서지 않는다", 다음=3)
     넷 = _항목(4, "통과" if 엑 == "있음" else ("건너뜀" if 엑 in ("보지 않음", "Windows 아님") else "선택없음"), 엑)
     return 셋, 넷
-
-
-def _브라우저():
-    for 이 in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
-        p = shutil.which(이)
-        if p:
-            return 이
-    if os.name == "nt":
-        for 뿌리 in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
-            if not 뿌리:
-                continue
-            for 꼬 in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
-                if os.path.exists(os.path.join(뿌리, 꼬)):
-                    return "msedge" if "Edge" in 꼬 else "chrome"
-    if os.path.exists("/Applications/Google Chrome.app") or os.path.exists("/Applications/Microsoft Edge.app"):
-        return "chrome" if os.path.exists("/Applications/Google Chrome.app") else "msedge"
-    return None
-
-
-def 점검_영상():
-    b, f = _브라우저(), shutil.which("ffmpeg")
-    if b and f:
-        return _항목(5, "통과", "%s · ffmpeg" % b)
-    없음 = [x for x, y in (("Edge/Chrome", b), ("ffmpeg", f)) if not y]
-    return _항목(5, "선택없음", "없음: " + " · ".join(없음) + " — 영상은 건너뛴다", 다음=5)
 
 
 def 키꼴(번호, 값):
@@ -188,7 +176,7 @@ def 키꼴(번호, 값):
         if "@" not in 값 or len(값) < 5 or " " in 값.strip():
             return False, "이메일 꼴이 아니다"
         return True, ""
-    if 번호 in (14, 16, 17):                            # 꼴이 공개되지 않은 값 — 빈칸 · 공백 · 지나친 길이만 막는다
+    if 번호 in (14, 16, 17, 18, 19):                            # 꼴이 공개되지 않은 값 — 빈칸 · 공백 · 지나친 길이만 막는다
         if not 값 or re.search(r"\s", 값):
             return False, "빈칸이나 공백이 들어 있다"
         if len(값) > 200:
@@ -197,12 +185,21 @@ def 키꼴(번호, 값):
     return True, ""
 
 
+SEC해외동종 = "한국 회사라도 해외 유사기업 경로(C1 해외 경로 ⑤ · C2 미국 사슬 · sec_frames)는 이 값 없이 멈춘다"
+
+
 def 점검_키(번호, 보류=()):
+    """⑥ · ⑦: 값은 보지 않는다(있음 · 꼴 · 길이만). ⑦ 이 없을 때 ⑥ 이 있으면(한국 회사를 볼 수 있는 컴퓨터) 해외 유사기업 경로가
+    막힌다는 것을 말에 적고 `다음` 을 그 안내(대본 `안내.7국내`)로 둔다(「미국 회사를 볼 때 필요」 로만 적어
+    국내 회사의 C1 · C2 가 SEC 연락처 없이 멈출 것을 미리 알리지 않았다)."""
     이 = 키이름[번호]
     v = os.environ.get(이) or ""
+    국내쪽 = 번호 == 7 and bool((os.environ.get(키이름[6]) or "").strip())
     if not v:
         if 이 in 보류:
-            return _항목(번호, "보류", "없음 — 나중에 하기로 했다", 다음=번호)
+            return _항목(번호, "보류", "없음: 나중에 하기로 했다" + (" · %s" % SEC해외동종 if 국내쪽 else ""), 다음=("7국내" if 국내쪽 else 번호))
+        if 국내쪽:
+            return _항목(번호, "선택없음", "없음: 미국 회사를 볼 때 필요하다. %s" % SEC해외동종, 다음="7국내")
         return _항목(번호, "선택없음", "없음 — %s 회사를 볼 때 필요하다" % ("한국" if 번호 == 6 else "미국"), 다음=번호)
     ok, 까닭 = 키꼴(번호, v.strip())
     if not ok:
@@ -547,7 +544,7 @@ def 표(항목들, 언어, 첫시작=False):
     글 = 대본(언어)
     v = 버전읽기().get("ADDER", "?")
     필 = [h for h in 항목들 if h["필수"]]
-    선 = [h for h in 항목들 if not h["필수"]]
+    선 = [h for h in 항목들 if not h["필수"] and h["상태"] != "참고"]      # 참고(⑮ 확인할 길 없음)는 분모에 넣지 않는다
     줄 = ["%s  %s  ADDER v%s            %s %d/%d · %s %d/%d" % (
         글["제목"], datetime.date.today().isoformat(), v, "필수" if 언어 == "ko" else "required", sum(h["상태"] == "통과" for h in 필), len(필),
         "선택" if 언어 == "ko" else "optional", sum(h["상태"] == "통과" for h in 선), len(선))]
@@ -557,13 +554,13 @@ def 표(항목들, 언어, 첫시작=False):
         이 = 글["항목"]["%d" % h["번호"]]
         상 = 글["상태말"].get(h["상태"], h["상태"])
         줄.append("%s %s%s%s" % (번호글[h["번호"]], _채움(이, 30), 상, (" — " + h["말"]) if h["말"] else ""))
-    다음 = [h for h in 항목들 if h.get("다음") and h["상태"] in ("미비", "보류", "선택없음") and (h["필수"] or h["번호"] in (3, 6, 7, 10, 12, 14, 15, 16, 17))]
+    다음 = [h for h in 항목들 if h.get("다음") and h["상태"] in ("미비", "보류", "선택없음") and (h["필수"] or h["번호"] in (3, 6, 7, 10, 12, 14, 15, 16, 17, 18, 19))]
     if not 다음:
         줄.append(글["다음"]["없음"])
     else:
         줄.append(글["다음"]["있음"])
         for h in 다음:
-            줄.append("  %s %s" % (번호글[h["번호"]], 글["안내"].get("%d" % h["다음"], "")))
+            줄.append("  %s %s" % (번호글[h["번호"]], 글["안내"].get("%s" % h["다음"]) or 글["안내"].get("%d" % h["번호"], "")))
     return "\n".join(줄)
 
 
@@ -590,14 +587,18 @@ def 점검_법령(망=True, 받기=None):
 
 
 def 설정파일들(곳="."):
-    """⑮ 이 읽는 클로드 설정 — 사용자(~/.claude) · 이 폴더(.claude). 고치지 않는다."""
+    """⑮ 이 읽는 클로드 설정 — 사용자(~/.claude) · 이 폴더(.claude) · 관리 설정(맥 · 리눅스). 고치지 않는다."""
     집 = os.path.join(os.path.expanduser("~"), ".claude")
-    return [os.path.join(d, n) for d in (집, os.path.join(os.path.abspath(곳), ".claude")) for n in ("settings.json", "settings.local.json")]
+    관리 = ["/Library/Application Support/ClaudeCode/managed-settings.json", "/etc/claude-code/managed-settings.json"]
+    return [os.path.join(d, n) for d in (집, os.path.join(os.path.abspath(곳), ".claude")) for n in ("settings.json", "settings.local.json")] + 관리
 
 
 def 점검_갈래권한(곳=".", 파일들=None):
     """⑮ — 갈래 서브에이전트가 쓸 권한(python 실행 · WebSearch · WebFetch)이 허용 규칙에 있나. 설정을 읽기만 한다.
-    defaultMode 가 bypassPermissions 면 셋 다 있는 것으로 본다. 없으면 「없음(선택)」 + 안내(사람이 설정에서 연다)."""
+    defaultMode 가 bypassPermissions 면 셋 다 있는 것으로 본다.
+    설정 파일에 없으면 「참고」 정보 줄로 둔다. 갈래는 세션의 권한 모드(실행 플래그 · 앱의 권한 선택 · 자동 승인)를
+    따르는데, 그 모드는 설정 파일 밖이고 셸에서 도는 이 도구에 넘어오는 값도 없어 확인할 길이 없다. 실제 회차에서는 파일에
+    규칙이 없어도 갈래가 셋을 다 썼다. 그래서 「확인 못 함」 으로 경보처럼 찍지 않고, 통과 수의 분모 · 다음 할 일 · 신호에도 넣지 않는다."""
     허용, 모드 = [], set()
     for p in (파일들 if 파일들 is not None else 설정파일들(곳)):
         try:
@@ -617,18 +618,19 @@ def 점검_갈래권한(곳=".", 파일들=None):
     없 = [k for k, v in 있.items() if not v]
     if not 없:
         return _항목(15, "통과", "허용 규칙 — python 실행 · WebSearch · WebFetch")
-    return _항목(15, "선택없음", "허용 규칙에 없음: %s — 갈래가 권한 거부로 멈출 수 있다" % " · ".join(없), 다음=15)
+    return _항목(15, "참고", "설정 파일에 허용 규칙 없음(%s). 갈래는 세션 권한 모드를 따른다. 그 모드는 이 도구가 읽을 수 없다. "
+                           "갈래가 권한 거부로 멈추면 그때 허용 규칙을 넣는다" % " · ".join(없))
 
 
 def 점검(곳=".", 망=True, 엑셀띄우기=True, 보류=()):
     셋, 넷 = 점검_엑셀(엑셀띄우기)
-    return [점검_파이썬(), 점검_패키지(), 셋, 넷, 점검_영상(), 점검_키(6, 보류), 점검_키(7, 보류), 점검_DART(망), 점검_SEC(망),
+    return [점검_파이썬(), 점검_패키지(), 셋, 넷, 점검_키(6, 보류), 점검_키(7, 보류), 점검_DART(망), 점검_SEC(망),
             점검_MCP(망), 점검_패널(), 점검_버전(망), 점검_쓰기(곳), 점검_법령(망), 점검_갈래권한(곳),
-            점검_선택키(16, 보류), 점검_선택키(17, 보류)]
+            점검_선택키(16, 보류), 점검_선택키(17, 보류), 점검_선택키(18, 보류), 점검_선택키(19, 보류)]
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(allow_abbrev=False, description="키트(ADDER) 준비 점검 — 열일곱 항목 · 값은 적지 않는다(발급 안내: 시작하기_인증키.md)")
+    ap = argparse.ArgumentParser(allow_abbrev=False, description="키트(ADDER) 준비 점검 — 열여덟 항목 · 값은 적지 않는다(발급 안내: 시작하기_인증키.md)")
     ap.add_argument("--언어", default="ko", choices=("ko", "en"))
     ap.add_argument("--조용히", action="store_true", help="표 대신 한 줄 요약")
     ap.add_argument("--설치", action="store_true", help="미비한 키를 하나씩 묻고 저장(터미널에서만)")
@@ -664,7 +666,7 @@ def main(argv=None):
 
     항목들 = 점검(곳, 망=not a.망없이, 엑셀띄우기=not a.엑셀안봄, 보류=보류)
     if a.설치 and sys.stdin.isatty():
-        for 번 in (6, 7, 14, 16, 17):
+        for 번 in 설치차례:
             h = 항목들[번 - 1]
             if h["상태"] in ("통과",):
                 continue
@@ -691,7 +693,7 @@ def main(argv=None):
     elif a.조용히:
         필 = [h for h in 항목들 if h["필수"]]
         print("준비점검 — 필수 %d/%d · 선택 %d/%d · %s%s" % (sum(h["상태"] == "통과" for h in 필), len(필),
-              sum(h["상태"] == "통과" for h in 항목들 if not h["필수"]), sum(1 for h in 항목들 if not h["필수"]), p,
+              sum(h["상태"] == "통과" for h in 항목들 if not h["필수"]), sum(1 for h in 항목들 if not h["필수"] and h["상태"] != "참고"), p,
               (" · 첫 시작 — 인증키가 하나도 없다(%s)" % 안내문서) if 막힘 else ""))
     else:
         print(표(항목들, a.언어, 첫시작=막힘))

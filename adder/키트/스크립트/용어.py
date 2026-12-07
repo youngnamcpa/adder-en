@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """용어 — 용어표(`용어표.json`)를 읽는 한 곳 (L2 · 2026-10-09 결정).
 
-레터 · 레터 게이트 · 조사 함수가 이 파일로 용어표를 읽는다.
+장부 · 조사 함수가 이 파일로 용어표를 읽는다.
 
   표()                    용어 목록(용어표의 「용어」 — 병기 꼴을 더해서)
   받침(말)                말 끝이 용어표의 영어 낱말이면 그 읽는 소리의 받침 — "있음" · "없음" · "ㄹ" · "미정", 아니면 None
@@ -175,7 +175,7 @@ def _자리들(글, x, 막은):
 
 def _조사다시(글, 끝, 새말):
     """끝 자리 바로 뒤에 붙은 조사를 새말의 받침으로 다시 고른다 → (조사 길이, 새 조사) 또는 None."""
-    import 레터                                                    # noqa: PLC0415 — 조사 규칙은 레터.조사 한 곳
+    import 장부                                                    # noqa: PLC0415 — 조사 규칙은 장부.조사 한 곳
     뒤 = 글[끝:끝 + 4]
     for 있, 없 in 조사짝:
         for 붙 in (있, 없):
@@ -183,7 +183,7 @@ def _조사다시(글, 끝, 새말):
                 다음 = 뒤[len(붙):len(붙) + 1]
                 if 다음 and "가" <= 다음 <= "힣" and 붙 not in _뒤한글허용:
                     continue
-                return len(붙), 레터.조사(새말, 있, 없)
+                return len(붙), 장부.조사(새말, 있, 없)
     return None
 
 
@@ -623,7 +623,7 @@ def 영어로(글):
 def _조사붙이기(글):
     """영어 용어 뒤에 띄어 쓴 조사(「DRAM 과」 · 「ROIC 를」)를 붙이고 읽는 소리로 다시 고른다 → (새 글, 고친 수). 읽는 소리가 정해지지
     않은 말(WACC)은 「값」 을 넣는다(「WACC 를」 → 「WACC 값을」)."""
-    import 레터                                                    # noqa: PLC0415
+    import 장부                                                    # noqa: PLC0415
     수 = 0
     짝들 = "|".join(sorted({x for 짝 in 조사짝 for x in 짝}, key=len, reverse=True))
     for x in sorted((y for y in 표() if y.get("꼴") in ("병기", "영어") and y.get("받침")), key=lambda y: -len(y["용어"])):
@@ -633,7 +633,7 @@ def _조사붙이기(글):
             짝 = next(((있, 없) for 있, 없 in 조사짝 if m.group(2) in (있, 없)), None)
             if 짝 and m.group(2) == 짝[0] and 짝[0].startswith("이") and len(짝[0]) == 2 and x.get("받침") != "미정":
                 return m.group(1) + m.group(2)                 # 서술격 조사의 온꼴(「NAND 이고」 → 「NAND이고」)은 그대로 붙인다
-            return m.group(1) + 레터.조사(m.group(1), 짝[0], 짝[1]) if 짝 else m.group(0)
+            return m.group(1) + 장부.조사(m.group(1), 짝[0], 짝[1]) if 짝 else m.group(0)
         글, n = 패.subn(바꿈, 글)
         수 += n
     return 글, 수
@@ -645,7 +645,7 @@ _자리표시 = re.compile(r"\{[^{}]*\}")
 
 def _자리표시밖만(글):
     """영어로() 를 자리표시(「{R:기준:요약:영구가치비중}」 · 「{A:30:기준:FY2027E}」) 밖에만 — 키 안의 「영구가치」 를 고치면 자리표시가 깨진다
-    (회차 20261023 NVDA). → (새 글, 고친 수)."""
+    → (새 글, 고친 수)."""
     낸, 수, i = [], 0, 0
     for m in _자리표시.finditer(글):
         새, n = 영어로(글[i:m.start()])

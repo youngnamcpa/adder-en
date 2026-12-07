@@ -73,7 +73,7 @@ import re
 import sys
 
 지도이름 = "DCF_워크북_좌표지도.json"
-짝지도꼬리 = ".좌표지도.json"            # S10-13 — 부은 워크북마다 그 배치의 지도 사본(「<워크북>.좌표지도.json」)
+짝지도꼬리 = ".좌표지도.json"            # 부은 워크북마다 그 배치의 지도 사본(「<워크북>.좌표지도.json」)
 스캐폴드이름 = "DCF_워크북_스캐폴드.xlsx"
 환경변수 = "DCF_좌표지도"                 # 윈도우의 bash 는 한글 환경변수 이름을 못 내보낸다 — DCF_MAP 도 본다
 환경변수_영문 = "DCF_MAP"
@@ -212,7 +212,7 @@ def 지도경로(곁=None):
     후보 = [준것]
     if 곁:
         곁 = os.path.abspath(곁)
-        if os.path.isfile(곁):                  # S10-13 — 부은 워크북 곁의 「<워크북>.좌표지도.json」(붓기가 남긴다) — 워크북을 어디에 내도 짝 지도를 찾는다
+        if os.path.isfile(곁):                  # 부은 워크북 곁의 「<워크북>.좌표지도.json」(붓기가 남긴다) — 워크북을 어디에 내도 짝 지도를 찾는다
             후보.append(곁 + 짝지도꼬리)
         후보.append(os.path.join(곁 if os.path.isdir(곁) else os.path.dirname(곁), 지도이름))
     후보.append(os.path.join(키트뿌리(), 지도이름))

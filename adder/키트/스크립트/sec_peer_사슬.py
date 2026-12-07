@@ -7,7 +7,7 @@ SEC 는 DART(2스레드·0.5초)와 달리 **10요청/초**까지 허용한다(U
 
 **처방:** 층별로 묶어 한 번에 돌리고, 창구가 다른 두 차선을 병렬로 겹친다.
   차선 A (SEC data.sec.gov) : frames → meta → concept 보충 → shares → ads·표지 → 차입금
-  차선 B (시세·환율 창구)    : 기준일 종가 → 회귀 창 주봉(Yahoo · `--창년` 기본 5년) → 환율
+  차선 B (시세·환율 창구)    : 기준일 종가, 회귀 창 주봉(공식 창구 Alpha Vantage · `--창년` 기본 5년), 환율(한국은행) 순서
 두 차선은 창구가 달라 서로의 요율을 안 먹는다. 차선 안은 순서를 지킨다.
 
 **단계와 갈래 (2026-09-13 개정 · 세일즈포스 회차 세14)**
@@ -75,12 +75,12 @@ import subprocess
 import sys
 import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙(2026-10-24 W15)
+import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙
 from concurrent.futures import ThreadPoolExecutor
 
-sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)   # 2026-10-24 W17 — 파일로 돌려도 진행이 보이게(AVGO 조사 — 끝까지 버퍼링)
+sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)   # 파일로 돌려도 진행이 보이게(AVGO 조사 — 끝까지 버퍼링)
 여기 = os.path.dirname(os.path.abspath(__file__))
-# 2026-10-25 FX4-P — DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
+# DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
 ROOT = os.environ.get("DCF_RUN_ROOT") or os.path.dirname(여기)
 PEER = os.path.join(ROOT, "_raw", "peers")
 
@@ -89,7 +89,7 @@ _전용키 = ("운영동종전용", "운영동종_전용", "운영 동종 전용
 
 
 def _티커정규(x):
-    """행 하나 → 「티커」 칸이 있는 행. `ticker` · `Ticker` · `TICKER` 별칭을 받는다(유니버스 조사 물결 실측)."""
+    """행 하나 → 「티커」 칸이 있는 행. `ticker` · `Ticker` · `TICKER` 별칭을 받는다."""
     if not isinstance(x, dict) or x.get("티커"):
         return x
     for k in ("ticker", "Ticker", "TICKER", "symbol"):
@@ -102,7 +102,7 @@ def _티커정규(x):
 
 def 명단읽기(p):
     """목록 · {"행"} · C1 핵심표본(핵심 · 예비 · 운영 동종 전용 · 컷통과전체). 모르는 칸은 버리지 않고 쓰지 않을 뿐이다.
-    국내 회사(종목코드만 있고 티커가 없는 줄 · 시장 KR)는 미국 사슬의 몫이 아니라 뺀다(2026-10-24 W16 — 「cik 없음」 줄이 섞이던 결함).
+    국내 회사(종목코드만 있고 티커가 없는 줄 · 시장 KR)는 미국 사슬의 몫이 아니라 뺀다(「cik 없음」 줄이 섞이던 결함).
     읽은 줄이 0곳인데 파일이 비지 않았으면 받는 꼴을 알리고 멈춘다(경고 없이 0곳으로 끝나지 않게)."""
     낸 = _명단읽기(p)
     import 핵심표본읽기 as _hr
@@ -126,14 +126,14 @@ def 명단읽기(p):
 
 def _명단읽기(p):
     import 핵심표본읽기 as _hr
-    목록 = _hr.목록꼴(json.load(io.open(p, encoding="utf-8")))   # 2026-10-24 W17 — {"tickers": […]} · {"티커들": […]} 꼴도(W16 문서와 맞춤)
-    문자열 = lambda xs: [_티커정규({"티커": x} if isinstance(x, str) else x) for x in (xs or [])]   # S7-19 — 옛 명단(티커 문자열 목록)도 읽는다
+    목록 = _hr.목록꼴(json.load(io.open(p, encoding="utf-8")))   # {"tickers": […]} · {"티커들": […]} 꼴도(W16 문서와 맞춤)
+    문자열 = lambda xs: [_티커정규({"티커": x} if isinstance(x, str) else x) for x in (xs or [])]   # 옛 명단(티커 문자열 목록)도 읽는다
     if isinstance(목록, dict):
         for k in ("핵심", "예비", "행", "cands", "컷통과전체", "컷통과_전체") + _전용키:
             if isinstance(목록.get(k), list):
                 목록[k] = 문자열(목록[k])
         if any(k in 목록 for k in ("핵심", "예비") + _전용키):
-            # 2026-10-24 W17 — 핵심 · 예비(위험 동종)를 먼저 펴고 운영동종전용을 뒤에 — 같은 회사가 둘 다면 위험 동종 줄을 두고 `겸운영` 을 단다
+            # 핵심 · 예비(위험 동종)를 먼저 펴고 운영동종전용을 뒤에 — 같은 회사가 둘 다면 위험 동종 줄을 두고 `겸운영` 을 단다
             # (META 조사 — AMZN · MSFT 가 예비 + 운영 동종 전용이라 운영 동종 전용으로만 읽혀 βU 에서 빠졌다)
             묶음 = [(x, False) for x in (목록.get("핵심") or [])] + [(x, False) for x in (목록.get("예비") or [])]
             for k in _전용키:
@@ -158,7 +158,7 @@ def _명단읽기(p):
 def 운영전용(x):
     """`목적` 을 선언했는데 「위험동종」이 없다 — βU 를 안 세우니 주식수 · 종가 · 주봉 · 차입금이 필요 없다."""
     v = x.get("목적")
-    if x.get("겸운영"):                      # 2026-10-24 W17 — 위험 동종이면서 운영 동종 전용에도 있는 회사
+    if x.get("겸운영"):                      # 위험 동종이면서 운영 동종 전용에도 있는 회사
         return False
     if v is None:
         return bool(x.get("_전용줄"))        # 운영동종전용 묶음에서 온 줄은 목적을 안 적었어도 운영 동종 전용
@@ -201,9 +201,21 @@ def 돌림(이름, 인자, 필수=True):
     if r.returncode != 0:
         print((r.stdout or "")[-800:])
         print((r.stderr or "")[-800:])
+        if 필수 and "SEC_CONTACT_EMAIL" in ((r.stdout or "") + (r.stderr or "")) and not (os.environ.get("SEC_CONTACT_EMAIL") or "").strip():
+            sys.exit(연락처멈춤글(이름))
         if 필수:
             sys.exit("사슬 중단 — %s 가 실패했습니다. 위 출력을 보십시오." % 이름)
     return r
+
+
+def 연락처멈춤글(이름):
+    """SEC 연락처가 없어 멈춘 자리에서 무엇을 어디에 넣으면 되는지 말한다. 연락처 값은 사람이 넣는다(지어 넣지 않는다)."""
+    return ("사슬 중단. %s 가 SEC 연락처(환경변수 SEC_CONTACT_EMAIL)가 없어 멈췄습니다.\n"
+            "  넣는 곳: 키트 폴더에서 `python -X utf8 스크립트/준비점검.py --저장 SEC_CONTACT_EMAIL` 을 치고 본인 이메일을 넣습니다"
+            "(안내 `시작하기_인증키.md` 「필수 2 SEC 연락처」). 값은 화면 · 로그 · 파일에 적지 않습니다.\n"
+            "  넣은 뒤: 같은 사슬 명령을 다시 돌립니다.\n"
+            "  넣지 않으면: 미국 상장 동종은 표본에 못 들어옵니다. 국내 동종이 0곳이면 조립기 `βU_<표본>.json` 의 "
+            "`본값.축소.동종없음` 후보 표(산업 βU)에서 사람이 고릅니다" % 이름)
 
 
 def _sub(t):
@@ -283,8 +295,8 @@ def 우선길이(우선, 원):
 
 
 def 메타전거르기(명단, 대상, 배수=10.0, 우선=(), 대자=None):
-    """2026-10-24 W16 — meta(`sub_*.json`)를 받기 **전에** frames 자산으로 규모를 거른다. 큰 SIC(소프트웨어 7372 292곳 · 7370 95곳)에서 meta 를
-    전수로 받은 뒤에야 걸러 C1 벽시계를 넘기던 결함(유니버스 조사 물결 실측). 규칙: frames 자산이 있고 대상 자산의 1/배수 ~ 배수 밖이면 meta 를 받지 않는다 —
+    """meta(`sub_*.json`)를 받기 **전에** frames 자산으로 규모를 거른다. 큰 SIC(소프트웨어 7372 292곳 · 7370 95곳)에서 meta 를
+    전수로 받은 뒤에야 걸러 C1 벽시계를 넘기던 결함. 규칙: frames 자산이 있고 대상 자산의 1/배수 ~ 배수 밖이면 meta 를 받지 않는다 —
     경로 ② · ④(낱말 · B1 거론) 후보와 frames 자산이 없는 후보는 남긴다(규모를 모르면 빼지 않는다). → (남김, [(티커, 까닭)])."""
     자산, 표 = _자산색인(), _cik표()
     if 대자 is None:
@@ -311,9 +323,9 @@ def 보충거르기(빠짐, 대상, 배수=10.0, 상한=40, 우선=(), 대형배
         d대 = _sub(대상) if 대상 else None
         대자 = 자산.get(int(d대["cik"])) if (d대 and d대.get("cik")) else None
     남, 뺀 = [], []
-    # 2026-10-24 W16 — frames 자산이 없는 외국 · 소형 신고인(유니버스 조사 물결 실측)이 외화개념을 곳당 1분씩 돌던 자리: 대상이 크면(자산이
+    # frames 자산이 없는 외국 · 소형 신고인이 외화개념을 곳당 1분씩 돌던 자리: 대상이 크면(자산이
     # frames 자산 분포 상위 — `대형배수` 배 넘게 큰 회사가 드물면) 규모를 모르는 후보는 경로 ② · ④ 가 아니면 「규모 미확인」 으로 뺀다(남긴 것은 후보표가 적는다)
-    # 2026-10-24 W17 — 순위 문턱(대상보다 1/대형배수 이상 큰 회사가 200곳 이하)만으로는 초대형 대상(META)에서도 은행 · 보험이 많아 「대형」 이 안 섰다 —
+    # 순위 문턱(대상보다 1/대형배수 이상 큰 회사가 200곳 이하)만으로는 초대형 대상(META)에서도 은행 · 보험이 많아 「대형」 이 안 섰다 —
     # 절대 문턱(자산 200억 달러 이상)도 함께 본다
     대형 = bool(대자 and 대형배수 and (대자 >= 2e10 or sum(1 for v in 자산.values() if v and v >= 대자 / 대형배수) <= 200))
     for t in 빠짐:
@@ -401,7 +413,7 @@ def 국내대상매출(종목, 기준):
 
 def 국내대상자산(종목, 기준):
     """국내 대상의 USD 자산 — 공용 C1 캐시 상장사 주요계정(가장 늦은 해) 자산총계(원) ÷ 기준일 USDKRW. 싼층 규모 거르기의 대상 자산
-    (2026-10-24 W17 — 국내 대상의 해외 경로 ⑤ 는 대상 자산을 못 세워 거르기가 안 걸리고 후보 28~60곳 전부에 보충을 돌렸다 · 기아 · LIG디펜스 조사).
+    (국내 대상의 해외 경로 ⑤ 는 대상 자산을 못 세워 거르기가 안 걸리고 후보 28~60곳 전부에 보충을 돌렸다 · 기아 · LIG디펜스 조사).
     → (값 또는 None, 글)."""
     뿌 = os.path.join(os.environ.get("DCF_공용캐시") or os.environ.get("DCF_SHARED_CACHE") or os.path.expanduser("~/.dcf캐시"), "C1")
     자산, 해 = None, None
@@ -475,7 +487,7 @@ def 후보표(a, 명단목록, 표본):
                 break
             후 = [(색.get((tag, cy), {}).get(cik), tag) for tag in 매출태그]
             후 = [(v, tag) for v, tag in 후 if v]
-            # 2026-10-24 W18 — 결산일이 기준일 뒤이거나 기준일 90일 안이면 그 연차 보고서는 기준일 뒤에 냈다(냈을 수 있다) — 한 해 앞 CY 로 간다
+            # 결산일이 기준일 뒤이거나 기준일 90일 안이면 그 연차 보고서는 기준일 뒤에 냈다(냈을 수 있다) — 한 해 앞 CY 로 간다
             # (frames 에는 제출일이 없다 · NBIS 조사 APLD 매출끝 2026-05-31 · 07 제출)
             if 후 and max(v[1] for v, _ in 후) > (dt.date.fromisoformat(기준) - dt.timedelta(days=90)).isoformat():
                 r.setdefault("기준일뒤회피", []).append("%s 결산 %s — 기준일 90일 안 · 뒤라 제출이 기준일 뒤일 수 있어 한 해 앞 CY" % (cy, max(v[1] for v, _ in 후)))
@@ -505,7 +517,7 @@ def 후보표(a, 명단목록, 표본):
                         r[키] = (c.get(키) or {}).get("val")
                     if c["매출"]["end"] < "%04d%s" % (int(기준[:4]) - 2, 기준[4:]):
                         r["경보"] = "concept 매출 끝일 %s 이 기준일보다 2년 넘게 이르다 — 묵은 값" % c["매출"]["end"]
-        # 2026-10-24 W18 — 외국 신고인(20-F · IFRS · 외화 태그)은 frames · cc_ 가 USD 만 봐서 「매출없음」 으로 남았다(유니버스 조사 결함 11 · 18 —
+        # 외국 신고인(20-F · IFRS · 외화 태그)은 frames · cc_ 가 USD 만 봐서 「매출없음」 으로 남았다(
         # 중국 IDC · SAP 류). 외화개념(`fx_<티커>.json` — sec_외화개념.py)을 읽고 환율 캐시(`환율_<기준일>.json` — peer_환율.py)로 USD 환산한다.
         # 환율이 없으면 지어내지 않고 「외화 매출 — 환산 못 함」 을 남긴다. 결산이 기준일 90일 안 · 뒤면 쓰지 않는다(제출일을 모른다)
         if r.get("매출") is None:
@@ -537,17 +549,17 @@ def 후보표(a, 명단목록, 표본):
         return r
 
     대상 = None
-    국내대상 = bool(a.대상 and (re.fullmatch(r"A?\d{6}", a.대상.strip(), re.I) or 국내대상_(a.대상)))   # 2026-10-24 W17 — 「009830.KS」 도(한화솔루션 조사)
+    국내대상 = bool(a.대상 and (re.fullmatch(r"A?\d{6}", a.대상.strip(), re.I) or 국내대상_(a.대상)))   # 「009830.KS」 도(한화솔루션 조사)
     if a.대상 and not 국내대상:
         대상 = 행만들기(a.대상.upper(), {})
     대상매출 = float(a.대상매출) if a.대상매출 else (대상 or {}).get("매출")
     대상매출출처 = "--대상매출" if a.대상매출 else "frames"
     if not a.대상매출 and 국내대상:
-        # 2026-10-24 W16 — 국내 대상(해외 경로 ⑤)의 USD 매출을 사람이 환율로 나눠 넣던 자리(유니버스 조사 물결 실측): 공용 C1 캐시의
-        # 상장사 주요계정 매출(원) ÷ 평가기준일 환율(peer_환율 — 하나은행 고시)로 스스로 세운다
+        # 국내 대상(해외 경로 ⑤)의 USD 매출을 사람이 환율로 나눠 넣던 자리: 공용 C1 캐시의
+        # 상장사 주요계정 매출(원) ÷ 평가기준일 환율(peer_환율. 한국은행 매매기준율)로 스스로 세운다
         대상매출, 대상매출출처 = 국내대상매출(국내대상_(a.대상) or a.대상.strip().upper().lstrip("A"), 기준)
     elif 대상 and not a.대상매출:
-        # 2026-10-24 W16 — frames 연도(달력 해)가 대상의 최신 연차와 어긋나면(유니버스 조사 물결 실측) concept 보충의
+        # frames 연도(달력 해)가 대상의 최신 연차와 어긋나면 concept 보충의
         # 기준일 앞 최신 연간 매출을 쓰고 둘 다 적는다
         cp = os.path.join(PEER, "cc_%s.json" % a.대상.upper())
         try:
@@ -644,7 +656,7 @@ def 사업발췌(명단, 기준일="9999-12-31"):
     for t in 명단:
         p = os.path.join(PEER, "item1_%s.json" % t)
         if os.path.exists(p):
-            # 2026-10-24 W18 — 제출일을 안 적은 옛 캐시 가운데 보고 기간 끝이 기준일 125일 안이면(기준일 뒤에 냈을 수 있다) 다시 고른다
+            # 제출일을 안 적은 옛 캐시 가운데 보고 기간 끝이 기준일 125일 안이면(기준일 뒤에 냈을 수 있다) 다시 고른다
             try:
                 옛 = json.load(io.open(p, encoding="utf-8"))
             except (OSError, ValueError):
@@ -668,14 +680,14 @@ def 사업발췌(명단, 기준일="9999-12-31"):
             r = requests.get("https://data.sec.gov/submissions/CIK%010d.json" % int(cik), headers=H, timeout=60)
             rec = r.json()["filings"]["recent"]
             연차 = [k for k, f in enumerate(rec["form"]) if f in ("10-K", "20-F", "40-F", "10-K/A", "20-F/A")]
-            # 기준일까지 **제출된** 최신 연차서류(2026-10-24 W18 — 보고 기간 끝만 보고 기준일 뒤에 낸 10-K 를 기준일 자료로 쓰던 결함 · NBIS 조사
+            # 기준일까지 **제출된** 최신 연차서류(보고 기간 끝만 보고 기준일 뒤에 낸 10-K 를 기준일 자료로 쓰던 결함 · NBIS 조사
             # IREN 2026-06-30 결산 · 08 제출, APLD 2026-05-31 결산 · 07 제출). 없으면 기준일 이전 보고기간의 것을 쓰되 `기준일뒤` 표지,
             # 그것도 없으면 가장 최근 것(비고에 적는다)
             안 = [k for k in 연차 if (rec["reportDate"][k] or "") <= 기준일 and (rec["filingDate"][k] or "") <= 기준일]
             앞 = [k for k in 연차 if (rec["reportDate"][k] or "") <= 기준일]
             후 = 안 or 앞 or 연차
             뒤후보 = [k for k in 앞 if (rec["filingDate"][k] or "") > 기준일]
-            # 정정본(10-K/A · 20-F/A)은 Item 1 이 없는 일이 흔하다(인텔 시범 — AMD 10-K/A 「제목 못 찾음」) — 같은 보고기간의 원본을 먼저, 정정본은 그다음(2026-10-24 W15)
+            # 정정본(10-K/A · 20-F/A)은 Item 1 이 없는 일이 흔하다(인텔 시범 — AMD 10-K/A 「제목 못 찾음」) — 같은 보고기간의 원본을 먼저, 정정본은 그다음
             원본먼저 = sorted(후[:4], key=lambda k: (rec["reportDate"][k] != rec["reportDate"][후[0]], rec["form"][k].endswith("/A")))
             발췌, i = None, 원본먼저[0]
             for i in 원본먼저[:2]:
@@ -711,11 +723,11 @@ def main():
     ap.add_argument("--기준일", "--평가기준일", dest="기준일", required=True, help="평가기준일 T(분석일 · 시장 쪽 — 종가 · 시가총액 · 주식수 · 베타 창 끝 · 환율 · 법령 시행일) YYYY-MM-DD")
     ap.add_argument("--재무기준일", default=None, help="재무 자료 기준일 F YYYY-MM-DD — 비싼 층의 peer_차입금 · peer_조립_us(→ peer_βU_us)에 넘긴다"
                                                    "(차입 · 현금 · 장부 값은 F 이하의 마지막 값). 비우면 평가기준일과 같다(날짜 둘)")
-    ap.add_argument("--지수", default="^GSPC", help="Yahoo 지수 티커 (저장 키는 _INX)")
+    ap.add_argument("--지수", default="^GSPC", help="지수 티커(^GSPC 는 공식 창구에서 SPY 로 대신 받는다. 저장 키는 _INX)")
     ap.add_argument("--대상", default=None, help="대상회사 티커")
     ap.add_argument("--대상주식수", default=None)
     ap.add_argument("--밴드생략", action="store_true",
-                    help="비싼: 해외 동종 경로 ⑤(대상이 다른 시장 — 국내 상장 · 대상은 Yahoo 티커, 예: 005930.KS) — 조립기에 넘긴다")
+                    help="비싼: 해외 동종 경로 ⑤(대상이 다른 시장. 국내 상장 · 대상은 시세 티커. 미국 밖 종목은 공식 창구가 없어 대상 주봉은 사람이 넣는다) 조립기에 넘긴다")
     ap.add_argument("--대상매출", default=None, help="후보표: frames 에 대상 매출이 없을 때만")
     ap.add_argument("--보충전부", action="store_true", help="싼층: frames 매출 없는 후보 전부에 concept · 외화개념(종전 동작)")
     ap.add_argument("--보충상한", type=int, default=40, help="싼층: 규모로 거른 뒤 보충할 상한(2026-10-24 W15)")
@@ -804,7 +816,7 @@ def main():
         if 빠짐:
             print("  concept 보충 %d곳 (frames 에 매출 없음): %s" % (len(빠짐), ",".join(빠짐)))
             r = 돌림("sec_concept.py", ["--tickers", ",".join(빠짐), "--기준일", a.기준일], False)
-            if r.returncode != 0:            # 2026-10-24 W17 — 보충 일부 실패는 사슬을 멈추지 않는다(제주반도체 조사) — 후보표가 그 회사를 「매출 없음」 으로 둔다
+            if r.returncode != 0:            # 보충 일부 실패는 사슬을 멈추지 않는다(제주반도체 조사) — 후보표가 그 회사를 「매출 없음」 으로 둔다
                 print("  경보: concept 보충이 rc %s 로 끝났다 — 받은 만큼으로 잇는다(cc_실패.json)" % r.returncode)
         외화 = [t for t in 빠짐 if t in 외국] or 외국
         if 외화:
@@ -827,7 +839,7 @@ def main():
             A.result(); B.result()
         # 표지 주식수 — shares 가 못 채운 곳 + 외국 신고인
         결손 = [t for t in 명단 if not os.path.exists(os.path.join(PEER, "shares_%s.json" % t))]
-        for t in 명단:                         # 2026-10-24 W17 — dei 가 1년 넘게 묵었거나 없는 회사(F 2011 · HMC 2020 · 다중 클래스)도 표지 큐로
+        for t in 명단:                         # dei 가 1년 넘게 묵었거나 없는 회사(F 2011 · HMC 2020 · 다중 클래스)도 표지 큐로
             sp = os.path.join(PEER, "shares_%s.json" % t)
             if t not in 결손 and os.path.exists(sp):
                 try:
@@ -870,7 +882,7 @@ def main():
         조립 = ["--기준일", 기준일8, "--지수", "_INX", "--표본", 표본, "--창년", str(a.창년)]
         원 = None if a.tickers else json.load(io.open(명단경로(a), encoding="utf-8"))
         핵심표본꼴 = isinstance(원, dict) and not 원.get("행")        # 조립기는 목록 · {"행"} 만 읽는다
-        # 2026-10-24 W17 — 문자열 목록(["FSLR", …])은 중간 단계를 지나 조립기에서 TypeError 로 죽었다(한화솔루션 조사) — dict 줄 목록이 아니면 늘 펴서 넘긴다
+        # 문자열 목록(["FSLR", …])은 중간 단계를 지나 조립기에서 TypeError 로 죽었다(한화솔루션 조사) — dict 줄 목록이 아니면 늘 펴서 넘긴다
         정상꼴 = (isinstance(원, list) and all(isinstance(x, dict) for x in 원)) or (isinstance(원, dict) and bool(원.get("행")))
         if 전용 or 핵심표본꼴 or (원 is not None and not 정상꼴):
             임시 = os.path.join(PEER, "_사슬명단_%s.json" % 표본)
@@ -894,7 +906,7 @@ def main():
         if a.세율:
             조립 += ["--세율", a.세율]
         if a.세율표:
-            # 2026-10-24 W17 — 이름 · 상대 경로를 명단과 같은 규칙으로 절대 경로로(LIG디펜스 조사 — 이름만 주면 하위 도구가 JSON 글로 읽다 멈췄다)
+            # 이름 · 상대 경로를 명단과 같은 규칙으로 절대 경로로(LIG디펜스 조사 — 이름만 주면 하위 도구가 JSON 글로 읽다 멈췄다)
             세 = a.세율표
             if not 세.lstrip().startswith("{"):
                 세p = 피경.명단경로(세, PEER, ROOT)
@@ -924,7 +936,7 @@ def main():
     if a.단계 in ("비싼", "전부"):
         비싼()
     if a.단계 in ("운영", "전부"):
-        # 2026-10-24 W16 — 운영 단계가 --tickers 를 무시하고 후보_전체.json 을 찾다 멈추던 결함(유니버스 조사 물결 실측)과
+        # 운영 단계가 --tickers 를 무시하고 후보_전체.json 을 찾다 멈추던 결함과
         # 핵심표본을 주면 컷 통과 전체 · 국내 회사까지 돌던 결함을 고친다: --tickers 는 그 명단 · 핵심표본은 운영 동종(운영동종전용 + 목적에 「운영」)만
         운명 = 명단경로(a) if not a.tickers else None
         if a.tickers:

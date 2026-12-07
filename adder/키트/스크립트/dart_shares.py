@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://opendart.fss.or.kr/api/stockTotqySttus.json"
-# 2026-10-25 FX4-P — DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
+# DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
 ROOT = os.environ.get("DCF_RUN_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHEDIR = os.path.join(ROOT, "_raw", "peers", "shares")
 PAUSE, THREADS = 0.6, 2
@@ -106,7 +106,7 @@ def 보통주행(j):
 def main():
     ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--codes", "--고유번호", dest="codes",
-                    help="DART 고유번호(8자리) 쉼표 목록 — 종목코드(6자리)를 주면 corpCode 캐시로 고유번호로 바꾼다(S10-20)")
+                    help="DART 고유번호(8자리) 쉼표 목록 — 종목코드(6자리)를 주면 corpCode 캐시로 고유번호로 바꾼다")
     ap.add_argument("--codes-file")
     ap.add_argument("--year", required=True)
     ap.add_argument("--reprt", default="11012")
@@ -119,7 +119,7 @@ def main():
         raw = [c.strip() for c in a.codes.split(",") if c.strip()]
     else:
         ap.error("--codes 또는 --codes-file")
-    # S10-20 — 종목코드(6자리)를 주면 고유번호(8자리)로 바꾼다. 그대로 두면 0 을 채운 엉뚱한 번호로 물어 status 013 의 빈 줄이 rc 0 으로 남았다
+    # 종목코드(6자리)를 주면 고유번호(8자리)로 바꾼다. 그대로 두면 0 을 채운 엉뚱한 번호로 물어 status 013 의 빈 줄이 rc 0 으로 남았다
     여섯 = [c for c in raw if len(c) == 6]
     if 여섯:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -183,7 +183,7 @@ def main():
     if 빈곳:
         print("보통주 행을 못 찾은 곳 %d — 조용히 빼지 말 것: %s"
               % (len(빈곳), ",".join(빈곳)), file=sys.stderr)
-        if len(빈곳) == len(결과):                 # S10-20 — 한 곳도 못 읽었으면 성공으로 끝내지 않는다
+        if len(빈곳) == len(결과):                 # 한 곳도 못 읽었으면 성공으로 끝내지 않는다
             sys.exit(1)
 
 

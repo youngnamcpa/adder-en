@@ -2,7 +2,7 @@
 """US-focused 100% English preflight check and SEC contact setup for ADDER (English Edition).
 
 Usage:
-    python -X utf8 scripts/preflight.py                         # Run all 10 US checks and print summary table
+    python -X utf8 scripts/preflight.py                         # Run all 11 US checks and print summary table
     python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL # Prompt privately for your SEC contact email and store it
     python -X utf8 scripts/preflight.py --setup                 # Interactive first-time setup
     python -X utf8 scripts/preflight.py --offline --no-excel    # Skip live network & Excel COM checks
@@ -24,7 +24,16 @@ if KO_SCRIPTS not in sys.path:
 
 import 준비점검 as pf  # noqa: E402
 
-CIRCLES = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥", 7: "⑦", 8: "⑧", 9: "⑨", 10: "⑩"}
+# the command a reader types: Windows installs `python`, macOS and Linux usually only `python3`
+PY = "python" if os.name == "nt" else "python3"
+
+
+def _py(text: str) -> str:
+    """Print the Python command the reader's system has (`python3` on macOS and Linux)."""
+    return text.replace("`python ", "`%s " % PY)
+
+
+CIRCLES = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥", 7: "⑦", 8: "⑧", 9: "⑨", 10: "⑩", 11: "⑪"}
 
 STATUS_WORD = {
     "통과": "ok",
@@ -39,18 +48,25 @@ def _en_excel_notes(check_excel: bool):
     ex = pf.엑셀있나(check_excel)
     py = pf._있나("win32com") and pf._있나("pythoncom")
     fo = pf._있나("formulas")
+    try:
+        import 리브레재계산 as lo  # noqa: PLC0415
+        lo_ok = lo.있나()
+    except Exception:  # noqa: BLE001
+        lo_ok = False
+    suffix = " (Excel app not checked)" if ex == "보지 않음" else ""
     if ex == "있음" and py:
         c3 = ("통과", "Excel + pywin32")
     elif fo:
-        suffix = " (Excel app not checked)" if ex == "보지 않음" else ""
         c3 = ("통과", "formulas package" + suffix)
+    elif lo_ok:
+        c3 = ("통과", "LibreOffice" + suffix)
     else:
-        c3 = ("선택없음", "neither Excel+pywin32 nor formulas installed — values written without recalculation")
+        c3 = ("선택없음", "no Excel + pywin32, formulas package or LibreOffice: workbook close and the engine cross-check cannot run")
 
     if ex == "있음":
         c4 = ("통과", "installed")
     elif ex == "Windows 아님":
-        c4 = ("건너뜀", "non-Windows OS (uses formulas package if installed)")
+        c4 = ("건너뜀", "non-Windows OS (recalculates with the formulas package or LibreOffice)")
     elif ex == "보지 않음":
         c4 = ("건너뜀", "not checked (--no-excel)")
     else:
@@ -132,7 +148,7 @@ def _en_permissions(work_dir: str = "."):
 
 def save_key_en(key_name: str, raw_val: str | None = None, work_dir: str = ".") -> int:
     if key_name != "SEC_CONTACT_EMAIL" and key_name not in pf.키이름.values():
-        print(f"Unsupported key name: {key_name}. Expected SEC_CONTACT_EMAIL.")
+        print(f"Unsupported key name: {key_name}. Expected SEC_CONTACT_EMAIL or ALPHAVANTAGE_API_KEY.")
         return 2
     num = {v: k for k, v in pf.키이름.items()}.get(key_name, 7)
     if raw_val is None:
@@ -152,13 +168,27 @@ def save_key_en(key_name: str, raw_val: str | None = None, work_dir: str = ".") 
         return 0
     ok, _ = pf.키꼴(num, val)
     if not ok:
-        print(f"Invalid format for {key_name} — please enter a valid email address (not saved).")
+        what = "a valid email address" if key_name == "SEC_CONTACT_EMAIL" else "a valid key"
+        print(f"Invalid format for {key_name}: please enter {what} (not saved).")
         return 2
     where = pf.저장(key_name, val)
     where_en = "Windows user environment variables" if "사용자 환경 변수" in str(where) else str(where)
     print(f"Saved {key_name} ({len(val)} chars) to {where_en}.")
     print("Next — Close and reopen your terminal and Claude Code so the new environment variable is loaded, then run `/preflight`.")
     return 0
+
+
+def _en_price_key(deferred):
+    """⑪ ALPHAVANTAGE_API_KEY (US daily prices for the valuation-date close and beta regression). Presence and shape only."""
+    r = pf.점검_선택키(19, deferred)
+    st = r["상태"]
+    if st == "통과":
+        return st, "stored (%d chars)" % len((os.environ.get(pf.키이름[19]) or "").strip())
+    if st == "보류":
+        return st, "missing, deferred for later"
+    if st == "미비":
+        return st, "stored but the format looks wrong"
+    return st, "missing; the valuation-date close and beta regression for US companies will not be built"
 
 
 def run_preflight(online: bool = True, check_excel: bool = True, out_json: str | None = None) -> int:
@@ -170,6 +200,9 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
     s1 = (p1["상태"], p1["말"])
     p2 = pf.점검_패키지()
     s2 = (p2["상태"], "" if p2["상태"] == "통과" else p2["말"].replace("없음:", "missing:").replace(" · ", ", "))
+    # requirements.txt also lists xlrd (Damodaran .xls files for the equity risk premium and industry betas)
+    if not pf._있나("xlrd"):
+        s2 = ("미비", (s2[1] + ", " if s2[1] else "missing: ") + "xlrd")
     s3, s4 = _en_excel_notes(check_excel)
     s5 = _en_sec_contact(deferred)
     s6 = _en_sec_conn(s5[0] == "통과", online)
@@ -177,10 +210,11 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
     s8 = _en_version(online)
     s9 = _en_write_access(".")
     s10 = _en_permissions(".")
+    s11 = _en_price_key(deferred)
 
     rows = [
         (1, "Python (>= 3.11)", True, s1[0], s1[1]),
-        (2, "requests, openpyxl", True, s2[0], s2[1]),
+        (2, "requests, openpyxl, xlrd", True, s2[0], s2[1]),
         (3, "Excel recalculation", False, s3[0], s3[1]),
         (4, "Excel desktop app", False, s4[0], s4[1]),
         (5, "SEC contact (email)", True, s5[0], s5[1]),
@@ -189,6 +223,7 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
         (8, "Kit version", False, s8[0], s8[1]),
         (9, "Write access", True, s9[0], s9[1]),
         (10, "Subagent permissions", False, s10[0], s10[1]),
+        (11, "Price key (Alpha Vantage)", False, s11[0], s11[1]),
     ]
 
     req_total = sum(1 for r in rows if r[2])
@@ -200,7 +235,7 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
     if s5[0] == "미비":
         print("First time? Store your SEC EDGAR contact email before running your first US valuation:")
         print("  · No API key or registration is needed — SEC EDGAR only asks for your email address in request headers.")
-        print("  · Run in your terminal: `python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL`")
+        print(_py("  · Run in your terminal: `python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL`"))
         print("  · Details: QUICKSTART_SEC.md in this folder.")
 
     for idx, name, is_req, st, note in rows:
@@ -228,10 +263,13 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
     if s10[0] == "선택없음":
         guidance.append("  ⑩ Advised: allow `python`, `WebSearch`, and `WebFetch` in Claude Code settings (`~/.claude/settings.json` under `permissions.allow`) so parallel research subagents do not stall on interactive prompts.")
 
+    if s11[0] in ("선택없음", "보류", "미비"):
+        guidance.append("  ⑪ Optional US daily prices (valuation-date close and beta regression): get a free key at alphavantage.co, then store it from your terminal:\n     `python -X utf8 scripts/preflight.py --save ALPHAVANTAGE_API_KEY`\n     The kit does not fall back to price sites that forbid automated access.")
+
     if guidance:
         print("Next:")
         for g in guidance:
-            print(g)
+            print(_py(g))
     else:
         print('Next: all set! Start with "Value NVIDIA for me" (or any US-listed stock).')
 

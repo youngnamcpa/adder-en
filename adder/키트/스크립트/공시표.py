@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""**공시표** — DART 공시 원문 XML(dart4.xsd)의 표를 **격자**로 읽는다(FX-A · R2, 2026-10-25).
+"""**공시표** — DART 공시 원문 XML(dart4.xsd)의 표를 **격자**로 읽는다.
 
 왜 — `dart_fetch.원문` 은 받은 XML 곁에 태그를 벗긴 txt 를 둔다. txt 에서는 ROWSPAN · COLSPAN 이 사라져 병합 행이 한 칸씩 밀린다
-(투자계획 표가 55조각 · 「5,208」 이 프로젝트 이름 · 토지 「-」 칸 때문에 상각이 한 열 밀려 CAPEX ÷ 상각 8.27 ↔ 4.36 — F 물결 결함 F5 · F17 · F22).
+(투자계획 표가 55조각 · 「5,208」 이 프로젝트 이름 · 토지 「-」 칸 때문에 상각이 한 열 밀려 CAPEX ÷ 상각 8.27 ↔ 4.36).
 XML 은 곁에 그대로 있다 — 이 모듈은 그 XML 을 읽어 표마다 칸의 자리를 지킨 격자를 낸다. 업종 · 회사와 무관한 원문 꼴의 규칙이다.
 
     import 공시표
@@ -40,19 +40,54 @@ def 글정리(s):
     return re.sub(r"\s+", " ", s.replace("　", " ").replace("\xa0", " ")).strip()
 
 
+_수몸re = re.compile(r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
+_쉼표소수re = re.compile(r"([0-9]{1,3}),([0-9]{1,2})")
+
+
+def _벗기기(c):
+    """칸 글을 (음수인가, 몸 글)로. 바깥 괄호 · 「△」 · 「-」 · 「▲」 를 벗긴다(▲ 는 음수 표지가 아니다). 「%」 는 뗀다."""
+    c = (c or "").strip().replace(" ", "").rstrip("%")
+    음 = False
+    for _ in range(3):
+        if len(c) >= 2 and c[0] == "(" and c[-1] == ")":
+            음, c = True, c[1:-1]
+        elif c[:1] in ("△", "-", "－"):
+            음, c = True, c[1:]
+        elif c[:1] == "▲":
+            c = c[1:]
+        else:
+            break
+    return 음, c
+
+
 def 수(c):
-    """칸 글 → 수. 괄호 · 「△」 · 「-」 앞 = 음수, 「-」 · 「－」 한 글자 = 0, 「%」 는 떼고 그대로(30.5% → 30.5). 수가 아니면 None."""
+    """칸 글을 수로. 괄호 · 「△」 · 「-」 앞 = 음수, 「-」 · 「－」 한 글자 = 0, 「%」 는 떼고 그대로(30.5% 는 30.5). 수가 아니면 None.
+
+    옛 정규식은 두 가지를 틀렸다. 첫째, 안쪽 선택 괄호가 닫는 괄호를 먹어 「(3,122)」 를 3122(양수)로 읽었다.
+    둘째, 쉼표 뒤 자릿수를 보지 않아 원문 오타 「90,95%」(90.95%)를 9095 로 읽었다. 이제 바깥 괄호를 먼저 벗기고, 쉼표는 세 자리 묶음만
+    받는다. 세 자리 묶음이 아닌 쉼표는 수가 아니다(None). 쉼표를 소수점으로 쓴 오타 후보는 `쉼표소수` 가 따로 짚는다."""
     if c is None:
         return None
-    c = c.strip().replace(" ", "")
-    if c in ("-", "－", "—", "–"):
+    c0 = c.strip().replace(" ", "")
+    if c0 in ("-", "－", "\u2014", "\u2013"):
         return 0.0
-    c = c.rstrip("%")
-    m = re.fullmatch(r"(\()?([△▲\-－])?\(?([0-9][0-9,]*(?:\.[0-9]+)?)\)?(\))?", c)
+    음, 몸 = _벗기기(c0)
+    if not _수몸re.fullmatch(몸):
+        return None
+    v = float(몸.replace(",", ""))
+    return -v if 음 else v
+
+
+def 쉼표소수(c):
+    """쉼표를 소수점으로 쓴 오타 후보(「90,95%」 · 「65,66」)을 소수로 읽은 값(90.95). 그런 꼴이 아니면 None.
+    값을 정하지 않는다. 부르는 쪽이 범위(가동률 0~100% 같은)를 보고 쓸지 정하고, 썼으면 경보를 단다."""
+    if c is None:
+        return None
+    음, 몸 = _벗기기(c)
+    m = _쉼표소수re.fullmatch(몸)
     if not m:
         return None
-    v = float(m.group(3).replace(",", ""))
-    음 = bool(m.group(1) and m.group(4)) or (m.group(2) in ("△", "-", "－"))
+    v = float("%s.%s" % (m.group(1), m.group(2)))
     return -v if 음 else v
 
 
@@ -176,7 +211,16 @@ def 읽기(경로):
         return _캐시[경로]
     if not os.path.exists(경로):
         return None
-    t = io.open(경로, encoding="utf-8", errors="ignore").read()
+    원 = io.open(경로, "rb").read()
+    try:
+        t = 원.decode("utf-8")
+    except UnicodeDecodeError:
+        # 2022년 이전 DART 원문 XML 가운데 머리는 utf-8 이라 적고 몸은 EUC-KR(cp949)인 것이 있다(아세아시멘트 사업2021).
+        # utf-8 로 억지로 읽으면 한글이 깨져 표 제목 · 머리를 못 읽고, 그 해 가동률 · 능력 · 판가 표가 통째로 빠진다
+        try:
+            t = 원.decode("cp949")
+        except UnicodeDecodeError:
+            t = 원.decode("utf-8", errors="ignore")
     문 = {"경로": 경로, "형식판": None, "문서이름": None, "기간": None, "표": [], "글": []}
     m = re.search(r"<FORMULA-VERSION[^>]*>([^<]*)<", t)
     문["형식판"] = m.group(1).strip() if m else None
@@ -334,11 +378,52 @@ def 읽기(경로):
                 if u:
                     break
         x["단위"] = u
+        섞 = 단위섞임(x)                             # 동인원천이 읽는 이 표에도 열마다 단위를 싣는다(공시표뽑기와 같은 규칙)
+        if 섞:
+            x["열단위"] = 섞[2]
+            x["단위섞임"] = ("단위 줄이 물량(%s)과 금액(%s) 두 단위다. 표 `단위`(%s)는 한 단위만 잡았다. 열마다 `열단위` 를 본다. "
+                           "물량 열 값을 금액(금액 Q)으로 쓰지 않는다" % (섞[0], 섞[1], u or "-"))
         표들.append(x)
         앞 = []
     문["표"] = 표들
     _캐시[경로] = 문
     return 문
+
+
+# 생산실적 · 생산능력 표의 단위 줄이 「(단위 : 천PCS/백만원)」 처럼 물량과 돈 두 단위를 적으면 표 단위는 돈(백만원)만 잡는다.
+# 그러면 물량 열(「제39기 연간 PCS」)이 백만원 금액으로 읽힌다. 단위 줄의 두 단위를 열 이름으로 나눠 `열단위` 에 싣는다. 종전에는 이 규칙이
+# 공시표뽑기 출력에만 있어 이 모듈의 표를 읽는 동인원천이 옛 단위를 돌려줬다. 규칙을 여기로 옮기고 공시표뽑기는 이것을 부른다.
+# 원문 꼴의 규칙이고 판단값이 아니다. `단위` 값은 그대로 두고(읽는 쪽이 그대로 쓰므로) `단위섞임` 표지를 단다
+_섞임돈re = r"(?:천원|백만원|원|\$|US\$|USD|달러|EUR|€|JPY|엔|CNY|위안)"
+_수량단위re = re.compile(r"(?:천|백만|만)?\s*(PCS|pcs|EA|ea|SET|set|개|대|톤|TON|M\s*/\s*T|MT|kg|KG|㎥|장|벌|켤레|족|본|㎘|kL|bbl|BBL|배럴)")
+_수량열re = re.compile(r"PCS|EA|SET|수\s*량|물\s*량|생산량|판매량|출하량|톤|TON|M\s*/\s*T", re.I)
+_금액열re = re.compile(r"금\s*액|매출액|생산액|판매액|원\)?$")
+
+
+def 단위섞임(표):
+    """단위 줄이 물량과 돈 두 단위(「천PCS/백만원」)면 (물량단위, 돈단위, 열마다 단위 목록). 아니면 None."""
+    for x in reversed(표.get("앞글") or []):
+        m = re.search(r"단위\s*[:：]?\s*([^)）]*)", x or "")
+        if not m:
+            continue
+        조각 = [y.strip() for y in re.split(r"[/,，]", m.group(1)) if y.strip()]
+        돈 = [y for y in 조각 if re.fullmatch(_섞임돈re, y)]
+        량 = [y for y in 조각 if _수량단위re.fullmatch(y)]
+        if len(돈) != 1 or len(량) != 1:
+            return None
+        열 = []
+        for j, 이름 in enumerate(표.get("열이름") or []):
+            이름 = 이름 or ""
+            if _수량열re.search(이름):
+                열.append(량[0])
+            elif _금액열re.search(이름.strip()):
+                열.append(돈[0])
+            else:
+                열.append(None)
+        if 량[0] not in 열:
+            return None
+        return 량[0], 돈[0], 열
+    return None
 
 
 def 비우기():

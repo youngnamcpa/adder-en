@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""**도구 상태 점검** — 키트 문서에 적힌 「도구 상태 문장」이 코드와 맞는가(2026-10-16, S1 리뷰 S1-15).
+"""**도구 상태 점검** — 키트 문서에 적힌 「도구 상태 문장」이 코드와 맞는가(2026-10-16).
 
     python 스크립트/도구상태점검.py            # 걸린 곳 목록 · rc 1(걸림) / 0
     python 스크립트/도구상태점검.py --전부      # 걸린 곳과 함께 본 문서 수
 
-왜 있나 — 문서가 코드보다 늦으면 갈래가 **있는 도구를 두고 손으로 조립한다.** 실측(S1 리뷰): 「운영 지표 집계 도구가 아직 없다」
+왜 있나 — 문서가 코드보다 늦으면 갈래가 **있는 도구를 두고 손으로 조립한다.** 실측: 「운영 지표 집계 도구가 아직 없다」
 (`peer_운영지표.py` 가 있었다) · 「`sec_주봉.py` 기본 창이 3년 고정」(코드는 5년) · 「국내 `peer_조립.py` 에는 아직 현금보정이 없다」(있었다) ·
 「검증기가 아직 원가 범주를 모른다」(알았다) · 「`sec_fetch.py` 의 앵커 루프」(없다 — `sec_앵커.py`). `키이름점검.py` 와 같은 자리의 점검이다.
 
@@ -89,6 +89,20 @@ def 버전맞물림(뿌리=ROOT):
         if os.path.exists(pv_up):
             pv = pv_up
     vv = os.path.join(뿌리, "버전.json")
+    kv = os.path.join(뿌리, "키트펴기.json")
+    if os.path.exists(kv):
+        # 1.1.22 — 키트펴기로 편(또는 --갱신 한) 작업 폴더는 매니페스트를 싣지 않는다(`키트펴기.뺄폴더` 의 .claude-plugin). 그 폴더에 남은
+        #   plugin.json 은 예전에 폴더째 복사한 옛 판의 찌꺼기라 판을 말하지 않는다(회차 실측 — 1.0.0 이 남아 ㊽ 이 닫을 길 없이 섰다).
+        #   대신 키트펴기가 적은 판과 `버전.json` 을 맞댄다
+        try:
+            k = json.load(io.open(kv, encoding="utf-8")).get("판")
+            v = json.load(io.open(vv, encoding="utf-8")).get("ADDER") if os.path.exists(vv) else None
+        except (OSError, ValueError) as e:
+            return [{"파일": "키트펴기.json", "줄": 0, "도구": "-", "종류": "③", "말": "키트펴기 · 버전 파일을 읽지 못했다(%s)" % type(e).__name__, "글": ""}]
+        if k != v:
+            return [{"파일": "키트펴기.json", "줄": 0, "도구": "-", "종류": "③",
+                     "말": "키트펴기 판 %s ≠ 버전.json ADDER %s — `키트펴기.py --갱신` 으로 다시 편다" % (k, v), "글": ""}]
+        return []
     if not os.path.exists(pv) or not os.path.exists(vv):
         return []
     try:

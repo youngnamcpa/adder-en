@@ -28,7 +28,8 @@
     dart_제출이력.json        dart_fetch 의 list.json 응답(정기공시). 없거나 모자라면 --받기 로 list.json 을 다시 받는다
     dart_기업개황.json        결산월(acc_mt) — 없으면 12월
     **/{접수번호}.txt         원문 텍스트(dart_fetch `원문` 이 `_raw/{딱지}/` 에 남긴 꼴). 없으면 --받기 로 `_raw/표현실현/` 에 받는다
-    fx_USDKRW_일별.csv        원달러 일별 종가 캐시(일자,종가) — 네이버 환율 창구(하나은행 고시). 없으면 --환율받기
+    fx_USDKRW_일별.csv        원달러 일별 캐시(일자,종가). --환율받기 는 한국은행 경제통계 731Y001 일별 매매기준율(`시세창구.환율일별`, 키 ECOS_API_KEY)에서
+                              받는다(종전 네이버 창구는 robots 가 자동 접근을 금지해 쓰지 않는다). 키가 없으면 받지 않고 멈춘다
 표현추출.json 꼴(형식 「표현추출 1」)
     {"형식": "표현추출 1", "회사": "…", "결산월": 12, "절": "가격변동추이", "단가통화": "USD" | "원" | null,
      "품목": ["A", {"이름": "B", "표": "표에 적힌 이름"}, "기타"],   ← 품목별 수익 표의 줄 순서 그대로 · 기타까지(합계 검산)
@@ -47,6 +48,8 @@
                가이던스 밖 · 인용 밖 크기 표현
 종료 코드 — 0 통과 · 1 발견(인용이 원문에 없거나 원문이 없어 버린 행, 사전에 없는 표현) · 2 입력오류(추출 파일 없음 · 꼴 깨짐)
 회사 · 업종 · 품목 이름은 이 도구에 한 글자도 없다 — 품목은 표현추출.json 의 「품목」 으로만 받는다.
+표현 추출이 없는 회사(가격과 물량을 말로 설명하지 않는 회사)는 이 도구가 돌지 않는다. 그때 계절추세, 상태공간이 쓸 분기 매출은
+`분기매출.py` 가 같은 원문에서 품목 이름 없이 뽑아 `_raw/분기매출.json` 에 둔다(보고서 고르기, 원문 찾기, 분기 규약은 이 파일의 함수를 쓴다).
 """
 from __future__ import annotations
 
@@ -195,7 +198,7 @@ def 원문경로(접수, 뿌리들):
 
 
 def 원문받기(접수, 딱지="표현실현"):
-    """dart_fetch.원문 으로 받는다(뷰어 우회 포함). 본체에서는 멈춘다."""
+    """dart_fetch.원문 으로 받는다(OpenDART 만. DART 뷰어 우회는 2026-12-05 에 끊었다). 본체에서는 멈춘다."""
     import dart_fetch                                        # noqa: PLC0415
     import 본체가드                                          # noqa: PLC0415
     본체가드.본체면멈춘다(dart_fetch.ROOT)
@@ -390,27 +393,22 @@ def 환율읽기(경로):
 
 
 def 환율받기(경로, 시작):
-    """네이버 환율 창구(하나은행 고시) — pageSize 20 이 상한(100 은 400). 시작일까지 거슬러 받아 캐시에 합친다."""
-    H = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    """원달러 일별 매매기준율을 한국은행 경제통계(731Y001 · `시세창구.환율일별`)에서 시작일부터 오늘까지 받아 캐시에 합친다.
+    종전 네이버 환율 창구(`api.stock.naver.com`)는 robots.txt 가 자동 접근을 금지해 B2 가 이 옵션을 쓰지 못했다.
+    키(ECOS_API_KEY)가 없거나 창구가 응답하지 않으면 받지 않고 그 까닭을 찍는다(금지된 창구로 돌아가지 않는다). 키는 `준비점검.py --설치` ⑯."""
     있 = 환율읽기(경로)
-    page = 1
-    while True:
-        u = "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW/prices?page=%d&pageSize=20" % page
-        j = None
-        for i in range(4):
-            try:
-                j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=30).read().decode("utf-8"))
-                break
-            except Exception:                                # noqa: BLE001
-                time.sleep(1.5 * (i + 1))
-        if not j:
-            break
-        for x in j:
-            있[x["localTradedAt"]] = float(str(x["closePrice"]).replace(",", ""))
-        if j[-1]["localTradedAt"] < 시작:
-            break
-        page += 1
-        time.sleep(0.2)
+    try:
+        import 시세창구 as _창                                    # noqa: PLC0415
+        rows = _창.환율일별("USD", 시작.replace("-", ""), datetime.date.today().strftime("%Y%m%d"))
+    except Exception as e:                                       # noqa: BLE001
+        이름 = type(e).__name__
+        print("※ 원달러 일별을 받지 못했다(%s%s). 한국은행 경제통계 키 ECOS_API_KEY 를 `python 스크립트/준비점검.py --설치` 로 넣고 다시 돌린다. "
+              "환율 몫 칸은 비운다" % (이름, (": " + str(e)) if 이름 == "받기실패" else ""))
+        return 있
+    for d, v in rows:
+        d = str(d)
+        있["%s-%s-%s" % (d[:4], d[4:6], d[6:8])] = float(v)
+    print("원달러 일별 %d일 받음(한국은행 731Y001 매매기준율, %s부터)" % (len(rows), 시작))
     with io.open(경로, "w", encoding="utf-8") as f:
         f.write("일자,종가\n" + "".join("%s,%s\n" % (k, v) for k, v in sorted(있.items())))
     return 있
@@ -498,7 +496,8 @@ def 실행(뿌리, 추출경로=None, 절=None, 품목인자=None, 단가통화=
     raw = os.path.join(뿌리, "_raw")
     추출경로 = 추출경로 or os.path.join(raw, "표현추출.json")
     if not os.path.exists(추출경로):
-        raise FileNotFoundError("표현추출.json 이 없습니다: %s" % 추출경로)
+        raise FileNotFoundError("표현추출.json 이 없습니다: %s (표현 대조를 건너뛴다. 어긋난 것이 아니라 재료가 없는 것이다. "
+                                "분기 매출만 필요하면 `python 스크립트/분기매출.py 가정.json` 이 표현 추출 없이 원문에서 뽑는다)" % 추출경로)
     추출 = json.load(io.open(추출경로, encoding="utf-8"))
     if not isinstance(추출.get("행"), list):
         raise ValueError("표현추출.json 에 「행」 목록이 없습니다")

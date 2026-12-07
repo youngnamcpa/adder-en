@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """sec_부문 — 정기 공시(10-K · 10-Q · 20-F · 40-F · XBRL 있는 6-K)의 XBRL 인스턴스에서 **부문(사업부) 축 차원 사실**을 읽어
-`_raw/부문매출.json`(「부문매출/1」)으로 낸다 (2026-10-25 Y3-2 C · 계약 `연구/재무이력없음_20261025/07_Y3-2계약.md` 0절 7).
+`_raw/부문매출.json`(「부문매출/1」)으로 낸다.
 
 왜 만들었나
   SEC companyfacts 는 비차원 사실만 싣는다 — 부문 매출 · 부문 영업이익은 부문 축(멤버)이 붙은 맥락이라 어느 도구에도 오지 않았다.
@@ -35,7 +35,16 @@
     python 스크립트/sec_부문.py --cik 0000000000 --접수번호 0000000000-26-000000 [--접수번호 …]
     python 스크립트/sec_부문.py --인스턴스 a.xml [--라벨 a_lab.xml] --접수번호 … --양식 10-Q --접수일 2026-08-04   # 받아 둔 파일(네트워크 0)
     python 스크립트/sec_부문.py … --보태기                          # 있던 부문매출.json 의 다른 공시 사실을 남기고 더한다
-종료 코드 — 0 통과(부문 사실을 읽었고 매출 검산 어긋남 없음) / 1 발견(부문 사실 없음 · 매출 검산 어긋남 · 받지 못한 공시) / 2 입력오류.
+    (--접수번호 · --인스턴스 로 고르면 있던 파일에 다른 공시가 있을 때 보태기가 기본이다. 새로 쓰려면 --덮어쓰기)
+  · 보고부문 구조 대조(2026-12-05): 가장 늦은 연차 보고서와 그 뒤 가장 늦은 분기 보고서의 보고부문 멤버 집합이 다르면(부문 재편) `구조변경` 에
+    두 층(멤버 · 덮는 기간)을 적고 경보를 낸다. 어느 층을 쓸지는 사람이 고른다(값은 고치지 않는다).
+  · 멤버 이름 변경(TXN): 이름만 바뀐 같은 부문(AnalogMember 와 AnalogSegmentMember)은 `이음` 에 적고
+    구조 대조에서 같은 부문으로 견준다. 값표에서는 이은 멤버마다 모든 기간이 보이게 서로 채운다(빌린 칸에 「이은멤버」). 조건은 `이음찾기`,
+    판단값(멤버 이름 꼬리 · 허용)은 `sec_원천문턱.json`.
+  · 손익 매출 하위 줄(COST 회원비): 제품 · 서비스 축 멤버 또는 비차원 매출 줄 가운데 합이 총매출과 맞는 가장 작은
+    묶음을 멤버 종류 「제품축」 · 「손익줄」 로 값표에 싣고 `매출줄` 에 요약한다. 부문 검산 · 구조 대조 밖이다(`매출줄찾기`).
+    이름만 바뀐 매출줄 멤버(MCD 직영 매출)는 공시마다 나머지 줄이 같고 걸친 기간 덧셈이 맞으면 `이음` 에 함께 적는다(`매출줄이음찾기`).
+종료 코드: 0 통과(부문 사실을 읽었고 매출 검산 어긋남 없음) / 1 발견(부문 사실 없음 · 매출 검산 어긋남 · 받지 못한 공시 · 보고부문 구조 변경) / 2 입력오류.
 """
 from __future__ import annotations
 
@@ -73,6 +82,8 @@ _XL = "http://www.w3.org/1999/xlink"
 
 부문축꼴 = re.compile(r"^(?:StatementBusiness|Reportable|Operating|Business)?SegmentsAxis$")
 통합축꼴 = re.compile(r"^(?:Segment)?ConsolidationItemsAxis$")
+# 하위부문 축(srt:SubsegmentsAxis): 한 부문 멤버 아래의 운영부문(실측 NKE: NIKE Brand 아래 지역 넷이 보고부문이다)
+하위축꼴 = re.compile(r"^SubsegmentsAxis$")
 영업부문멤버꼴 = re.compile(r"^OperatingSegmentsMember$")
 합계멤버꼴 = re.compile(r"^(?:ReportableSegments|OperatingSegments|TotalReportableSegments|SegmentsTotal)(?:Aggregation)?Member$")
 # 「Corporate」 는 멤버 이름 전체가 전사 · 기타 꼴일 때만(「CorporateAndInvestmentBank」 같은 보고부문 이름을 조정으로 읽지 않는다)
@@ -91,6 +102,26 @@ _XL = "http://www.w3.org/1999/xlink"
 # 회사 확장 손익 개념(부문 손익 측정치를 확장 태그로 내는 회사 — ASU 2023-07 뒤 흔하다)의 이름 꼴. 매출 · 비용 · 자산 이름은 뺀다
 확장손익꼴 = re.compile(r"(?i)(Operating(Income|Profit)|Segment(Operating)?(Profit|Income|Earnings|Contribution)|Adjusted.*(EBITDA|OperatingIncome)|EBITDA)")
 확장제외꼴 = re.compile(r"(?i)(Revenue|Sales|Expense|Cost|Asset|Liabilit|Margin|Percent|Ratio)")
+
+# 판단값은 `sec_원천문턱.json` 에 둔다({값, 뜻, 근거}). 파일이나 칸이 없으면 아래 기본값으로 돈다
+_기본문턱 = {"부문멤버꼬리": ["Member", "ReportableSegment", "OperatingSegment", "Segments", "Segment"], "부문이음허용": [1],
+          "매출줄꼴": ["(?i)(Revenue|Sales|Fees)"],
+          "매출줄제외꼴": ["(?i)(Cost|Expense|Deferred|Receivable|Payable|Tax|Reduction|Return|Allowance|Unbilled|Percent|Ratio|Margin|Liabilit|Asset|PerShare|Remaining|Backlog|Obligation)"],
+          "매출줄최대": [16, 4]}
+
+
+def _문턱(키):
+    try:
+        v = json.load(io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sec_원천문턱.json"), encoding="utf-8"))[키]["값"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return _기본문턱[키]
+    if 키 in ("부문멤버꼬리", "매출줄꼴", "매출줄제외꼴") and isinstance(v, list) and all(isinstance(x, str) and x for x in v):
+        return v
+    if 키 == "매출줄최대" and isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) and not isinstance(x, bool) and x >= 2 for x in v):
+        return v
+    if 키 == "부문이음허용" and isinstance(v, list) and len(v) == 1 and isinstance(v[0], (int, float)) and v[0] >= 0:
+        return v
+    return _기본문턱[키]
 
 
 # ══════════════════════════════════════════════════════════ 기간 id
@@ -285,6 +316,50 @@ def _통합축인가(축):
     return ns in 표준 and bool(통합축꼴.match(이름))
 
 
+def _하위축인가(축):
+    ns, 이름 = (축.split(":", 1) + [""])[:2] if ":" in 축 else ("", 축)
+    return ns in 표준 and bool(하위축꼴.match(이름))
+
+
+def 하위부문꼴(차원):
+    """부문 축 하나 + 하위부문 축 하나(+ 통합 항목 축의 영업부문 멤버)을 받아 (부문축, 부모 멤버, 하위축, 하위 멤버) | None.
+    다른 축(제품 · 지역 분해 · 판매 경로)이 더 붙으면 None(하위부문 안의 분해다)."""
+    부 = [(a, m) for a, m in 차원.items() if _부문축인가(a)]
+    하 = [(a, m) for a, m in 차원.items() if _하위축인가(a)]
+    통 = [(a, m) for a, m in 차원.items() if _통합축인가(a)]
+    남 = [a for a in 차원 if not (_부문축인가(a) or _하위축인가(a) or _통합축인가(a))]
+    if len(부) == 1 and len(하) == 1 and not 남 and (not 통 or (len(통) == 1 and 영업부문멤버꼴.match(_이름(통[0][1])))):
+        return 부[0][0], 부[0][1], 하[0][0], 하[0][1]
+    return None
+
+
+def 부모조정꼴(차원):
+    """부문 축 하나 + 통합 항목 축의 조정 멤버(영업부문 아닌 것) 하나뿐이면 (부모 멤버, 조정 멤버) | None.
+    한 부문 멤버의 합계 안에 든 조정(실측 NKE: NIKE Brand 안의 Global Brand Divisions 가 MaterialReconcilingItems 로 붙는다)."""
+    부 = [(a, m) for a, m in 차원.items() if _부문축인가(a)]
+    통 = [(a, m) for a, m in 차원.items() if _통합축인가(a)]
+    if len(부) == 1 and len(통) == 1 and len(차원) == 2 and not 영업부문멤버꼴.match(_이름(통[0][1])):
+        return 부[0][1], 통[0][1]
+    return None
+
+
+def 하위층(부문사실, 하위사실):
+    """부문 층 사실에서 하위부문이 둘 이상 있는 보고부문 멤버를 그 하위부문 사실로 푼 목록. 낸다: (사실[], 푼 부모 멤버들).
+    같은 (개념 · 부모 · 기간 · 단위)의 하위 사실이 있는 칸만 푼다. 하위가 없는 부문(실측 NKE Converse)은 그대로 둔다."""
+    자 = {}
+    for x in 하위사실:
+        자.setdefault((x["개념"], x["부모"], x["시작"], x["끝"], x["단위"]), {}).setdefault(x["멤버"], x)
+    낸, 푼 = [], set()
+    for x in 부문사실:
+        ch = 자.get((x["개념"], x["멤버"], x["시작"], x["끝"], x["단위"]))
+        if ch and len(ch) >= 2 and 멤버종류(x["멤버"]) == "보고부문":
+            낸 += [ch[m] for m in sorted(ch)]
+            푼.add(x["멤버"])
+        else:
+            낸.append(x)
+    return 낸, 푼
+
+
 def 멤버종류(멤버):
     이름 = _이름(멤버)
     if 합계멤버꼴.match(이름) and 멤버.split(":", 1)[0] in 표준:
@@ -325,12 +400,81 @@ def _돈단위(단위):
     return bool(단위) and "/" not in 단위 and 단위.lower() not in ("shares", "pure")
 
 
+def _제품축인가(축):
+    ns, 이름 = (축.split(":", 1) + [""])[:2] if ":" in 축 else ("", 축)
+    return ns in 표준 and 이름 == "ProductOrServiceAxis"
+
+
+def _가장작은합(값들, 총, 허용, 최대):
+    """{이름: 값} 가운데 합이 총과 허용 안에서 맞는 가장 작은 묶음(둘 이상). 같은 크기의 묶음이 둘 이상이면 None(가를 수 없다)."""
+    import itertools                                   # noqa: PLC0415
+    이름들 = sorted(값들)
+    for n in range(2, min(최대, len(이름들)) + 1):
+        맞 = [c for c in itertools.combinations(이름들, n) if abs(sum(값들[k] for k in c) - 총) <= 허용]
+        if len(맞) == 1:
+            return list(맞[0])
+        if 맞:
+            return None
+    return None
+
+
+def 매출줄찾기(제품사실, 비차원사실, 비차원소수, 연말):
+    """손익의 매출 하위 줄(COST 회원비). 부문 축과 다른 길로 매출을 가르는 줄을 꼴로 찾는다. 회사 이름은 쓰지 않는다.
+      ① 제품 · 서비스 축(srt:ProductOrServiceAxis) 하나만 붙은 매출 후보 개념의 멤버 가운데 합이 같은 개념의 비차원 총액과 맞는 가장 작은 묶음
+         (COST: ProductMember + MembershipMember = 총매출. 식품 · 비식품 넷은 ProductMember 의 내역이라 뽑히지 않는다)
+      ② ① 이 없는 기간이면 비차원 개념 가운데 이름이 매출줄꼴에 맞고 매출줄제외꼴에 안 맞는 것의 합이 총매출(매출후보 차례 첫 비차원)과 맞는 가장 작은 묶음
+         (회사 확장 태그 MembershipFees + 순매출 = 총매출 꼴)
+    묶음이 하나로 안 갈리면 그 기간은 버린다. 낸다: [사실]. 멤버 종류 「제품축」(①) · 「손익줄」(②, 멤버 = 개념 QName)."""
+    최멤, 최묶 = _문턱("매출줄최대")
+    포함 = [re.compile(p) for p in _문턱("매출줄꼴")]
+    제외 = [re.compile(p) for p in _문턱("매출줄제외꼴")]
+    낸, 덮은 = [], set()
+    묶 = {}
+    for x in 제품사실:
+        묶.setdefault((x["개념"], x["시작"], x["끝"], x["단위"]), {})[x["멤버"]] = x
+    for (개념, s, e, 단위), ms in sorted(묶.items()):
+        총 = 비차원사실.get((개념, s, e, 단위))
+        if 총 is None or len(ms) < 2 or len(ms) > 최멤:
+            continue
+        소수 = [m.get("decimals") for m in ms.values() if isinstance(m.get("decimals"), int)]
+        허용 = float(10 ** (-min(소수))) if 소수 else 1.0
+        고른 = _가장작은합({m: x["값"] for m, x in ms.items()}, 총, 허용, 최묶)
+        if not 고른:
+            continue
+        for m in 고른:
+            낸.append(dict(ms[m], 축="srt:ProductOrServiceAxis", 줄종류="제품축", 총=총))
+        덮은.add((s, e, 단위))
+    # ② 비차원 하위 줄
+    기간총 = {}
+    for (개념, s, e, 단위), v in 비차원사실.items():
+        이름 = _이름(개념)
+        if 개념.split(":", 1)[0] in 표준 and 이름 in 매출후보 and (s, e, 단위) not in 덮은:
+            앞 = 기간총.get((s, e, 단위))
+            if 앞 is None or 매출후보.index(이름) < 매출후보.index(_이름(앞[0])):
+                기간총[(s, e, 단위)] = (개념, v)
+    for (s, e, 단위), (총개념, 총) in sorted(기간총.items()):
+        후 = {개념: v for (개념, s2, e2, u2), v in 비차원사실.items() if (s2, e2, u2) == (s, e, 단위) and 개념 != 총개념
+             and any(p.search(_이름(개념)) for p in 포함) and not any(p.search(_이름(개념)) for p in 제외) and v}
+        if len(후) < 2 or len(후) > 최멤:
+            continue
+        소수 = [d for d in (비차원소수.get((c, s, e, 단위)) for c in list(후) + [총개념]) if isinstance(d, int)]
+        고른 = _가장작은합(후, 총, float(10 ** (-min(소수))) if 소수 else 1.0, 최묶)
+        if not 고른:
+            continue
+        기 = 기간정보(s, e, 연말)
+        for c in 고른:
+            낸.append({"개념": 총개념, "줄개념": c, "표준": c.split(":", 1)[0] in 표준, "단위": 단위, "값": 후[c], "decimals": None,
+                      "시작": s, "끝": e, "기간": 기, "축": "(손익 비차원 줄)", "멤버": c, "줄종류": "손익줄", "총": 총})
+    return 낸
+
+
 def 한공시(파싱결과, 서류, 연말, 라벨=None):
     """한 공시의 파싱 결과 → {사실[], 검산[], 개념고름{}, 멤버{}, 축{}, 걸러냄{}, 경보[]}."""
     라벨 = 라벨 or {}
     맥 = 파싱결과["맥락"]
-    축수, 걸러냄, 경보, 확장축 = {}, {"부문안분해": 0, "형식차원": 0, "시점": 0, "돈 아닌 단위": 0}, [], {}
-    부문사실, 합사실, 조정사실, 비차원 = [], [], [], {}
+    축수, 걸러냄, 경보, 확장축 = {}, {"부문안분해": 0, "하위부문": 0, "부모조정": 0, "형식차원": 0, "시점": 0, "돈 아닌 단위": 0}, [], {}
+    부문사실, 합사실, 조정사실, 비차원, 하위사실, 부모조정사실 = [], [], [], {}, [], []
+    제품사실, 비차원소수 = [], {}
     for x in 파싱결과["사실"]:
         c = 맥.get(x["맥락"])
         if not c:
@@ -340,6 +484,10 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
                 확장축[a] = 확장축.get(a, 0) + 1
         꼴, 축, 멤버 = 맥락꼴(c["차원"])
         if 꼴 == "무관":
+            # 제품 · 서비스 축 하나만 붙은 매출 후보 개념: 매출줄찾기 의 재료. 부문 사실 · 검산과 섞지 않는다
+            if (len(c["차원"]) == 1 and _제품축인가(next(iter(c["차원"]))) and not c["형식차원"] and c["시작"] and _돈단위(x["단위"])
+                    and x["표준"] and _이름(x["개념"]) in 매출후보 and 기간정보(c["시작"], c["끝"], 연말)):
+                제품사실.append(dict(x, 시작=c["시작"], 끝=c["끝"], 기간=기간정보(c["시작"], c["끝"], 연말), 멤버=next(iter(c["차원"].values()))))
             continue
         if c["형식차원"]:
             걸러냄["형식차원"] += 1
@@ -358,11 +506,21 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
         한 = dict(x, 시작=c["시작"], 끝=c["끝"], 기간=기, 축=축, 멤버=멤버)
         if 꼴 == "비차원":
             비차원.setdefault((x["개념"], c["시작"], c["끝"], x["단위"]), x["값"])
+            비차원소수.setdefault((x["개념"], c["시작"], c["끝"], x["단위"]), x.get("decimals"))
         elif 꼴 == "부문":
             축수[축] = 축수.get(축, 0) + 1
             부문사실.append(한)
         elif 꼴 == "부문안분해":
-            걸러냄["부문안분해"] += 1
+            하 = 하위부문꼴(c["차원"])
+            조 = 부모조정꼴(c["차원"])
+            if 하:
+                걸러냄["하위부문"] += 1
+                하위사실.append(dict(한, 축=하[2], 멤버=하[3], 부모=하[1]))
+            elif 조:
+                걸러냄["부모조정"] += 1
+                부모조정사실.append(dict(한, 멤버=조[1], 부모=조[0]))
+            else:
+                걸러냄["부문안분해"] += 1
         elif 꼴 == "부문합":
             합사실.append(한)
         elif 꼴 == "축밖조정":
@@ -379,6 +537,14 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
             continue
         묶.setdefault(k, x)
     부문사실 = list(묶.values())
+    묶 = {}
+    for x in 하위사실:
+        k = (x["개념"], x["부모"], x["멤버"], x["시작"], x["끝"], x["단위"])
+        if k in 묶 and 묶[k]["값"] != x["값"]:
+            경보.append("같은 하위부문 사실이 두 값: %s %s/%s %s~%s : %s · %s(앞의 것을 씀)" % (x["개념"], x["부모"], x["멤버"], x["시작"], x["끝"], 묶[k]["값"], x["값"]))
+            continue
+        묶.setdefault(k, x)
+    하위사실 = list(묶.values())
 
     def 총액(개념, s, e, 단위):
         v = 비차원.get((개념, s, e, 단위))
@@ -391,7 +557,7 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
                     return v, "%s:%s" % (ns, 후)
         return None, None
 
-    def 검산(종류, 개념):
+    def 검산(종류, 개념, 부문사실):
         낸 = []
         기간들 = sorted({(x["시작"], x["끝"], x["단위"]) for x in 부문사실 if x["개념"] == 개념})
         for s, e, 단위 in 기간들:
@@ -401,17 +567,33 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
             축조 = [x for x in 줄 if 멤버종류(x["멤버"]) == "조정"]
             합멤 = [x for x in 줄 if 멤버종류(x["멤버"]) == "합계"]
             밖 = [x for x in 조정사실 if x["개념"] == 개념 and (x["시작"], x["끝"], x["단위"]) == (s, e, 단위)]
+            # 부모 안 조정(부문 축 + 조정 멤버): 그 부모를 하위부문으로 푼 층에서만 더한다(부문 층에서는 부모 합계에 이미 들어 있다).
+            #   축 밖 조정 가운데 같은 조정 멤버 · 같은 값이 부모 안 조정에 있으면 한 항목을 두 표에서 따로 단 것이라 빼고 센다(실측 NKE 10-Q)
+            푼 = {x["부모"] for x in 줄 if x.get("부모")}
+            부조 = [x for x in 부모조정사실 if x["개념"] == 개념 and (x["시작"], x["끝"], x["단위"]) == (s, e, 단위)]
+            남부조, 겹 = list(부조), []
+            for x in list(밖):
+                y = next((y for y in 남부조 if y["멤버"] == x["멤버"] and y["값"] == x["값"]), None)
+                if y is not None:
+                    남부조.remove(y)
+                    밖.remove(x)
+                    겹.append(x)
+            안 = [x for x in 부조 if x["부모"] in 푼]
             공시합 = next((x["값"] for x in 합사실 if x["개념"] == 개념 and (x["시작"], x["끝"], x["단위"]) == (s, e, 단위)), None)
             if 공시합 is None and 합멤:
                 공시합 = 합멤[0]["값"]
             보합 = sum(x["값"] for x in 보)
-            전합 = 보합 + sum(x["값"] for x in 기) + sum(x["값"] for x in 축조) + sum(x["값"] for x in 밖)
+            소수 = [x.get("decimals") for x in 줄 + 밖 + 안 if isinstance(x.get("decimals"), int)]
+            허용 = float(10 ** (-min(소수))) if 소수 else 1.0           # 공시 정밀도 한 눈금(decimals −6 이면 백만). 신고서재무 「백만 단위 반올림 1」 과 같은 자
+            # 축 밖 조정 멤버가 보고부문 합과 같은 값이면 조정이 아니라 부문 합을 조정 축에 다시 단 것이다(KO: MaterialReconcilingItemsMember 값이
+            #   보고부문 합 47,047 이라 더하면 모든 기간이 어긋남). 부문 합 · 전합에서 빼고 「축밖부문합」 에 따로 적는다
+            밖합 = [x for x in 밖 if 보 and 보합 and abs(x["값"] - 보합) <= 허용]
+            밖 = [x for x in 밖 if x not in 밖합]
+            전합 = 보합 + sum(x["값"] for x in 기) + sum(x["값"] for x in 축조) + sum(x["값"] for x in 밖) + sum(x["값"] for x in 안)
             if 종류 == "손익":
                 총, 총개념 = 비차원.get((개념, s, e, 단위)), (개념 if 비차원.get((개념, s, e, 단위)) is not None else None)
             else:
                 총, 총개념 = 총액(개념, s, e, 단위)
-            소수 = [x.get("decimals") for x in 줄 + 밖 if isinstance(x.get("decimals"), int)]
-            허용 = float(10 ** (-min(소수))) if 소수 else 1.0           # 공시 정밀도 한 눈금(decimals −6 → 백만) — 신고서재무 「백만 단위 반올림 1」 과 같은 자
             if 총 is None:
                 판정, 차, 차보 = "총액 없음", None, None
             else:
@@ -433,12 +615,23 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
             낸.append({"종류": 종류, "개념": 개념, "기간id": 기간["id"], "시작": s, "끝": e, "단위": 단위, "접수번호": 서류["접수번호"], "양식": 서류["양식"],
                       "보고부문수": len(보), "보고부문합": 보합, "기타합": sum(x["값"] for x in 기), "부문축조정합": sum(x["값"] for x in 축조),
                       "축밖조정": [{"멤버": x["멤버"], "값": x["값"]} for x in 밖], "부문합공시": 공시합,
+                      **({"부모안조정": [{"부모": x["부모"], "멤버": x["멤버"], "값": x["값"]} for x in 안]} if 안 else {}),
+                      **({"축밖조정겹침": [{"멤버": x["멤버"], "값": x["값"]} for x in 겹]} if 겹 else {}),
+                      **({"축밖부문합": [{"멤버": x["멤버"], "값": x["값"]} for x in 밖합]} if 밖합 else {}),
                       "총": 총, "총개념": 총개념, "차": 차, "차_보고부문": 차보, "허용": 허용, "판정": 판정})
         return 낸
 
     # 개념 고르기 — 보고부문 × 기간 덮음 → 검산 통과 → 후보 차례
-    고름, 검산들, 쓴개념 = {}, [], {}
-    for 종류, 후보 in (("매출", 매출후보), ("손익", 손익후보)):
+    def 고르고검산(부문사실):
+        고름, 검산들, 쓴개념 = {}, [], {}
+        for 종류, 후보 in (("매출", 매출후보), ("손익", 손익후보)):
+            고름[종류], 개검 = 개념고르기(종류, 후보, 부문사실)
+            if 고름[종류].get("고른것"):
+                쓴개념[종류] = 고름[종류]["고른것"]
+                검산들 += 개검
+        return 고름, 검산들, 쓴개념
+
+    def 개념고르기(종류, 후보, 부문사실):
         점수 = {}
         for x in 부문사실:
             차 = _후보차례(x["개념"], 후보)
@@ -446,29 +639,80 @@ def 한공시(파싱결과, 서류, 연말, 라벨=None):
                 continue
             점수.setdefault(x["개념"], {"차례": 차, "덮음": set()})["덮음"].add((x["멤버"], x["시작"], x["끝"]))
         if not 점수:
-            고름[종류] = {"고른것": None, "후보": {}, "까닭": "부문 축에 %s 후보 개념이 없다" % 종류}
-            continue
+            return {"고른것": None, "후보": {}, "까닭": "부문 축에 %s 후보 개념이 없다" % 종류}, []
         통과수 = {}
         for 개 in 점수:
-            통과수[개] = sum(1 for z in 검산(종류, 개) if z["판정"].startswith("맞음"))
+            통과수[개] = sum(1 for z in 검산(종류, 개, 부문사실) if z["판정"].startswith("맞음"))
         차례 = sorted(점수, key=lambda k: (-len(점수[k]["덮음"]), -통과수[k], 점수[k]["차례"]))
         고른 = 차례[0]
-        고름[종류] = {"고른것": 고른, "후보": {k: {"덮음": len(점수[k]["덮음"]), "검산맞음": 통과수[k]} for k in 차례},
-                    "까닭": "보고부문 × 기간 덮음 %d · 검산 맞음 %d · 후보 차례 %d%s" % (
-                        len(점수[고른]["덮음"]), 통과수[고른], 점수[고른]["차례"] + 1, "" if 고른.split(":", 1)[0] in 표준 else " · 회사 확장 개념")}
-        쓴개념[종류] = 고른
-        검산들 += 검산(종류, 고른)
+        return ({"고른것": 고른, "후보": {k: {"덮음": len(점수[k]["덮음"]), "검산맞음": 통과수[k]} for k in 차례},
+                 "까닭": "보고부문 × 기간 덮음 %d · 검산 맞음 %d · 후보 차례 %d%s" % (
+                     len(점수[고른]["덮음"]), 통과수[고른], 점수[고른]["차례"] + 1, "" if 고른.split(":", 1)[0] in 표준 else " · 회사 확장 개념")},
+                검산(종류, 고른, 부문사실))
+
+    # 층 고르기(NKE): 부문 축 멤버(NIKE Brand · Converse)와 그 아래 하위부문 축 멤버(지역 넷)가 함께 오면
+    #   두 층을 다 맞대 **매출 합(+ 축 밖 조정)이 손익 매출과 맞는 기간이 많은 층**을 쓴다. 같게 맞으면 부모 합계 안에 조정 항목이 붙은
+    #   부모(보고부문 + 조정의 묶음)만 하위부문으로 풀고, 그런 표지가 없으면 부문 층을 두고 경보(사람이 고른다).
+    #   어느 층도 맞지 않으면 경보. 고른 까닭은 `층고름` 에 남긴다
+    def _매출맞음(검):
+        return sum(1 for z in 검 if z["종류"] == "매출" and z["판정"].startswith("맞음")), sum(1 for z in 검 if z["종류"] == "매출")
+    고름, 검산들, 쓴개념 = 고르고검산(부문사실)
+    a맞, a수 = _매출맞음(검산들)
+    층고름 = {"고른층": "부문", "부문층": {"매출검산맞음": a맞, "매출검산수": a수}}
+    if 하위사실:
+        고운사실, 푼 = 하위층(부문사실, 하위사실)
+        if 푼:
+            고2, 검2, 쓴2 = 고르고검산(고운사실)
+            b맞, b수 = _매출맞음(검2)
+            층고름["하위부문층"] = {"매출검산맞음": b맞, "매출검산수": b수, "푼부모": sorted(푼),
+                             "하위멤버": sorted({x["멤버"] for x in 하위사실 if x["부모"] in 푼})}
+            if b맞 > a맞:
+                고름, 검산들, 쓴개념, 부문사실 = 고2, 검2, 쓴2, 고운사실
+                층고름["고른층"] = "하위부문"
+                층고름["까닭"] = "하위부문 층의 매출 합이 손익 매출과 %d/%d 기간 맞고 부문 층은 %d/%d. %s 를 하위부문으로 풀었다" % (
+                    b맞, b수, a맞, a수, " · ".join(sorted(푼)))
+            elif b맞 == a맞 and b맞 and any(y["부모"] in 푼 for y in 부모조정사실):
+                # 두 층이 다 맞으면 부모 합계 안에 조정 항목(MaterialReconcilingItems 등)이 붙은 부모는 보고부문이 아니라 보고부문 + 조정의 묶음이다
+                고름, 검산들, 쓴개념, 부문사실 = 고2, 검2, 쓴2, 고운사실
+                층고름["고른층"] = "하위부문"
+                층고름["까닭"] = ("두 층의 매출 검산이 같게 맞고(%d/%d) %s 의 합계 안에 조정 항목(%s)이 있다. 그 부모는 보고부문 + 조정의 묶음이라 "
+                              "하위부문으로 풀었다" % (b맞, b수, " · ".join(sorted(푼)),
+                                                 " · ".join(sorted({y["멤버"] for y in 부모조정사실 if y["부모"] in 푼}))))
+            elif b맞 == a맞:
+                층고름["까닭"] = "두 층의 매출 검산 맞음이 같다(%d). 부문 층을 두었다" % a맞
+                경보.append("부문 층(%s)과 하위부문 층(%s 아래 %d개)이 매출 검산에서 같게 맞음(%d/%d). 어느 층이 보고부문인지 원문 Segments 주석으로 "
+                          "사람이 고른다(부문 층을 두었다)" % (" · ".join(sorted({x["멤버"] for x in 부문사실 if 멤버종류(x["멤버"]) == "보고부문"})),
+                                                    " · ".join(sorted(푼)), len(층고름["하위부문층"]["하위멤버"]), a맞, a수))
+            else:
+                층고름["까닭"] = "부문 층의 매출 검산 맞음 %d 가 하위부문 층 %d 보다 많다" % (a맞, b맞)
+    a맞, a수 = _매출맞음(검산들)
+    if a수 and not a맞:
+        경보.append("부문 합이 손익 매출과 맞는 층이 없다(%s 층 매출 검산 %d기간 모두 어긋남%s). 보고부문을 원문 Segments 주석으로 정한다"
+                  % (층고름["고른층"], a수, " · 하위부문 층도 맞지 않음" if "하위부문층" in 층고름 else ""))
 
     낸사실, 멤버 = [], {}
     for 종류, 개념 in 쓴개념.items():
         for x in sorted((y for y in 부문사실 if y["개념"] == 개념), key=lambda y: (y["멤버"], y["시작"], y["끝"])):
-            멤버.setdefault(x["멤버"], {"멤버": x["멤버"], "이름": 표시이름(x["멤버"], 라벨), "종류": 멤버종류(x["멤버"]), "축": x["축"]})
+            멤버.setdefault(x["멤버"], dict({"멤버": x["멤버"], "이름": 표시이름(x["멤버"], 라벨), "종류": 멤버종류(x["멤버"]), "축": x["축"]},
+                                          **({"부모": x["부모"]} if x.get("부모") else {})))
             낸사실.append({"종류": 종류, "개념": 개념, "축": x["축"], "멤버": x["멤버"], "이름": 멤버[x["멤버"]]["이름"],
+                         **({"부모": x["부모"]} if x.get("부모") else {}),
                          "시작": x["시작"], "끝": x["끝"], "기간id": x["기간"]["id"], "기간종류": x["기간"]["종류"], "개월": x["기간"]["개월"],
                          "값": x["값"], "단위": x["단위"], "decimals": x.get("decimals"),
                          "접수번호": 서류["접수번호"], "양식": 서류["양식"], "접수일": 서류["접수일"]})
+    for x in 부문사실:
+        if x.get("부모"):
+            축수[x["축"]] = 축수.get(x["축"], 0) + 1
+    줄사실, 줄멤버 = [], {}
+    for x in 매출줄찾기(제품사실, 비차원, 비차원소수, 연말):
+        m = x["멤버"]
+        줄멤버.setdefault(m, {"멤버": m, "이름": 표시이름(m, 라벨) or (_이름(m) if x["줄종류"] == "손익줄" else None), "종류": x["줄종류"], "축": x["축"]})
+        줄사실.append({"종류": "매출", "개념": x.get("줄개념") or x["개념"], "축": x["축"], "멤버": m, "이름": 줄멤버[m]["이름"],
+                     "시작": x["시작"], "끝": x["끝"], "기간id": x["기간"]["id"], "기간종류": x["기간"]["종류"], "개월": x["기간"]["개월"],
+                     "값": x["값"], "단위": x["단위"], "decimals": x.get("decimals"), "매출줄": {"꼴": x["줄종류"], "총": x["총"], "총개념": x["개념"]},
+                     "접수번호": 서류["접수번호"], "양식": 서류["양식"], "접수일": 서류["접수일"]})
     return {"사실": 낸사실, "검산": 검산들, "개념고름": 고름, "멤버": 멤버, "축": 축수, "걸러냄": 걸러냄, "경보": 경보,
-            "부문축개념수": len({x["개념"] for x in 부문사실})}
+            "부문축개념수": len({x["개념"] for x in 부문사실}), "층고름": 층고름, "매출줄사실": 줄사실, "매출줄멤버": 줄멤버}
 
 
 # ══════════════════════════════════════════════════════════ 받기 · 고르기
@@ -548,6 +792,7 @@ def 모으기(공시들, 회사=None, 식별=None, 기준일=None, 조회일=Non
     """[(서류, 파싱결과, 라벨)] → 「부문매출/1」 dict. `있던` 을 주면 그 파일의 다른 접수번호 사실 · 검산 · 서류를 남긴다."""
     조회일 = 조회일 or datetime.date.today().isoformat()
     서류들, 사실, 검산, 고름, 멤버, 축, 경보, 확인불가 = [], [], [], {}, {}, {}, [], []
+    줄사실, 줄멤버 = [], {}
     새접수 = {s["접수번호"] for s, _p, _l in 공시들}
     if 있던:
         for s in 있던.get("서류") or []:
@@ -561,7 +806,7 @@ def 모으기(공시들, 회사=None, 식별=None, 기준일=None, 조회일=Non
     for 서류, 파, 라벨 in 공시들:
         연말 = 연말읽기(파["dei"].get("CurrentFiscalYearEndDate")) or 서류.get("연말") or (12, 31)
         한 = 한공시(파, 서류, 연말, 라벨)
-        서류 = dict(서류, 사실수=len(한["사실"]), 부문축개념수=한["부문축개념수"], 걸러냄=한["걸러냄"], 축=한["축"], 조회일=조회일,
+        서류 = dict(서류, 사실수=len(한["사실"]), 부문축개념수=한["부문축개념수"], 걸러냄=한["걸러냄"], 축=한["축"], 층고름=한["층고름"], 조회일=조회일,
                   연말="--%02d-%02d" % 연말, dei={k: 파["dei"].get(k) for k in ("DocumentType", "DocumentPeriodEndDate", "DocumentFiscalYearFocus",
                                                                        "DocumentFiscalPeriodFocus", "EntityRegistrantName") if 파["dei"].get(k)})
         서류.pop("파일", None)
@@ -575,6 +820,9 @@ def 모으기(공시들, 회사=None, 식별=None, 기준일=None, 조회일=Non
         for a, n in 한["축"].items():
             축[a] = 축.get(a, 0) + n
         경보 += ["%s %s — %s" % (서류["양식"], 서류["접수번호"], g) for g in 한["경보"]]
+        줄사실 += 한["매출줄사실"]
+        for k, v in 한["매출줄멤버"].items():
+            줄멤버.setdefault(k, v)
         if not 한["사실"]:
             확인불가.append({"항목": "부문 사실", "원인": "항목 부재", "대안": "%s %s 인스턴스에 표준 부문 축(…SegmentsAxis)의 매출 · 손익 사실이 없다 — 부문이 하나이거나 "
                                                          "회사 확장 축을 쓴다(경보의 확장 부문 축 후보) · 원문 Segments 주석 확인" % (서류["양식"], 서류["접수번호"])})
@@ -582,6 +830,21 @@ def 모으기(공시들, 회사=None, 식별=None, 기준일=None, 조회일=Non
             if z["판정"] == "어긋남":
                 경보.append("%s %s %s %s — 부문 매출 합 %s 대 총매출 %s(차 %s)" % (서류["양식"], 서류["접수번호"], z["기간id"], z["개념"],
                                                                     "{:,.0f}".format(z["보고부문합"]), "{:,.0f}".format(z["총"]), "{:,.0f}".format(z["차"])))
+    이음 = 이음찾기(사실, 멤버)
+    구조 = 구조비교(서류들, 사실, 멤버, 이음)
+    if 구조:
+        경보.append(구조["경보"])
+    # 손익 매출 하위 줄(제품 · 서비스 축 · 비차원 하위 줄): 부문 멤버와 이름이 겹치면 섞지 않게 버린다. 검산 · 구조 대조 밖이고 이음은 매출줄이음찾기
+    겹이름 = sorted(k for k in 줄멤버 if k in 멤버 and 멤버[k].get("종류") not in ("제품축", "손익줄"))
+    if 겹이름:
+        경보.append("손익 매출 줄 멤버가 부문 멤버와 이름이 같아 매출줄로 싣지 않았다: %s" % " · ".join(겹이름))
+    for k, v in 줄멤버.items():
+        if k not in 겹이름:
+            멤버.setdefault(k, v)
+    사실 += [x for x in 줄사실 if x["멤버"] not in 겹이름]
+    이음 = 이음 + 매출줄이음찾기(사실)                                # 손익 매출 줄 멤버 이름 변경
+    값표 = 값표짓기(사실)
+    이음적용(값표, 멤버, 이음)
     통화들 = sorted({x["단위"] for x in 사실})
     기간 = {}
     for x in 사실:
@@ -589,13 +852,272 @@ def 모으기(공시들, 회사=None, 식별=None, 기준일=None, 조회일=Non
     return {"형식": 형식, "도구": 도구표지, "회사": 회사, "식별": 식별 or {}, "기준일": 기준일, "조회일": 조회일,
             "통화": 통화들[0] if len(통화들) == 1 else (통화들 or None), "단위": "공시 값 그대로(원 단위 · 부호 그대로) — 13번으로 옮길 때 메타.환산배율로 나눈다",
             "서류": 서류들, "축": [{"축": a, "사실수": n} for a, n in sorted(축.items(), key=lambda t: -t[1])],
-            "개념고름": 고름, "멤버": sorted(멤버.values(), key=lambda m: ({"보고부문": 0, "기타": 1, "조정": 2, "합계": 3}[m["종류"]], m["멤버"])),
+            "개념고름": 고름, "멤버": sorted(멤버.values(), key=lambda m: ({"보고부문": 0, "기타": 1, "조정": 2, "합계": 3, "제품축": 4, "손익줄": 5}.get(m["종류"], 6), m["멤버"])),
             "기간": sorted(기간.values(), key=lambda p: (p["끝"], -p["개월"])),
-            "사실": 사실, "값표": 값표짓기(사실), "검산": 검산, "경보": 경보, "확인불가": 확인불가}
+            "사실": 사실, "값표": 값표, "검산": 검산, "경보": 경보, "확인불가": 확인불가,
+            **({"이음": 이음} if 이음 else {}), **({"구조변경": 구조} if 구조 else {}),
+            **({"매출줄": 매출줄요약(사실, 멤버)} if any(x.get("매출줄") for x in 사실) else {})}
+
+
+def 매출줄요약(사실, 멤버):
+    """손익 매출 하위 줄 멤버마다 {멤버, 이름, 꼴, 기간[]}. 매출구분초안 · 공시채움 ⑥ 이 읽는다."""
+    낸 = {}
+    for x in 사실:
+        if not x.get("매출줄"):
+            continue
+        y = 낸.setdefault(x["멤버"], {"멤버": x["멤버"], "이름": (멤버.get(x["멤버"]) or {}).get("이름"), "꼴": x["매출줄"]["꼴"],
+                                     "총개념": x["매출줄"]["총개념"], "기간": set()})
+        y["기간"].add(x["기간id"])
+    return {"줄": [dict(v, 기간=sorted(v["기간"])) for _k, v in sorted(낸.items())],
+            "메모": ("부문 축과 다른 길로 매출을 가르는 손익 매출 하위 줄이다(제품 · 서비스 축 멤버의 합 또는 비차원 하위 줄의 합 = 총매출). "
+                   "부문 구분과 함께 적으면 같은 매출을 두 번 셀 수 있다. 어느 축으로 구분을 세울지는 사람이 정한다")}
+
+
+def 멤버정규(멤버):
+    """멤버 QName 을 견줄 이름으로. 회사 접두어를 떼고, 꼬리(`sec_원천문턱.json` 부문멤버꼬리: Member · Segment 따위)를 되풀이해 떼고, 글자 · 숫자만 소문자로.
+    「txn:AnalogMember」 와 「txn:AnalogSegmentMember」 는 둘 다 「analog」."""
+    이름 = _이름(멤버 or "")
+    꼬리 = sorted(_문턱("부문멤버꼬리"), key=len, reverse=True)
+    바뀜 = True
+    while 바뀜:
+        바뀜 = False
+        for t in 꼬리:
+            if len(이름) > len(t) and 이름.lower().endswith(t.lower()):
+                이름, 바뀜 = 이름[:-len(t)], True
+                break
+    return re.sub(r"[^0-9a-z]", "", 이름.lower())
+
+
+def 이음찾기(사실, 멤버):
+    """이름만 바뀐 같은 부문(멤버 이름 변경)을 찾는다. 낸다: [{멤버들, 대표, 근거}].
+
+    (TXN) 10-K 는 AnalogMember, 그 뒤 10-Q 는 AnalogSegmentMember 로 같은 부문을 적었다. 이음 조건:
+      · 두 멤버가 같은 종류(보고부문 · 기타)이고 한 공시에 함께 나오지 않는다(한 공시 안의 두 멤버는 다른 부문이다)
+      · 정규 이름(멤버정규)이 같거나, 이름이 달라도 겹치는 기간이 하나 이상 있고 짝이 하나뿐이다
+      · 겹치는 기간(같은 종류 · 개념 · 시작 · 끝)이 있으면 값이 모두 같다(공시 정밀도 한 눈금 × 부문이음허용). 하나라도 다르면 잇지 않는다(재작성 · 재편)
+    대표 = 가장 늦게 접수된 공시의 멤버 이름. 값은 고치지 않는다."""
+    종류 = {m: (v or {}).get("종류") for m, v in (멤버 or {}).items()}
+    배 = _문턱("부문이음허용")[0]
+    공시 = {}                                                         # 멤버: {접수번호}
+    칸 = {}                                                           # 멤버: {(종류, 개념, 시작, 끝): (값, decimals)}
+    늦 = {}
+    for x in 사실:
+        m = x.get("멤버")
+        if 종류.get(m) not in ("보고부문", "기타") or x.get("부모"):
+            continue
+        공시.setdefault(m, set()).add(x.get("접수번호"))
+        칸.setdefault(m, {})[(x["종류"], x["개념"], x["시작"], x["끝"])] = (x["값"], x.get("decimals"))
+        늦[m] = max(늦.get(m) or "", "%s %s" % (x.get("접수일") or "", x.get("접수번호") or ""))
+
+    def 겹(a, b):
+        """낸다: (겹친 칸 수, 다른 칸 [(열쇠, a값, b값)])."""
+        n, 다 = 0, []
+        for k in set(칸.get(a) or {}) & set(칸.get(b) or {}):
+            (va, da), (vb, db) = 칸[a][k], 칸[b][k]
+            소 = [d for d in (da, db) if isinstance(d, int)]
+            허 = float(10 ** (-min(소))) * 배 if 소 else 배
+            n += 1
+            if abs(va - vb) > 허:
+                다.append((k, va, vb))
+        return n, 다
+
+    def 따로(a, b):
+        return 종류.get(a) == 종류.get(b) and not (공시.get(a, set()) & 공시.get(b, set()))
+    낸, 쓴 = [], set()
+    ms = sorted(칸)
+    # ① 정규 이름이 같다
+    무리 = {}
+    for m in ms:
+        무리.setdefault((종류.get(m), 멤버정규(m)), []).append(m)
+    for (_종, 정), 들 in sorted(무리.items()):
+        if len(들) < 2 or not all(따로(a, b) for i, a in enumerate(들) for b in 들[i + 1:]):
+            continue
+        겹수, 다른 = 0, []
+        for i, a in enumerate(들):
+            for b in 들[i + 1:]:
+                n, d = 겹(a, b)
+                겹수, 다른 = 겹수 + n, 다른 + d
+        if 다른:
+            continue
+        대표 = max(들, key=lambda m: 늦[m])
+        낸.append({"멤버들": sorted(들), "대표": 대표, "정규이름": 정,
+                  "근거": "정규 이름 같음(%s) · 한 공시에 함께 나오지 않음 · %s" % (정, ("겹치는 기간 %d칸 값 같음" % 겹수) if 겹수 else "겹치는 기간 없음")})
+        쓴.update(들)
+    # ② 이름이 달라도 겹치는 기간 값이 모두 같고 짝이 하나뿐
+    남 = [m for m in ms if m not in 쓴]
+    짝 = {}
+    for i, a in enumerate(남):
+        for b in 남[i + 1:]:
+            if not 따로(a, b):
+                continue
+            n, d = 겹(a, b)
+            if n and not d:
+                짝.setdefault(a, []).append((b, n))
+                짝.setdefault(b, []).append((a, n))
+    for a in sorted(짝):
+        if a in 쓴 or len(짝[a]) != 1:
+            continue
+        b, n = 짝[a][0]
+        if b in 쓴 or len(짝.get(b) or []) != 1:
+            continue
+        대표 = max((a, b), key=lambda m: 늦[m])
+        낸.append({"멤버들": sorted((a, b)), "대표": 대표, "정규이름": None,
+                  "근거": "이름은 다르나 겹치는 기간 %d칸 값이 모두 같고 짝이 하나뿐 · 한 공시에 함께 나오지 않음" % n})
+        쓴.update((a, b))
+    return 낸
+
+
+def 매출줄이음찾기(사실):
+    """손익 매출 하위 줄(제품축 · 손익줄) 멤버의 이름 변경을 찾는다. 낸다: [{멤버들, 대표, 정규이름, 근거}](이음찾기와 같은 꼴).
+
+    (예: MCD) 10-K · 1분기 10-Q 는 SalesbyCompanyoperatedrestaurants, 2 · 3분기 10-Q 는
+    SalesByCompanyOwnedAndOperatedRestaurants 로 같은 직영 매출 줄을 적었다. 겹치는 기간이 없어 이음찾기 ② 로는 못 잇는다. 이음 조건:
+      · 두 멤버가 같은 꼴 · 같은 총개념이고 한 공시에 함께 나오지 않는다
+      · 두 멤버가 나오는 공시마다 나머지 매출줄 멤버 집합이 같다(한 줄만 이름이 바뀌었다). 짝이 하나뿐이다
+      · 근거가 하나 이상: 겹치는 기간 값이 같거나, 두 이름에 걸친 기간 덧셈(앞 기간 + 뒤 기간 = 두 기간을 덮는 기간)이 맞는다
+      · 겹치는 기간 값이나 걸친 덧셈이 하나라도 어긋나면 잇지 않는다
+    허용은 이음찾기와 같다(공시 정밀도 한 눈금 × 부문이음허용). 대표 = 가장 늦게 접수된 공시의 멤버 이름. 값은 고치지 않는다."""
+    배 = _문턱("부문이음허용")[0]
+    줄 = [x for x in 사실 if x.get("매출줄") and not x.get("부모")]
+    공시멤버 = {}                                                      # (꼴, 총개념, 접수번호): {멤버}
+    칸 = {}                                                           # 멤버: [사실]
+    무리 = {}                                                         # 멤버: (꼴, 총개념)
+    늦 = {}
+    for x in 줄:
+        m, 열 = x["멤버"], (x["매출줄"].get("꼴"), x["매출줄"].get("총개념"))
+        공시멤버.setdefault(열 + (x.get("접수번호"),), set()).add(m)
+        칸.setdefault(m, []).append(x)
+        무리.setdefault(m, 열)
+        늦[m] = max(늦.get(m) or "", "%s %s" % (x.get("접수일") or "", x.get("접수번호") or ""))
+
+    def 허(*xs):
+        소 = [x.get("decimals") for x in xs if isinstance(x.get("decimals"), int)]
+        return float(10 ** (-min(소))) * 배 if 소 else 배
+
+    def 다음날(s):
+        try:
+            return (datetime.date.fromisoformat(s) + datetime.timedelta(days=1)).isoformat()
+        except (TypeError, ValueError):
+            return None
+
+    def 개(x):
+        """견줄 개념. 비차원 손익줄은 줄마다 개념이 멤버 자신이라(이름이 바뀌면 개념도 바뀐다) 총개념으로 견준다."""
+        return x["매출줄"].get("총개념") or x["개념"]
+
+    def 근거(a, b):
+        """낸다: (겹친 칸 수, 맞은 덧셈 수, 어긋남 수)."""
+        겹, 덧, 어 = 0, 0, 0
+        ka = {(x["종류"], 개(x), x["시작"], x["끝"]): x for x in 칸[a]}
+        kb = {(x["종류"], 개(x), x["시작"], x["끝"]): x for x in 칸[b]}
+        for k in set(ka) & set(kb):
+            겹 += 1
+            if abs(ka[k]["값"] - kb[k]["값"]) > 허(ka[k], kb[k]):
+                어 += 1
+        모두 = [(x, m) for m in (a, b) for x in 칸[m]]
+        for x1, m1 in 모두:
+            for x2, m2 in 모두:
+                if (x1["종류"], 개(x1)) != (x2["종류"], 개(x2)) or 다음날(x1["끝"]) != x2["시작"]:
+                    continue
+                for x3, m3 in 모두:
+                    if len({m1, m2, m3}) < 2 or (x3["종류"], 개(x3), x3["시작"], x3["끝"]) != (x1["종류"], 개(x1), x1["시작"], x2["끝"]):
+                        continue
+                    if abs(x1["값"] + x2["값"] - x3["값"]) <= 허(x1, x2, x3):
+                        덧 += 1
+                    else:
+                        어 += 1
+        return 겹, 덧, 어
+
+    def 나머지(m):
+        return {frozenset(s - {m}) for k, s in 공시멤버.items() if m in s and k[:2] == 무리[m]}
+    ms = sorted(칸)
+    짝 = {}
+    for i, a in enumerate(ms):
+        for b in ms[i + 1:]:
+            if 무리[a] != 무리[b] or any(a in s and b in s for s in 공시멤버.values()):
+                continue
+            na, nb = 나머지(a), 나머지(b)
+            if len(na) != 1 or na != nb:
+                continue
+            겹, 덧, 어 = 근거(a, b)
+            if 어 or not (겹 or 덧):
+                continue
+            짝.setdefault(a, []).append((b, 겹, 덧))
+            짝.setdefault(b, []).append((a, 겹, 덧))
+    낸, 쓴 = [], set()
+    for a in sorted(짝):
+        if a in 쓴 or len(짝[a]) != 1:
+            continue
+        b, 겹, 덧 = 짝[a][0]
+        if b in 쓴 or len(짝.get(b) or []) != 1:
+            continue
+        대표 = max((a, b), key=lambda m: 늦[m])
+        낸.append({"멤버들": sorted((a, b)), "대표": 대표, "정규이름": None,
+                  "근거": "손익 매출 줄 이름 변경: 한 공시에 함께 나오지 않음 · 공시마다 나머지 매출줄 멤버가 같음 · 짝이 하나뿐 · %s" % " · ".join(
+                      t for t in (("겹치는 기간 %d칸 값 같음" % 겹) if 겹 else "", ("두 이름에 걸친 기간 덧셈 %d건 맞음" % 덧) if 덧 else "") if t)})
+        쓴.update((a, b))
+    return 낸
+
+
+def 이음적용(값표, 멤버, 이음):
+    """이은 멤버들의 값표 칸을 서로 채운다(어느 이름을 적어도 모든 기간이 보이게). 빌린 칸에는 「이은멤버」 를 남긴다. 멤버 목록에 「같은부문」 을 단다."""
+    for g in 이음:
+        들 = g["멤버들"]
+        for 종 in list(값표):
+            합 = {}
+            for m in sorted(들, key=lambda m: m == g["대표"]):         # 대표(가장 늦은 이름)를 뒤에 둔다. 같은 기간이면 대표 칸이 이긴다
+                for k, v in (값표[종].get(m) or {}).items():
+                    합[k] = (m, v)
+            if not 합:
+                continue
+            for m in 들:
+                값표[종][m] = {k: (v if 원 == m else dict(v, 이은멤버=원)) for k, (원, v) in sorted(합.items())}
+        for m in 들:
+            if m in 멤버:
+                멤버[m] = dict(멤버[m], 같은부문=g["대표"], 이은멤버=[x for x in 들 if x != m])
+
+
+def 구조비교(서류들, 사실, 멤버, 이음=None):
+    """가장 늦은 연차 보고서와 그 뒤 가장 늦은 분기 보고서의 **보고부문 구조**(매출 사실이 있는 보고부문 멤버 집합)를 견준다. 낸다: dict | None.
+
+    (ADBE) 10-K 는 세 부문(Digital Media · Digital Experience · Publishing and Advertising), FY26 10-Q 는
+    단일 부문(Reportable Segment)으로 바뀌었는데 경보가 없었고, 합류 초안이 네 줄을 나란히 세웠다. 어느 층을 쓸지는 사람이 고른다
+    (연차 층은 기준일 누계 열에 부문 값이 없고, 분기 층은 회계연도 열에 값이 없다). 값은 고치지 않는다."""
+    종류 = {m: (v or {}).get("종류") for m, v in (멤버 or {}).items()}
+    연 = sorted((s for s in 서류들 if s.get("양식") in 연차양식 and s.get("기간끝")), key=lambda s: (s["기간끝"], s.get("접수일") or ""))
+    if not 연:
+        return None
+    연 = 연[-1]
+    분 = sorted((s for s in 서류들 if s.get("양식") in 분기양식 and (s.get("기간끝") or "") > 연["기간끝"]),
+               key=lambda s: (s["기간끝"], s.get("접수일") or ""))
+    if not 분:
+        return None
+    분 = 분[-1]
+
+    def 층(s):
+        xs = [x for x in 사실 if x.get("접수번호") == s.get("접수번호") and x.get("종류") == "매출" and 종류.get(x.get("멤버")) == "보고부문"]
+        return ({"양식": s.get("양식"), "접수번호": s.get("접수번호"), "기간끝": s.get("기간끝"),
+                 "보고부문": [{"멤버": m, "이름": (멤버.get(m) or {}).get("이름")} for m in sorted({x["멤버"] for x in xs})],
+                 "기간": sorted({x["기간id"] for x in xs})}, {x["멤버"] for x in xs})
+    a, aa = 층(연)
+    b, bb = 층(분)
+    대 = {m: g["대표"] for g in (이음 or []) for m in g["멤버들"]}       # 이름만 바뀐 멤버는 같은 부문으로 견준다
+    aa대, bb대 = {대.get(m, m) for m in aa}, {대.get(m, m) for m in bb}
+    if not aa or not bb or aa대 == bb대:
+        return None
+
+    def 이름들(층):
+        return " · ".join((x["이름"] or x["멤버"]) for x in 층["보고부문"])
+    return {"연차": a, "분기": b, "공통": sorted(m for m in aa | bb if 대.get(m, m) in aa대 & bb대),
+            "연차만": sorted(m for m in aa if 대.get(m, m) not in bb대), "분기만": sorted(m for m in bb if 대.get(m, m) not in aa대),
+            "고를것": ("사람이 층을 고른다. 연차 층(%s)은 %s 열에, 분기 층(%s)은 %s 열에 부문 값이 있다. 고른 층의 멤버만 구조.매출구분[s]._부문멤버 에 "
+                     "적는다. 두 층을 나란히 적으면 같은 매출을 두 번 센다. 매출구분초안.py --부문층 연차|분기 로 그 층의 구분 줄을 세운다"
+                     % (이름들(a), " · ".join(a["기간"]) or "-", 이름들(b), " · ".join(b["기간"]) or "-")),
+            "경보": ("보고부문 구조가 다르다: %s %s(기간 끝 %s) %d부문(%s) 대 %s %s(기간 끝 %s) %d부문(%s). 부문 재편이다. 어느 층을 쓸지 사람이 고른다"
+                   % (a["양식"], a["접수번호"], a["기간끝"], len(aa), 이름들(a), b["양식"], b["접수번호"], b["기간끝"], len(bb), 이름들(b)))}
 
 
 def 종료(낸, 실패=0):
-    if 실패 or not 낸["사실"] or any(z["판정"] == "어긋남" for z in 낸["검산"]):
+    if 실패 or not any(not x.get("매출줄") for x in 낸["사실"]) or any(z["판정"] == "어긋남" for z in 낸["검산"]) or 낸.get("구조변경"):
         return 발견
     return 통과
 
@@ -616,8 +1138,14 @@ def 화면(낸):
             print("  검산 %s %-6s %-6s 부문 %s · 총 %s · 차 %s → %s" % (z["접수번호"], z["종류"], z["기간id"], "{:,.0f}".format(z["보고부문합"]),
                                                               "-" if z["총"] is None else "{:,.0f}".format(z["총"]),
                                                               "-" if z["차"] is None else "{:,.0f}".format(z["차"]), z["판정"]))
+    for g in (낸.get("매출줄") or {}).get("줄") or []:
+        print("  매출줄 %-40s %-6s %s (%s)" % (g["멤버"], g["꼴"], g.get("이름") or "", " · ".join(g["기간"])))
+    for g in 낸.get("이음") or []:
+        print("  이음 %s 를 같은 부문으로(대표 %s): %s" % (" · ".join(g["멤버들"]), g["대표"], g["근거"]))
     for g in 낸["경보"][:20]:
         print("  경보 %s" % g)
+    if 낸.get("구조변경"):
+        print("  고를 것 %s" % 낸["구조변경"]["고를것"])
 
 
 def main(argv=None):
@@ -634,6 +1162,7 @@ def main(argv=None):
     ap.add_argument("--접수일")
     ap.add_argument("--다시받기", action="store_true", help="받아 둔 인스턴스가 있어도 다시 받는다")
     ap.add_argument("--보태기", action="store_true", help="있던 부문매출.json 의 다른 공시를 남긴다")
+    ap.add_argument("--덮어쓰기", action="store_true", help="--접수번호 · --인스턴스 로 고른 공시만으로 부문매출.json 을 새로 쓴다(있던 다른 공시를 버린다)")
     a = ap.parse_args(argv)
     출력 = a.출력 or os.path.join(a.raw, "부문매출.json")
     for 곳 in (a.raw, os.path.dirname(os.path.abspath(출력))):        # 본체(정본 키트)의 _raw 에 회차 원본을 쌓지 않는다 — sec_fetch 와 같은 가드
@@ -718,7 +1247,17 @@ def main(argv=None):
         return 발견
     회사 = (sub or {}).get("name") or next((p["dei"].get("EntityRegistrantName") for _s, p, _l in 공시들 if p["dei"].get("EntityRegistrantName")), None)
     식별 = {"CIK": ("%010d" % int(cik)) if cik and ("%s" % cik).isdigit() else cik, "티커": ((sub or {}).get("tickers") or [None])[0]}
-    있던 = 읽기(출력) if a.보태기 else None
+    # 원천 조립 안내대로 `--접수번호` 하나를 받으면 있던 부문매출.json 의 다른 공시 사실이 덮여 사라졌다.
+    #   공시를 골라 받을 때(--접수번호 · --인스턴스)는 있던 파일에 다른 공시가 있으면 보태기를 기본으로 하고 알린다. 새로 쓰려면 --덮어쓰기
+    보태기 = a.보태기
+    if not 보태기 and not a.덮어쓰기 and (a.접수번호 or a.인스턴스):
+        옛 = 읽기(출력)
+        새접수 = {s["접수번호"] for s, _p, _l in 공시들}
+        다른 = sorted({x.get("접수번호") for x in ((옛 or {}).get("사실") or []) if isinstance(x, dict)} - 새접수 - {None}) if isinstance(옛, dict) and 옛.get("형식") == 형식 else []
+        if 다른:
+            보태기 = True
+            print("알림: 있던 %s 에 다른 공시 %d건(%s)의 사실이 있어 덮지 않고 보탭니다. 고른 공시만으로 새로 쓰려면 --덮어쓰기" % (출력, len(다른), " · ".join(다른[:4])))
+    있던 = 읽기(출력) if 보태기 else None
     낸 = 모으기(공시들, 회사, 식별, 기준일, 있던=있던 if isinstance(있던, dict) and 있던.get("형식") == 형식 else None)
     os.makedirs(os.path.dirname(os.path.abspath(출력)), exist_ok=True)
     io.open(출력, "w", encoding="utf-8").write(json.dumps(낸, ensure_ascii=False, indent=1))

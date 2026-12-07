@@ -2,7 +2,7 @@
 """기준일 — 가정 파일의 두 날짜(평가기준일 · 재무기준일)를 한 곳에서 푼다(2026-10-25 결정 · 설계/0_결정.md).
 
   평가기준일 T  정보 마감일 = 분석하는 날. 값 · 시장 자료(무위험이자율 · ERP · 베타 창 끝 · 신용스프레드 · 종가 · 주식수) ·
-                정보 경계(T 뒤에 처음 생긴 사건만 「뒤」) · 레터가 이 날을 쓴다.
+                정보 경계(T 뒤에 처음 생긴 사건만 「뒤」)의 날.
   재무기준일 F  T 전에 제출된 마지막 정기보고서(감사 · 검토를 거친 재무상태표)의 기간 끝 = 회사의 분기말.
                 기간축(실적 열 · 첫 예측 열) · 원천 받기 · 운전자본 · 유무형자산 기초가 이 날을 쓴다.
 
@@ -79,7 +79,7 @@ def 이월연수(가정):
 
 
 def 자료경계(가정):
-    """레터가 「재무 자료 기준일 뒤에 공표돼 값에 닿은 자료」(레터부록 `기준일뒤자료`)를 부르는 말과 검증 경계(2026-10-26).
+    """「재무 자료 기준일 뒤에 공표돼 값에 닿은 자료」(레터부록 `기준일뒤자료`)를 부르는 말과 검증 경계(2026-10-26).
     옛 판(F = T): 「평가기준일 뒤」 — 공표일 > T. 이월 판(F < T): 「재무 자료 기준일과 평가기준일 사이」 — F < 공표일 ≤ T(평가기준일 뒤 자료는 값에 쓰지 않는다)."""
     try:
         F, T = 재무기준일(가정), 평가기준일(가정)
@@ -104,6 +104,52 @@ def 분기말인가(d, 결산월=12, 허용=분기말허용일):
             후보.append(_월말(y, m))
     가까 = min(후보, key=lambda x: abs((x - d).days))
     return abs((가까 - d).days) <= 허용, 가까
+
+
+def 공시결산월(raw폴더):
+    """첫 사용자 시험(MSFT 6월 결산). `_raw/submissions.json`(sec_fetch)의 fiscalYearEnd(MMDD)로 회사 회계연도 끝 달을 읽는다.
+    끝 날이 분기말허용일 안(52 · 53주 결산의 「0201」 따위)이면 앞 달로 본다. 없으면 companyfacts dei CurrentFiscalYearEndDate(--MM-DD).
+    돌려주는 것: (달 | None, 근거 글 | None)."""
+    import os                                                 # noqa: PLC0415
+    def _달(mmdd, 곳):
+        try:
+            m, d = int(mmdd[:2]), int(mmdd[2:4])
+        except (TypeError, ValueError):
+            return None, None
+        if not (1 <= m <= 12 and 1 <= d <= 31):
+            return None, None
+        달 = (m - 2) % 12 + 1 if d <= 분기말허용일 else m
+        return 달, "%s fiscalYearEnd %s" % (곳, mmdd)
+    try:
+        with io.open(os.path.join(raw폴더, "submissions.json"), encoding="utf-8") as f:
+            s = json.load(f)
+        r = _달(("%s" % (s.get("fiscalYearEnd") or "")).strip(), "SEC submissions")
+        if r[0]:
+            return r
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        with io.open(os.path.join(raw폴더, "companyfacts.json"), encoding="utf-8") as f:
+            cf = json.load(f)
+        u = (((cf.get("facts") or {}).get("dei") or {}).get("CurrentFiscalYearEndDate") or {}).get("units") or {}
+        값 = sorted(((x.get("filed") or "", x.get("val") or "") for v in u.values() for x in v if isinstance(x, dict)), reverse=True)
+        if 값:
+            return _달(값[0][1].replace("-", "")[-4:], "SEC companyfacts dei CurrentFiscalYearEndDate")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None, None
+
+
+def 결산월어긋남(가정, raw폴더):
+    """가정 기간.결산월 이 공시결산월과 다르면 (가정 달, 공시 달, 근거), 같거나 모르면 None."""
+    달, 근 = 공시결산월(raw폴더)
+    if not 달:
+        return None
+    try:
+        결 = int((((가정 or {}).get("기간") or {}).get("결산월")) or 12)
+    except (TypeError, ValueError):
+        결 = 12
+    return None if 결 == 달 else (결, 달, 근)
 
 
 def 기준일들(가정):

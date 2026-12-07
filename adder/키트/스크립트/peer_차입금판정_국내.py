@@ -12,7 +12,8 @@
     2. 표준 계정 패턴(차입금·사채·리스부채)에 안 걸린 **「금융부채」 이름 계정**(파생·매입채무 제외)
        을 미배정 금융부채 후보로 모은다. 합이 **임계 = min(총자산 1%, 500억)** 미만이고
        차입금이 0 이 아니며 `차입금_확인필요` 가 없으면 **자동 통과**
-    3. 아니면 **주석 큐** — 「미배정 X억(임계 이상)」 또는 「차입금 0/확인필요」
+    3. 아니면 **주석 큐**, 「미배정 X억(임계 이상)」 또는 「차입금 0/확인필요」.
+       `peer_조립.py` 가 이 산출을 읽어 큐에 오른 동종을 βU 본값에서 뺀다(확정 파일이 덮으면 풀린다)
     4. 자동 통과도 근거 칸에 「표준 계정 조립 · 미배정 X억(임계 미만)」을 적는다 — 비워 두면
        「안 본 것」과 구별이 안 된다
     곁 표시: 「기타금융부채가 자기자본 1% 초과면 주석에서 이자부만 분리」 해당 계정을 따로 적는다.
@@ -102,7 +103,8 @@ def main():
     ap.add_argument("--reprt", default="11012")
     ap.add_argument("--임계율", type=float, default=0.01, help="총자산 대비 (기본 1%%)")
     ap.add_argument("--상한억", type=float, default=500.0, help="임계 상한(억) — min(총자산×율, 상한)")
-    ap.add_argument("--출력", default=None, help="기본 {폴더}/_raw/peers/c2/차입금판정.json")
+    ap.add_argument("--출력", default=None, help="기본 {폴더}/_raw/peers/c2/차입금판정_{표본}.json(표본이 없으면 차입금판정.json)")
+    ap.add_argument("--표본", default=None, help="표본 이름(peer_조립 --표본 과 같게). 표본마다 판정 파일을 가른다(8차 11번)")
     a = ap.parse_args()
     폴더 = os.path.abspath(a.폴더)
     peer = os.path.join(폴더, "_raw", "peers")
@@ -131,7 +133,13 @@ def main():
             continue
         L = json.load(io.open(fp, encoding="utf-8")).get("list", []) or []
         out.append(판정한곳(x, r, L, a.임계율, a.상한억 * 1e8))
-    p = a.출력 or os.path.join(peer, "c2", "차입금판정.json")
+    for r in out:                                   # 조립기(peer_조립.py)가 이 큐를 읽을 때 쓰는 행과 기간을 맞댄다
+        r.setdefault("연도", str(a.year))
+        r.setdefault("보고서", str(a.reprt))
+        if a.표본:
+            r.setdefault("표본", a.표본)
+    # 표본마다 파일을 가른다. 종전에는 넓은 표본 판정이 같은 파일을 덮어 핵심 표본의 큐를 지웠다
+    p = a.출력 or os.path.join(peer, "c2", ("차입금판정_%s.json" % a.표본) if a.표본 else "차입금판정.json")
     if not os.path.isabs(p):
         p = os.path.join(폴더, p)
     os.makedirs(os.path.dirname(p), exist_ok=True)

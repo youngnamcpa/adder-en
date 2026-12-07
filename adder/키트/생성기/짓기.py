@@ -141,6 +141,21 @@ import 고리검사
 위험경고 = ("덧붙인 이름", "등록부 밖의 줄", "범위 가운데 뺀 줄", "범위 가운데 뺀 열", "범위 안의 빈 줄", "범위에넣기",
         "묶음에서 빠진 열", "못 박은 열", "범위 지문 (합계 범위)", "범위 끝의 새 줄", "못 바꾼 참조", "병합")
 서식길들 = ("옛", "표준", "없음")
+수식길이한계 = 8192          # 엑셀 규격: 한 칸 수식 글자 수 상한. 넘으면 파일이 안 열린다(판단값이 아니다)
+# 상한의 몇 할을 넘으면 「수식 길이 임박」 경고를 낼까. 판단값이라 코드에 두지 않고 키트의 스크립트/자체검사문턱.json
+# 「수식길이경보비율」 을 읽는다(수식길이경보비율읽기). 못 읽으면 None 이고 상한만 본다
+수식길이경보비율 = None
+
+
+def 수식길이경보비율읽기(키트=None):
+    """키트/스크립트/자체검사문턱.json 의 「수식길이경보비율」 값. 키트를 안 주면 생성기 곁의 키트(생성기/../). 못 읽으면 None."""
+    곳 = os.path.join(키트 or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "스크립트", "자체검사문턱.json")
+    try:
+        with open(곳, encoding="utf-8") as f:
+            v = (json.load(f).get("수식길이경보비율") or {}).get("값")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return float(v) if isinstance(v, (int, float)) and 0 < v < 1 else None
 
 
 def 칸명세읽기(폴더):
@@ -519,6 +534,19 @@ class _지은이:
 
     def _경고(self, 종류, sid, 자리, 설명, **덧):
         self.경고.append(dict({"종류": 종류, "시트": sid, "자리": 자리, "설명": 설명}, **덧))
+
+    def _칸이름(self, sid, 자리):
+        """수식 길이 알림용 칸 이름: 「시트 이름!칸 (행 ID · 열 ID)」. 좌표를 못 풀면 ID 만."""
+        rid, cid = (list(자리) + [None, None])[:2] if isinstance(자리, (list, tuple)) else (None, None)
+        글자 = (self.열자리.get(sid) or {}).get(cid) if isinstance(cid, str) else None
+        try:
+            n = self.새행(rid) if isinstance(rid, str) else None
+        except (KeyError, ValueError):
+            n = None
+        이름 = self.새이름.get(sid) or sid
+        if not rid:
+            return "%s (%s)" % (이름, 자리)
+        return "%s!%s (%s · %s)" % (이름, ("%s%s" % (글자, n)) if 글자 and n else "?", rid, cid)
 
     # ── ID → 새 좌표 ──
     def 본시트(self, rid):
@@ -951,8 +979,13 @@ class _지은이:
         for 이름 in 붙인:
             if 이름 in 펼침함수:
                 self.펼침.setdefault(이름, []).append((현재sid, 자리))
-        if len(글) > 8192:      # 엑셀은 한 칸 수식이 8,192자를 넘으면 파일을 못 연다
-            self._오류("수식 길이", 현재sid, 자리, "수식이 8,192자를 넘는다(%d자)" % len(글))
+        if len(글) > 수식길이한계:      # 엑셀은 한 칸 수식이 8,192자를 넘으면 파일을 못 연다
+            self._오류("수식 길이", 현재sid, 자리, "수식이 %s자를 넘는다(%s자): %s" % (
+                format(수식길이한계, ","), format(len(글), ","), self._칸이름(현재sid, 자리)))
+        elif 수식길이경보비율 and len(글) > 수식길이한계 * 수식길이경보비율:
+            self._경고("수식 길이 임박", 현재sid, 자리, "수식이 %s자로 한계 %s자의 %.0f%% (경보 비율 %.0f%% 초과): %s" % (
+                format(len(글), ","), format(수식길이한계, ","), 100.0 * len(글) / 수식길이한계,
+                100.0 * 수식길이경보비율, self._칸이름(현재sid, 자리)))
         if 남은자리표시(글):      # 안에서 쓰는 자리표시 글자가 수식에 남았다 — 엑셀이 #NAME? 으로 읽는다
             self._오류("수식 꼴", 현재sid, 자리, "낸 수식 글에 자리표시 글자가 남았다: %s" % 글[:80])
         if 짝볼것:
@@ -1985,7 +2018,7 @@ def 짓기(명세, 배치, 낼곳, 지도곳=None, 엄격=True, 서식길=None, 
         [c["id"] for c in 명세["시트"][sid]["열"]] != 지.새열순서[sid] or
         [r["id"] for r in 명세["시트"][sid]["행"]] != [rid for _, rid in 지.새순서[sid]] or
         any(n != i + 1 for i, (n, _) in enumerate(지.새순서[sid])) or
-        # 행 ID 의 번호 ≠ 놓인 행 — 명세에서 줄을 지운 뒤로는 같은 배치로 지어도 글 속의 「30행」이 그 줄이 아니다(W1 검증의 작은 결함 1)
+        # 행 ID 의 번호 ≠ 놓인 행 — 명세에서 줄을 지운 뒤로는 같은 배치로 지어도 글 속의 「30행」이 그 줄이 아니다
         # (옛 xlsx 의 행 번호를 ID 로 물려받은 줄 — 「옛행」 — 만 본다. 명세로 새로 지은 시트의 줄 ID 는 자리와 무관하다)
         any(옛줄all[rid].get("옛행") not in (None, n) for n, rid in 지.새순서[sid] if rid in 옛줄all)
         for sid in 지.새이름)

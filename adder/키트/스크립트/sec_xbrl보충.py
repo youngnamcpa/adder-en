@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """sec_xbrl보충 — SEC companyfacts 가 아직 싣지 않은 정기 공시(XBRL 있음)의 사실을 그 공시의 XBRL 인스턴스에서 읽어 companyfacts 에 보충한다.
 
-**왜 만들었나(2026-10-24 W13 · 유니버스 TSMC 실측).** companyfacts(`data.sec.gov/api/xbrl/companyfacts`)는 SEC 가 공시를 정리해 내는 2차 자료라
+**왜 만들었나.** companyfacts(`data.sec.gov/api/xbrl/companyfacts`)는 SEC 가 공시를 정리해 내는 2차 자료라
 늦거나 빠질 때가 있다. 실측(TSM): 2026-04-16 접수 20-F(FY2025 · isXBRL 1)가 2026-10-24 조회한 companyfacts 에 없어 원천 조립(13번)이
 FY2024 에서 멈췄다. submissions 의 공시 목록에는 그 20-F 가 XBRL 과 함께 있다 — 그 공시의 인스턴스(`*_htm.xml`)를 직접 읽으면 같은 사실이 나온다.
 **회사 · 업종과 무관하다** — 국내 IFRS 외국 발행인(ifrs-full) · 미국 회사(us-gaap) 모두 같은 길이다.

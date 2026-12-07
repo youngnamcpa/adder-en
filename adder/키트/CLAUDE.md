@@ -1,3 +1,34 @@
+# For readers: what Claude does with this kit (English summary)
+
+This file is the rule book Claude follows when you ask it to value a company in this folder. Most of it is in Korean, which Claude reads; this section tells you, the user, what to expect. The rules below it decide; this summary does not change them. The commands are listed in `README.md` (Quick Start).
+
+**What Claude does.** You type a request such as `Value MSFT for me`. Claude downloads the company's SEC filings once, assembles ten years of reported statements, runs research subagents in parallel (sources, revenue streams, peers and betas, external limits, cost drivers), fills the assumptions file `가정_<TICKER>.json` with a basis for every value, runs the calculation engine and the run chain, and builds the English workbook `짓기/<company>_DCF.xlsx` (18 sheets) and a Letter. It reuses only this folder's scaffold, rules and scripts, never workbooks made for other companies.
+
+**Steps.**
+1. Preflight: Python, packages, SEC contact email, write access (`/preflight`).
+2. Dates and template: valuation date T, financial data date F (the last 10-Q or 10-K period end before T), the company's fiscal year-end month, and a template that fits the business.
+3. Sources: SEC download, ten-year history, reported statements for sheet 13, rule fill of the rows the filings support.
+4. Research and a first rough model, then a rough sensitivity ranking of the inputs.
+5. One stop for your decisions (below), then the forecast, scenarios and narrative.
+6. Run chain: engine, workbook build and fill, self-check, workbook close and English export, cross-check against the engine, hand-off ledger, delivery gate.
+7. Hand-off items and review comments, the Letter.
+
+**Where you decide.** Claude gives candidates and evidence, not the answer, at these points:
+- the questions at the single stop: the credit rating basis for the cost of debt, whether to deduct non-controlling interests, the scenario axes (ranked by sensitivity, with the evidence range of each), and any value the model marks as a person's choice;
+- notices that go ahead unless you object (peer sample, driver map), and correction notices when a fix changes the numbers you were shown;
+- classifications of balances the tools could not place (operating, non-operating, debt);
+- lines no tool can verify: dividends, repurchases and share issues between F and T, closed only with `Human confirmed: <source>` or `Confirmed none: <source>`;
+- hand-off ledger items and review comments on warnings, and reading the earnings call transcript.
+
+**When Claude stops and tells you.**
+- A required preflight item is missing.
+- A step does not produce what it should; Claude says what failed before going on.
+- At the decision stop, until you answer. No research line changes what you were shown while it waits.
+- A value cannot be found in the filings: the cell stays blank and marked unverified. Claude does not make up a number or fill a gap to pass a check.
+- The delivery gate is not passed: Claude reports the open conditions; it does not change values to open the gate.
+
+---
+
 # ADDER (English Edition 1.2.1) — Mandatory US & English Operating Rules
 
 > **CRITICAL — READ THIS SECTION FIRST (OVERRIDES LANGUAGE DEFAULTS BELOW)**
@@ -10,9 +41,38 @@
 >      - Segment and cost-driver display names (`구조.매출구분[*].이름`, `구조.원가줄[*].이름`) — e.g., `"Data Center"`, `"Gaming"`, `"Research and development"`, `"Sales and marketing"`.
 >      - Every assumption's `근거` (Basis — start with `[Filing]`, `[Observed]`, `[Calculated]`, or `[Judgment]`), `출처` (Source), `비고` (Notes), `WACC근거`, `사유`, `검토의견` (Review comments, >= 15 characters in English), `Narrative`, and `서사연결`.
 > 4. **Automatic 17-Sheet English Excel Workbook Output**:
->    - `워크북마감.py` automatically runs `scripts/export_en_workbook.py` at completion: it preserves the coordinate-verified internal copy at `짓기/_internal_ko.xlsx` (for `대조.py` and `자체검사.py`) and exports the user-facing `<Company>_DCF.xlsx` with all 17 English sheet names (`1. Value_per_share` through `17. Driver_map_and_evidence`), English formulas/dropdowns, USD cents formatting, and **zero Korean characters**.
->    - You can also invoke `python -X utf8 scripts/export_en_workbook.py <input.xlsx> <output.xlsx>` directly at any time.
->    - **Valuation Letter / Memorandum (`Letter_<TICKER>.md`)**: Do **not** run the Korean-only `레터.py` / `레터게이트.py` stages (`초안`, `교열`, `편집`, `게이트`). Instead, run `회차실행.py` through `--단계 원천,IR,동인원천,합류,동인진단,동인지도,엔진,짓기,붓기,마감,자체검사,대조,거친바퀴,격자,결합` and generate the English valuation memorandum with `python -X utf8 scripts/build_en_letter.py 가정_<TICKER>.json --workbook <Company>_DCF.xlsx -o Letter_<TICKER>.md`.
+>    - `워크북마감.py` automatically runs `scripts/export_en_workbook.py` at completion: it preserves the coordinate-verified internal copy at `짓기/_internal_ko.xlsx` (for `대조.py` and `자체검사.py`) and exports the user-facing `<Company>_DCF.xlsx` with English sheet names (`0. Summary`, then `1. Value_per_share` through `17. Driver_map_and_evidence`), English formulas/dropdowns and USD cents formatting, then checks the result: Korean left in cells the kit wrote, cells that differ from the kit's translation table, Korean in names or properties, broken links, and a recalculation match against the internal copy (LibreOffice or Excel; without either the match is skipped with a warning). The verdict is stored in the close record (`영문점검`) and the delivery gate (`납품관문`) blocks on a failure. Every cell that still holds a Korean word fails the check, whether a kit tool, the author's own text in the assumptions file, template guidance left unchanged or a quote from a Korean source put it there (the failure names the kind). Only kit file names, command flags and setting keys (`공시채움.py`, `--종가`) stay in Korean and are listed by cell address, so write the assumptions file's prose in English.
+>    - You can also invoke `python -X utf8 scripts/export_en_workbook.py <input.xlsx> <output.xlsx>` directly at any time. For a workbook copied out of the run folder, add `--assumptions <run folder>/가정_<Company>.json` so the `0. Summary` text is paired from that folder's `_raw/요약글.json`.
+>    - **Run chain**: `python -X utf8 스크립트/회차실행.py 돌기 --가정 가정_<TICKER>.json --국가 US` runs the default chain in order and skips stages already done with the same inputs. It assembles the sources, runs the engine, builds and fills the workbook, closes and checks it, cross-checks it against the engine and ends at the delivery gate (`납품관문`). The Korean letter stages and `레터*.py` scripts are no longer in the kit. A stage list such as `--단계 엔진,짓기,붓기,마감,대조` still works; `격자` is gone.
+>    - **Sheet 13 from A2 (before the first run)**: the chain does not copy the assembled statements onto sheet 13. `스크립트/sec_원천.py` writes them to `_raw/원천_조립.json`, and no kit tool moves them into the assumptions file yet, so you move them: each line in its `원천` block goes to `원천.<line>`, one value per actual column in the order of `잔액일`, money amounts divided by `메타.환산배율`, and the source (the tags in `태그`) in `원천근거.<line>`. Share counts are the exception: the A2 table has lines 95, 96 and 97, but the assumptions file has no line 97 (sheet 13 computes it as 95 - 96), so leave 95 and 96 to `공시채움.py` below, do not copy 97, and enter line 98 by hand. Line 98 is a money amount, not a share count: the engine deducts it from equity value in the bridge (sheet 2), so a share count entered there is deducted as dollars. Self-check ⑳ raises an error when the line's evidence reads as a share count or the value equals `관측.우선주.주식수`, and a warning when the value is too large to be the preferred amount, but it cannot catch every case. Write it in the money unit of the assumptions file (the filed amount divided by `메타.환산배율`, like the other money lines) and choose the treatment in `구조.가치조정.우선주`: `없음` (no preferred stock) 98 = 0; `시가차감` (deduct at market value) 98 = preferred shares x preferred price / `메타.환산배율`; `부채성` (redeemable or classified as debt) put the amount in interest-bearing debt and 98 = 0; `지분동등` (economically equal to common, such as convertible preferred) 98 = 0 and put the common-equivalent share count in line 956. Record the preferred share count and price in `관측.우선주` (`주식수`, `종가`, `출처`, `기준일`). A2 reads the preferred carrying amount: it looks for the balance-sheet tags listed under `우선주태그` in `스크립트/sec_원천문턱.json` (PreferredStockValue and related names), and when one has a nonzero value in the financial data date column it records the amount in `_raw/원천_조립.json` under `우선주` as a candidate (tag, values by column and, when filed, the common-equivalent dilutive share count from `우선주전환주식수태그`). It does not copy the amount to line 98, because line 98 depends on the treatment; it raises a source question for line 98 in the hand-off ledger (`넘긴몫.py --보기`), open until line 98 has a value and its evidence, and self-check ⑳ warns while A2 shows preferred stock, line 98 is 0 and the treatment is `없음`. A2 also raises that question, even with line 98 at 0, when the filing carries only a preferred signal: a preferred share count (`우선주주식수태그`), cash from issuing preferred stock (`우선주발행태그`) or preferred dividends (`우선주배당태그`), and ⑳ warns while line 98 is 0 and no treatment is chosen. The tag list is a setting in that file, not in the code, and a filer can tag its preferred stock under a name the list does not have: read the balance sheet and the equity note before choosing `없음`. Then run `python -X utf8 스크립트/공시채움.py 가정_<TICKER>.json --적기` once. Its step ⑤-1 fills US shares issued and treasury shares (lines 95 and 96) from the A2 share rows, and its other steps fill depreciation (77, 78), lease lines (39, 47), single-segment revenue (86) and the non-controlling interest rate (220) by rule. The chain's `사이채움` stage runs only step ⑦ (lines 131 to 135), so without these two steps line 95 stays empty and the engine stops.
+>    - **Between the financial data date and the valuation date**: when the financial data date (F) differs from the valuation date (T), the chain runs two more steps. `스크립트/사이자본거래.py` collects dividends, share repurchases and share issues in (F, T] from SEC filings into `_raw/사이자본거래.json`. The chain's `사이채움` stage (step ⑦ of `스크립트/공시채움.py`) then writes them to sheet 13 lines 131 to 135 (valuation-date column), which the engine carries from F to T. An event the tools cannot read is left blank as unverified, never filled with 0, and the delivery gate stays closed until a person closes it. If your chain does not list these steps, run them before the workbook stages: `python -X utf8 스크립트/사이자본거래.py --가정 가정_<TICKER>.json --국가 US --ticker <TICKER>`, then `python -X utf8 스크립트/공시채움.py 가정_<TICKER>.json --적기`.
+>    - **Closing a line by hand**: enter the value in the valuation-date column of sheet 13 (the assumptions `원천` block) and start the third evidence entry of that line (`원천근거.<line>[2]`) with `Human confirmed: <source>`, or with `Confirmed none: <source>` when there was no event. Name the filing or announcement after the colon. The Korean marks `사람 확인: 출처` and `없음 확인: 출처`, which the kit's own messages print (the hand-off ledger `넘긴몫.py --보기`, self-check and the blank line's closing note), are the same marks (`출처` = source) and work the same way. Replace `출처` or `<source>` with the real source: a placeholder such as `source`, `N/A`, `TBD` or a pending word does not close the line. The source is also refused when it negates the mark or reads as a test entry (`NOT confirmed`, `not verified`, `unconfirmed`, `placeholder`, `not an observed fact`, `TEST ONLY`, `dummy`), and when it claims there was no event but hedges it (`may`, `might`, `could`, `likely`, `apparently`, `subject to change`; a quoted filing sentence and the month May do not count). The kit names the reason in Korean before the closing note: `적은 표지를 받지 않았다(…)` means "the mark you wrote was not accepted (…)", `표지를 부정하는 말 · 시험 표식` means "words that negate the mark or a test mark", and `없음 주장에 양태 낱말` means "a hedge word in a no-event claim". A source with a pending fragment is refused too: a bracketed `(tentative)`, `(interim)` or `(provisional)`, or `가확인` and `임시 확인` (tentatively confirmed); the kit prints `미결 토막 「…」 이 있어 출처로 받지 않는다`, which means "the source holds a pending fragment, so it is not accepted". `Confirmed none` is itself a no-event claim, so a hedge anywhere after it refuses the mark, and "no" followed by a noun such as items, dividends or repurchases counts as a no-event claim. A colon form such as `pending: none` is read as a heading and accepted. A closed value is still compared with the year-to-date value that ends at F: when it equals that value, or the closing text names a year-to-date period (`nine months`, `YTD`) or a period ending on or before F, `사이자본거래.py --닫힘견줌` prints a warning (`닫힘 경보`, closed-value warning). The line stays closed; check that the value belongs to (F, T]. These marks belong in the evidence entry. A `넘긴몫.py --사유 <key> "<reason>"` reason is checked differently: write the decision and its source, because a reason that is only the mark can be refused for stating no decision.
+>    - **Prices (Alpha Vantage)**: US closes and the index proxy come from Alpha Vantage (`ALPHAVANTAGE_API_KEY`). Store the key with `python -X utf8 scripts/preflight.py --save ALPHAVANTAGE_API_KEY` (`/preflight` item ⑪). The free key allows 25 requests a day. When the limit is used up the price and index stages stop and make up no values. Run them again the next day, or save daily closes from a source you are allowed to use as `레터_주가.csv` and `레터_지수.csv` in the run folder (lines starting with `#` name the source, then `date,close`), leave the `주가` and `지수` stages out of the stage list, and give the valuation-date close with `--종가`. The closing price stage (`주가`) is off by default and the chain runs only `지수`: turn it on with `--단계 주가 --종목 <TICKER>` (it writes `레터_주가.csv`), then run the chain with `--종가 <close>`, which fills sheet 13 line 99 and matches it against `레터_주가.csv`. Without `--종가` line 99 stays blank and self-check ⑲ keeps the delivery gate closed.
+>    - **Index stage and the daily limit**: the index stage runs only when F differs from T. When Alpha Vantage refuses it for the daily limit, the stage writes the day, its inputs (jurisdiction, both dates and the index setting) and the message to `_raw/지수받기/한도실패.json`, and later chain runs on the same day with the same inputs do not call Alpha Vantage again: they print the recorded failure. A new day or changed inputs call it again; to retry on the same day, move that file out of `_raw/지수받기/`. Other failures (no key, network) are not recorded. The failure message is in Korean (`하루 한도(무료 키 25회)` = the free key's daily limit of 25 requests). A failed index stage does not close the delivery gate. The closing price stage keeps no such record and calls Alpha Vantage each time it runs. A successful index stage is remembered too (`_raw/지수받기/성공.json`): later chain runs on the same day with the same inputs do not call Alpha Vantage again while `레터_지수.csv` still holds the same number of rows.
+>    - **Earnings material and call transcript (self-check 63)**: self-check 63 closes the delivery gate until the latest earnings material has been read in full. The chain's `IR` stage runs `python -X utf8 스크립트/IR묶음.py 받기 --가정 가정_<TICKER>.json`, which saves the 8-K Item 2.02 exhibits (press release, shareholder letter, slides) of the financial data date's quarter to `_raw/IR/<date>/`. The earnings call transcript is not downloaded by any tool. Read the full transcript and record it with `python -X utf8 스크립트/IR묶음.py 전사 --가정 가정_<TICKER>.json --파일 <transcript.txt> --출처 <URL>` when the site allows a plain download, or with `--출처 <URL> --글자수 <characters without spaces> --화자수 <speakers> --질의응답 예` after reading it in a browser (`--분기 직전` records the previous quarter's call, which the check asks for as a warning). A transcript under 12,000 characters counts as a summary and does not pass. If the company held no call, run `python -X utf8 스크립트/IR묶음.py 해당없음 --가정 가정_<TICKER>.json --까닭 "<reason, at least 10 characters>"`. The tool checks that record against the saved press release, the same 8-K body, saved web material and the reason itself, and refuses it (exit code 1) when one of them has a sentence about a call being held. If the company held a call but no transcript can be obtained, add `--콜있음`: the record then says "call held, transcript not read" and the check raises a warning instead of passing silently. A no-call record already written that conflicts with a filed call sentence is an error for the current quarter and a warning for the previous quarter. When the material and the transcript are read, run `python -X utf8 스크립트/IR묶음.py 읽음 --가정 가정_<TICKER>.json --누가 본선 --메모 "<what changed in the assumptions>"`. `python -X utf8 스크립트/IR묶음.py 점검 --가정 가정_<TICKER>.json` shows what is still missing (exit code 0 when complete). A review comment does not close check 63.
+>    - **Native English build (optional)**: `회차실행.py --언어 en` builds the workbook in English from the generator (`templates/en/`, `짓기/<Company>_DCF.en.xlsx`) and writes the `0. Summary` sheet in English. It needs the English summary manuscript `_raw/요약원고.en.json`; without it the English stages are skipped. The export step above leaves such a workbook as is.
+>    - **Contradiction ledger items (self-check ㉟, R-69)**: Check ㉟ (review number R-69) raises one warning for each critical or high item in the contradiction ledger (`_raw/모순장부.json`, item IDs `M-…`). A one-line review comment in `검토의견.R-69` does not close these warnings, and a hand-off ledger reason (`넘긴몫.py --사유`) does not either. Close them item by item under `건별` (per item) in the same review comment, keyed by the ledger ID, with a status text of at least 10 characters (`장부건별.최소글자` in `스크립트/자체검사문턱.json`), for example `"검토의견": {"R-69": {"의견": "Ledger high items handled one by one", "근거": "_raw/모순장부.json", "작성일": "2026-12-06", "건별": {"M-06-5afd29": "Checked: row 37 FY2023A to FY2025A equals loans and notes payable on the 10-K balance sheet; kept", "M-04": "Resolved as a definition difference: cash capex 1,063 and PP&E change plus depreciation 655 differ by disposals and FX; the forecast uses the cash flow line"}}}`. The self-check names each item still missing in Korean: ``건마다 `검토의견.R-69.건별 = {"M-…": "처리 상태와 까닭"}` 을 적는다`` means "for each item write `검토의견.R-69.건별 = {"M-…": "status and reason"}`". The kit accepts a status text that states how the item ended: resolved against a named source, carried into a scenario, unverifiable with its cause, or kept under monitoring with what is watched. Put the status first: the kit reads the head of the text (the part before the first colon, semicolon or full stop, up to 60 characters; `장부건별열린꼴` in `스크립트/자체검사문턱.json`). A head that says the item is left open, open, pending, unresolved or not resolved (or 미해결, 보류, 남김, 그대로 둠) does not close the item unless resolved, reflected or accepted comes before that word, and the self-check prints ``건별 처리 상태가 열린 꼴(…)이다``, which means "the per-item status is an open form". The kit reads only the head, so "Checked; left open because …" still closes, and words outside that list (for example `on hold` or `TBD`) are not caught: do not use them for an item that is not finished.
+>    - Between the two dates `사이자본거래.py` also reads an ASR (accelerated share repurchase) final settlement in the financial date's quarterly report or an 8-K. It becomes an unverifiable candidate for lines 132 and 135 (shares received, and the cash when the sentence names it), put before the regular repurchase reason, and the lines stay blank until a person closes them. A business combination completed in (F, T] and its cash are kept as a reference event: a candidate change in net debt or non-operating assets that a person decides on. It does not touch lines 131 to 135.
+>    - For a company with a finance arm (captive finance), A2 fills empty debt lines 37, 38, 45 and 46 from the sum of the axis members in the saved XBRL instance (`차원차입` in `_raw/원천_조립.json`) and records the finance members' assets and debt under `금융부문`. DCF fit check 7 (`DCF적합성.py`) warns when the finance segment holds 20% or more of assets or 30% or more of debt, and self-check 51 lists it as R-167 (Korean `금융 부문 비중`). Whether to value the finance arm apart and where finance receivables and finance debt go on sheet 13 is a person's decision. When a balance sheet subtotal leaves 1% of total assets or more unallocated, A2 raises a source question for each large unused balance sheet line, with the filed amount. A reason for a source question whose amount (with a unit) matches no filed amount raises a reason warning (`까닭경보`) in the hand-off ledger but does not stop the close.
+>    - Self-check 71 reads the cash adjustment mark in the notes of WACC basis 10 (`WACC근거.10`): `cash adjustment done` or `cash-adjusted` (Korean `현금 보정 마침`) when the unlevered beta already carries the cash adjustment, `before cash adjustment` or `not cash-adjusted` (`현금 보정 전`) when it does not. The forms are `현금보정표지꼴` in `스크립트/자체검사문턱.json`.
+>    - The closed-value check also reads a one-quarter period. A closing text that names a three-month period ending on or before F (`three months ended August 2, 2026`) raises the closed-value warning. So does a text that names F's own quarter (`in the third quarter`, `in Q3`), or a value equal to the value of F's quarter, when the text has no (F, T] date or declaration word (`payable`, `of record`, `today declared`); a text that cites only an 8-K declaration is not compared with that value. The warning now reaches self-check ⑳ (one warning per line), the hand-off ledger and the delivery gate. The ledger holds a critical line keyed `사이닫힘값:<line>:<value>`; a changed value opens a new line. Correct the valuation-date value to the between-dates value or, when the value is right, close the line with `넘긴몫.py --사유 사이닫힘값:<line>:<value> "<source and the period the value covers>"`. That reason also moves the self-check ⑳ warning to the list. The gate's fix hint says this in Korean: `사이닫힘값 줄(13번 N)은 사람이 닫은 값이 (재무기준일, 평가기준일] 값이 아닐 수 있다는 경보다` means "the closed-value line for line N warns that a value a person closed may not belong to (financial data date, valuation date]". In the closing mark, `no` or `zero` followed by any word is a no-event claim, `to our knowledge`, `we believe`, `we think` and `reportedly` are hedges, `next week` and `next month` are pending words, and a hyphen or dash may stand in for the colon (`pending - none`).
+>    - Between the two dates the kit also reads a passive dividend declaration (`a quarterly dividend of $1.62 per share was declared`, as in a 10-Q subsequent event note) and dates a `today declared` press release by its header date. When an ASR candidate and an unverifiable regular repurchase stand together on lines 132 and 135, the evidence cell opens with one summary of both (`Summary: …` in the English workbook), so the 300-character cut keeps the regular repurchase basis.
+>    - The hand-off ledger reads a reason (`넘긴몫.py --사유`) clause by clause and judges each clause about this line by how it ends. A clause that ends open (in progress, waiting, future, obligation, condition, hedge, question, not finished), such as `still under review`, `the auditor disagrees`, `we will confirm next week` or `which may change`, refuses the reason. A clause that names a disagreement passes when it says there is none (`no disagreement`) or when a later clause says how it ended (`It was resolved on 2026-11-20 at 46 days`); `the disagreement remains` refuses. A reply or consent word closes when it is used as a received fact, a date or a source (`per the company reply dated 2026-11-20`, `consent obtained`, `no reply needed`) and stays open when the reply has not come (`no reply received`). Clauses whose subject is another row (`row 37 is still under review`) or a source document are left out. Write the decision in finished form with its source; if the decision is not made, leave the line open. The kit prints the refusal in Korean: `마디가 끝나지 않은 서술(…)로 … 결정이 아직 열려 있습니다` means "the clause ends unfinished, so the decision is still open", and `이견 「…」 을 적고 그 뒤에 이견을 받는 끝남 마디(…)가 없습니다` means "the reason names a disagreement and no later clause says how it ended". The forms are `넘긴몫까닭경보.가림.마디끝` in `스크립트/자체검사문턱.json`. Self-check ⑭ likewise refuses an effective tax rate reason whose fourth entry ends open (`awaiting`, `once received`, `in progress`, a bracketed `(tentative)` or `[TEST]`; forms `세율까닭열림꼴`). When two linked run folders share a name, the ledger's link notice and warning carry each run's assumptions fingerprint head and ledger time (`가정 지문 …, 장부 작성 …`).
+>    - A reason for a source question that carries a filed amount is checked against sheet 13 at the valuation-date column: `moved to row N` (put, placed, added or included in row N) is refused when row N holds less than the filed amount, and `not put in any row` is refused when a row already holds that amount; `left out of the model` passes when the row is an explicit exclusion. When finance receivables stay outside the bridge while finance debt stays in interest-bearing debt, the ledger raises a reason warning, and DCF fit check 7 raises a finance asymmetry warning (R-167) when the share of finance debt in interest-bearing debt exceeds the share of finance receivables in the bridge by 0.3 or more (`금융비대칭몫` in `스크립트/sec_원천문턱.json`). For a balance sheet with no current subtotals A2 compares total assets and total liabilities with all detail rows, and reads extension tags and dimensional facts of the filed balance sheet (inline XBRL) as unallocated source question candidates, marked as finance receivables or debt when the name looks like one. Values are not moved; a person decides the row. A 52/53-week company whose older 10-K balance dates are calendar month-ends is now recorded from the latest run of year ends on one weekday (at least three years). The earnings call check also reads call sentences such as `investor earnings call` and `4Q 2026 Earnings Call` in an 8-K Item 7.01 or EX-99.2, so a no-call record conflicts with them.
+>    - A value on lines 131 to 135 that a person changed by hand is now checked like a hand-closed line even when no unverifiable event touched it: when the valuation-date value differs from the between-dates output, when the `[Default]` mark the tool left is changed, or when the third evidence entry carries a hand-close mark. Close it with `Human confirmed: <source>` in the third entry (or `Confirmed none: <source>` with the value 0). Self-check ⑳, the hand-off ledger (key `사이확인불가:<line>`) and the gate print the head `사람이 바꾼 사이 자본거래 값이 사람닫음 표지로 닫히지 않았다: 13번 N`, which means "a between-dates value a person changed is not closed with a hand-close mark: line N". A `Confirmed none` mark on a nonzero value is refused (`없음 표지 「…」 인데 기준일 열 값이 … 이다` means "a none mark, but the valuation-date value is …"). A no-event claim must name an event (`no buybacks`, `no dividends declared`; `no change in policy` alone does not close the line), and a claim that also says an event took place (`approved`, `declared`, `repurchases of 1M`) does not close it: the kit prints `없음 주장이 사건(…)에 대한 것이 아니라` ("the no-event claim is not about an event") and `없음 주장과 함께 사건 「…」 이 있다고 적어` ("the text says an event took place next to the no-event claim"). A clause of the source that ends open is refused with `마디 「…」 끝이 열림` ("the clause … ends open"); a document described in a relative clause (`a plan which may be used`) is not a hedge.
+>    - The closed-value check reads `three months ended D` as the quarter of F when the period starts before F, even if D is after F, does not count a date after `ended` or `through` as an (F, T] mark, and reads year-to-date words as arithmetic when the closing text names a date range that starts after F (`covers August 3 to November 1, 2026`). A `--사유` reason on a `사이닫힘값` line that names only periods ending on or before F is refused: `사유가 재무기준일 … 이하 기간만 적었다` means "the reason names only periods on or before the financial data date". Name the (F, T] period or date (declaration, record or payment date, or a range that starts after F), or say that the earlier value stands in for it (`upper bound`, `as a proxy`, `(F, T] amount not filed`). The kit also reads a record date written as `holders … at the close of trading on` and an `announced today … has declared` release dated by its header. When a periodic report says an authorization was fully used in a month after F, the line 132 reason carries a candidate (the authorization total less the repurchases up to F) as text only (`Candidate (reference only, not entered as a value)` in the English workbook); it does not hold when part of the authorization was used before the year-to-date period began.
+>    - The hand-off ledger closes a disagreement only with a clause about this line (another row, `only` or `partly` does not close it), keeps `once received`, `upon receipt` and a reply due date open, reads text in brackets as its own clause, reads business facts in progress (`receivables continue to grow`) as reasons rather than open decisions, reads `does not agree` as a disagreement, and accepts `withdrew the objection`, `which was pending, has concluded` and `this row is final`. Amounts in an English reason are matched to the cited note (from `NOTE 1:` to the next note) or to the companyfacts value with the same tag and year. A source question accepts `Added to row N` and `not put in any row` as decisions, and `left out` for debt is refused when that amount is in no row, unless finance debt and finance receivables are both left outside the bridge. A2 prefers 10-K and 10-Q facts over DEF 14A and S-8 facts for the same date, reads company extension axes for debt, and raises a source question when a line jumps five times or more between columns while the filings disagree. The finance asymmetry check is measured both ways, and for a company with a finance segment the R-165 and R-167 signals carry a fingerprint (`(의견에 적을 수: …)` means "can be written in the review opinion: …") that the review opinion quotes to close them. Self-check ⑭ reads open forms outside the first two entries with the ledger's clause rules. The link notice names the fingerprint of the assumptions file (`가정 파일 지문`) and the warning the fingerprint written in the ledger and result files (`장부 · 결과 파일에 적힌 가정 지문`).
+>    - A `Confirmed none` claim (value 0) on a line where the tool raised an unverifiable event is now matched to that event. It is refused when the tool read an (F, T] event amount for the line (`없음(0)으로 닫았는데 도구가 (F, T] 사건을 읽었다` means "closed as none (0), but the tool read an (F, T] event"), and otherwise it closes only when the text carries a mark that covers (F, T]: a range or a month that starts after F, a declaration or payment word, or an 8-K or press release dated after F. The quarterly report for F covers only up to F and is not such a mark (`없음 주장이 도구가 세운 확인 불가 사건(…)을 맞대지 않았다` means "the no-event claim does not answer the unverifiable event the tool raised"). A month whose first day is on or before F (`in October 2026` when F is October 2) and a later quarter name without a date (`fourth quarter`) are not marks. The line stays open in self-check ⑳, the hand-off ledger and the gate.
+>    - A hand-close mark now closes only a no-event claim or a source that confirms the value. A source that says an event was decided (`dividend declared`, `buyback approved`, `결의함` meaning "resolved") is refused even with a value, while `paid` can confirm a value. Hearsay (`as management said`, `IR told us`), an unfinished check (`not finished`, `incomplete`, `yet`, so `no buybacks as yet` is refused too) and an exception or future condition (`other than`, `except`, `for now`, `is expected`) are refused wherever they stand. A modal verb inside quotes (`"may" be declared`) is not a decision. The kit prints `사건 「…」 이 있다고 적어` ("says the event … took place"), `전언` (hearsay), `끝나지 않은 확인` (unfinished check), `예외 · 앞날` (exception or future) and `끝나지 않은 서술` (an unfinished clause, judged with the hand-off ledger's clause rules). Self-check ⑳ and the ledger now print an open line's value with `닫는 표지 없음` ("no closing mark") or `적은 닫는 표지를 받지 않음` ("the closing mark written was not accepted"), and `엔진은 이 값 … 을 그대로 이월 다리에 쓰는데 사람이 닫지 않은 값이다` means "the engine uses this value in the bridge although no person closed it"; only a blank line says `엔진은 빈칸을 0 으로 읽어` ("the engine reads the blank as 0").
+>    - A `--사유` reason on a `사이닫힘값` line is accepted only when it names an (F, T] date or period or says that the earlier value stands in as a proxy or upper bound. A quarter name (`third quarter`, `Q3`, `3Q`, `quarter ended`), a range that starts on or before F and a reason with no period (`per the 10-Q`) are refused: `분기 이름 「…」 은 (F, T] 표지가 아니다` means "a quarter name is not an (F, T] mark", `범위 「…」 가 재무기준일 이하에서 시작한다` means "the range starts on or before the financial data date", and `사유에 (재무기준일 …, 평가기준일 …] 기간 · 날짜가 없다` means "the reason names no date or period between the two dates". The closed-value check now also compares a hand-closed value with the year-to-date and quarterly values of periods that ended before F (up to 370 days before, `F앞값일` in `스크립트/사이자본거래문턱.json`) when the value is that value rounded to its own digits (`값 = F 앞 기간 값` means "the value equals the value of a period before F"), reads `quarter ended F`, and does not read a bracketed date without an event word or a cover page share date as an (F, T] mark. This comparison needs a fresh `사이자본거래.py` run; an older `_raw/사이자본거래.json` has no such values.
+>    - The hand-off ledger closes a disagreement with a lone resolving clause (`it was resolved`) only for the nearest disagreement before it, and reads account names in a resolving clause against the assumption row names, so a clause about another account does not close this line. A reply or dispute in progress (`reply "pending"`, `has not withdrawn`) stays open, `did not object` does not keep the line open, and after a past objection `fixed at X` alone is refused (`지난 반대 뒤 해소 마디가 없다` means "no clause resolves the past objection"). `agreed with the auditor at N days` is refused when N is not in the line's text, a number in a dropped draft tail is matched only with the source after it, and the ledger reads note heads such as `(23) Subsequent Event` and `12. Profit per share`. Self-check ⑭ judges the fourth entry of an effective tax rate reason with the same clause rules, accepts facts in progress or ahead (`the exemption continues`) and keeps `partly confirmed` open. A link notice that caught a run folder whose ledger and result files hold no assumptions fingerprint says so (`… 가정 지문이 없어 … 지문으로 확인하지 못했습니다` means "no assumptions fingerprint, so it could not be checked by fingerprint").
+>    - A2 raises a source question for a contingent consideration liability (from companyfacts and the fair value axis facts of the saved instance) when its valuation-date value is 1% of total assets or more, with the filed amount; in earlier columns only it adds a caution. A column jump question also stands when the tag chosen for a line differs between columns and the value jumps more than five times; the question is unnumbered (`열간 급변 N …`, a column jump on line N), so moving values with A2 does not close it and only a reason does. When finance debt and finance receivables are both taken out of the bridge, DCF fit check 7 warns when interest-bearing debt leaves out non-finance debt (`차입 누락`, share `차입누락몫` in `스크립트/sec_원천문턱.json`) and names the A2 source debt. A review opinion may write the R-165 and R-167 fingerprints in English as `Exclusion fingerprint <hex>` and `Finance fingerprint <hex>` (or `Financial fingerprint <hex>`; `지문영어낱말` in `스크립트/자체검사문턱.json`); a number without the hex is still refused. The driver source reads employee counts with the company name as subject and adds two groups in one sentence (hourly and salaried, full-time and part-time; `직원구분낱말` in `스크립트/동인원천문턱.json`).
+>    - A `Confirmed none` claim that cites a document is now matched to the documents filed between the two dates that `사이자본거래.py` saves (`사이문서` in `_raw/사이자본거래.json`: form, Item and event date, and for a saved 8-K its subject and period end). The claim is refused when the cited document records this line's event or the tool raised this line's unverifiable event from it (`없음 주장이 인용한 문서가 이 칸 사건을 적었다` means "a document the no-event claim cites records this line's event"), and when a cited 8-K is not evidence: an earnings release (Item 2.02) for a period that ends on or before F, an Item other than 7.01 or 8.01, an 8-K on another subject or filed before F, an accession number missing from the filing list, or a 10-Q cited as an 8-K (`없음 주장이 인용한 8-K 가 (F, T] 에 사건이 없다는 근거가 아니다` means "an 8-K the no-event claim cites is not evidence that there was no event between the two dates"). On a line where the tool raised no unverifiable event, another cited source such as the 10-Q still closes the line next to such an 8-K. A `Confirmed none` that sets to 0 an (F, T] event the tool entered from the filings ([Filing]) is reopened (`도구가 (F, T] 사건을 읽어 이 칸에 넣었다` means "the tool read an (F, T] event and entered it on this line"). The closing hint no longer offers the date of an 8-K after F as a way to close: the date of an earnings release or an officer 8-K is not evidence of no event.
+>    - A US between-dates output built by an earlier kit (`_raw/사이자본거래.json` without the keys in `미국산출필수키` of `스크립트/사이자본거래문턱.json`: values before F and the document list) is reported: `사이자본거래.py --닫힘견줌` ends with a finding (`옛 산출 경보`, old output warning), the hand-off ledger holds the critical line `사이미실행` (`사이 자본거래 산출이 옛 판이다` means "the between-dates output is an old version"), and self-check ⑳ and the gate stay closed until the between-dates stage runs again (`회차실행.py 돌기 --단계 사이,사이채움`). A refused `--사유` reason on a `사이닫힘값` line is now kept on that ledger line under `사유못닫음` (`사유` the reason, `까닭` the refusal, `시각` the time); a reason already accepted for the same key stays. When F's balance sheet has no dividends payable tag but the earlier annual report has one, the line 133 note reads `F 태그 없음` ("no tag at F") instead of "no balance at F". The hand-close decision forms add `approved maintaining … dividend` and `dividend of $X per share declared`; a no-event claim on a nonzero value is refused (`사건 없음을 적었는데 기준일 열 값이 …` means "says there was no event but the valuation-date value is …"); and hand close and self-check ⑭ judge open clauses with the same function as the hand-off ledger (`마디열림판정`) plus the extra open forms `열림판별덧꼴` (hearsay, `not finished`, a negated `yet`, `partly confirmed`, `confirmed except`).
+>    - A2 compares each column of a line filled from tags of different breadth with the broad tag and raises an unnumbered question when double counting and a missing item offset (`열마다 넓은 태그 상쇄`, broad tag offsets by column); a broad tag change that explains a subtotal gap is written as one assembly note. A column jump reason is matched to the current row value on sheet 13 and the question reopens when the value changes (`사유 못 닫음`, reason cannot close). A company without a finance segment axis whose finance receivable balances (installment, loan or device payment receivables) reach 1% of total assets gets a use question for them (`유동화차입표지`, `할부채권제외꼴` in `스크립트/sec_원천문턱.json`). Without a segment axis, the missing debt check (`차입 누락`) takes as its floor the surface debt less the amounts a person set apart on explicit exclusion or debt-like rows, and its warning head (`차입 누락(금융 차입 · 금융채권 비대칭)`, missing debt with the finance debt and receivables asymmetry) reaches the hand-off ledger line and the gate. Self-check ㉘ warns when indefinite-lived intangible assets (companyfacts `IndefiniteLived…` at the valuation date, such as spectrum licenses; `무기한무형` in `스크립트/자체검사문턱.json`) seem to sit in the amortisation base of line 18. The company type table adds US telecom words, a software type removed by financial ratios is not brought back by relative weight, and employee count sentences in the present tense (`has`, `employs`) are read last. A contradiction ledger status written as `resolved` (any case) is read as resolved and the original text is kept (`상태원글`).
+>    - Hand-off ledger reasons: `agreed with the auditor at N days` is refused whenever N is not the current value; hearsay such as `said in the call` stays open; a lone `it was resolved` with no disagreement before it stays open. Account names in a reason are matched to the other row names after removing spaces and a current or non-current qualifier: a name that equals another row or its component is another row, and a name that contains this line's name or that another row also holds is undecided. `the former` and `the latter` pick the earlier or later of two disagreements.
+>    - **First-user fixes (fiscal month, anchors, kept values)**: `가정열맞춤.py` takes `--결산월 <month>` and writes `기간.결산월` before relabeling the columns. When `_raw/` holds the SEC submissions (or companyfacts dei) and their fiscal year end differs from `기간.결산월`, `가정열맞춤.py` stops without changing the file and `sec_fetch.py` ends with exit code 1 after the download; both print the command to fix it (`결산월 어긋남` means "fiscal month mismatch", `고칠 명령` "command to fix"). A 52/53-week year end in the first days of a month counts as the month before. When the history check (`이력판정.py`) ran without the periodic anchors, DCF fit check `DCF적합성.py` does not judge history and names the anchor step (`sec_앵커.py --결산월 N`, then `이력판정.py`); when the anchors appeared later it asks only for the history check again (`이력: 재료 없음` means "history: no material"). The between-dates fill (`사이채움`) no longer erases a value or text a person wrote on lines 131 to 135 whose mark was refused: it lists the cell as not filled with the reason and the way to close it. A refusal on line 133 caused by a dividend declaration (`declared`, `결의`; `사람닫음배당낱말꼴` in `스크립트/사이자본거래문턱.json`) adds how to write it: the cash paid in (F, T] with `Human confirmed:` and the payment and document, or 0 with `Confirmed none:` when payment is after T; the amount declared at F stays in dividends payable. When F's balance sheet has no dividends payable tag and no earlier value, the 10-Q note sentence that places the declared dividend in a liability line (`미지급배당원문꼴`) is quoted under `F 태그 없음`. A2 reads annual acquisition cash filed only in a company extension tag (`사업결합확장꼴` in `스크립트/sec_원천문턱.json`), writes it for that year under `사업결합.확장태그` with a caution and a source question (`회사 확장 태그의 인수 현금`). The US company type reads an Item 1 head split by formatting, adds software and cloud words, and when no type word scores it holds the financial fingerprint candidate as a question (`물음: 유형 낱말 점수가 모두 0`). The Letter names a dividend declaration refusal, a history check without anchors and extension tag acquisition cash in English. `스크립트/명세지문.json` carries the fingerprint of the current line spec (sheet 15 check text changed), so scaffolds built by this kit fill without a fingerprint error.
+>    - **Valuation Memorandum (`Letter_<TICKER>.md`)**: generate it with `python -X utf8 scripts/build_en_letter.py 가정_<TICKER>.json --workbook 짓기/<Company>_DCF.xlsx -o Letter_<TICKER>.md` (the workbook sits in `짓기/`). The memo states the delivery gate result, the open items in `_raw/넘긴몫.json`, entries marked TEST ONLY, defaults still awaiting a person, whether the earnings call transcript was read (from `_raw/IR묶음.json`: a `해당없음` no-call record or a summary prints "earnings call transcript not read", a no-call record that the kit's call check (`IR묶음.콜근거`) contradicts is called a conflict with the filing, and a `--콜있음` record prints "earnings call held but the transcript was not read"), and the (F, T] capital transaction bridge. It reads the scenario cell address from the workbook's coordinate map. Without a workbook file it says that no workbook was found. When the source assembly (`_raw/원천_조립.json`) records them, the memo also states how the model's column names map to the company's own fiscal year names (the model names a year by the calendar year in which it ends, so a 10-K's "fiscal 2025" ending in early 2026 is the `FY2026A` column), which reported years of a 52/53-week company had 53 weeks, and cash paid for business combinations inside the year-to-date column as filed (first from `사업결합.기준일누계` in the source assembly, which marks that cash as an acquisition candidate with a note and, at 0.1% of the last full year's revenue or more, a source question; the memo says whether the kit only marks the column or its acquisition size check lists it). Without that information it writes none of these lines. A hand-closed line 131 to 135 that the closed-value check flags gets a line naming why (the year-to-date value or the value of F's quarter, or the period the closing text names). A line changed by hand without an accepted hand-close mark reads "changed by hand but not closed with a hand-close mark", a refused hand-close mark names the kind of refusal in English, and a closed-value warning whose `--사유` reason the kit refused stays open and says why the reason was refused. A `Confirmed none` line that the kit reopens because the tool read an event on it reads "closed as none by hand but reopened by the kit" with the reason in English; a closed-value warning names the earlier period whose value the line equals; and a refused closed-value reason names the quarter name, the range that starts on or before F, or the missing period. A refused closed-value reason that the ledger keeps for the current value is quoted with its English refusal and time; a refusal kept for an earlier value is not written. A `Confirmed none` reopened because a cited document records the event, because a cited 8-K is not evidence, or because the tool had entered the event on the line says so in English, and an old between-dates output is named with the way to rebuild it. The memo also names a possible missing debt (DCF fit check 7) and indefinite-lived intangibles in the amortisation base (self-check 28) when the kit raises them.
 > 5. **English Preflight & Setup Commands**:
 >    - Preflight check: `python -X utf8 scripts/preflight.py` (or `/preflight`)
 >    - Save SEC contact email privately: `python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL`
@@ -26,9 +86,9 @@
 
 ## 먼저 — 모델링 요청을 받았으면 읽기 전에 던진다
 
-**첫 도구 호출이 갈래 발사여야 한다. 이 파일을 다 읽고 나서 던지면 늦다.**
+**첫 도구 호출은 A1(공시 원본 받기)이고, 갈래 발사는 A1 이 끝난 바로 뒤다. 이 파일을 다 읽고 나서 던지면 늦다.**
 규칙과 절차서가 3,000줄이 넘어 읽는 데 앞머리가 통째로 드는데, 그동안 아무 갈래도 안 돈다.
-갈래는 네트워크를 타고 몇 분씩 걸리므로 **먼저 던져 놓고 그 사이에 읽는다.**
+A1 은 몇 분 걸린다. **A1 을 백그라운드 셸로 걸어 두고 그 사이에 읽는다.** A1 이 끝났다는 알림을 받으면 바로 갈래를 던진다(아래 「A1 먼저」).
 
 던질 것 다섯. 프롬프트는 `.claude/갈래/` 에 파일로 있으니 그대로 쓴다 — 그 자리에서 새로 쓰지 않는다.
 
@@ -40,9 +100,25 @@
 
 **시작 시점은 둘로 갈린다**(2026-10-16 — 순서도와 같은 그림).
 
-    t=0(첫 호출)   B1 · C1(경로 ① — 싼 층) · D · 금리 · 시장 자료(`market_data.py`)
-    A1 뒤         관문(DCF 성립 · 모델 형태) → A2 · A3 · C1-b(부문 비례 슬롯 — A1 이 받은 원문의 부문 비중)
+    t=0(첫 호출)   A1(`dart_fetch.py` · 미국 `sec_fetch.py`) · 금리 · 시장 자료(`market_data.py`), 셸만
+    A1 뒤         B1 · C1(경로 ①, 싼 층) · D 발사 · 관문(DCF 성립 · 모델 형태) 다음 A2 · A3 · C1-b(부문 비례 슬롯, A1 이 받은 원문의 부문 비중)
 
+**A1 먼저, 갈래 B1 · C1 · D 는 A1 이 끝난 뒤에 던진다(5차 · 6차 회차 1번).** B1 · C1 · D 는 A1 이 받은 공시 원문을 읽는다. 갈래를 먼저 던지면 공시 없이 끝난다.
+두 회차 모두 처방이 듣지 않았다. 5차는 갈래를 백그라운드로 던졌는데 갈래가 끝날 때까지 본선 차례가 돌아오지 않았다. 6차는 Agent 호출과 A1 을 한 응답에 넣었는데
+하네스가 한 응답의 도구 호출을 차례로 돌리고 Agent 호출은 그 갈래가 끝날 때까지 막아, A1 이 갈래 뒤(11분 뒤)에 돌았다. 두 번 다 B1 · D 를 공시 국면만 다시 던졌다.
+어느 하네스에서든 맞는 차례는 이것이다.
+
+    1. 첫 응답: A1 하나(가정열맞춤이 필요하면 앞에 잇는다, `python 스크립트/가정열맞춤.py … && python 스크립트/dart_fetch.py …`).
+       셸을 백그라운드로 걸 수 있으면(run_in_background) 걸어 두고 이 파일을 읽는다. 못 걸면 끝날 때까지 기다린다.
+       준비점검 · 금리 · 시장 자료(`market_data.py`)처럼 공시를 읽지 않는 셸 명령은 A1 과 함께 걸어도 된다.
+    2. A1 이 끝난 다음 응답: 갈래 B1 · C1 · D 를 던진다. 갈래를 백그라운드로 던질 수 있으면 그렇게 하고 그 사이 관문 · A2 · A3 차례로 간다.
+       백그라운드가 안 되는 하네스면 세 갈래를 한 응답에 함께 던지고 끝날 때까지 기다린다(A1 이 이미 끝났으니 공시를 읽는다).
+    3. 한 응답에 Agent 호출과 A1 을 함께 넣지 않는다. A1 을 갈래보다 앞 응답에 둔다.
+
+갈래 산출의 `사유` 에 「A1 미도착」 이 있으면 A1 이 끝난 뒤 그 갈래를 **공시 국면만** 다시 던진다(B1 · D 지시문의 「다시 던질 때」). 버리지 않고 같은 파일에 이어 쓴다.
+`회차실행.py` 는 원천 · 동인원천을 고른 실행에서 A1 산출이 없으면 이 차례를 화면에 알린다.
+
+A1 앞에 가정 템플릿을 `가정.json` 으로 복사했으면 먼저 `python 스크립트/가정열맞춤.py 가정.json --평가기준일 YYYY-MM-DD [--재무기준일 YYYY-MM-DD]` 를 돌린다. 템플릿의 날짜와 열은 보기 값이라 그대로 두면 `--가정` 이 보기 날짜의 보고서를 받고 열도 보기 날짜에 남는다(2026-12-03 2차 결함대장 3).
 A1 원본 확보는 본선이 한다 — `dart_fetch.py --회사 … --가정 가정.json`(손으로 주면 `--기준일` = 재무기준일 · `--평가기준일` = 평가기준일 — 「평가 설정」 날짜 둘) 한 줄이 API 재무 · 앵커와 **원문 둘 이상**(기준일 보고서 —
 정정본 우선 · 최신과 과거 사업보고서)을 함께 받는다(미국 `sec_fetch.py --기준일 …` 은 **기준일 분기 보고**(기간 끝 ≤ 기준일 + 7일 중 가장 늦은 정기 보고 — 제출이 기준일 뒤여도) · 직전 보고 ·
 기준일 앞 마지막 연차 · 기준일 뒤 첫 보고 원문 — 2026-10-25 FX-C · `--기준일` 없이 받으면 옛 동작(최신 둘)이라 기준일 뒤 10-Q 만 남을 수 있다). 관문 ③ · C1-b · A2 · A3 가
@@ -80,7 +156,8 @@ D 는 이 계산에 안 든다(상한이 B1 과 같아 대개 먼저 끝난다).
   국내 5분·미국 12분)가 있다. **후속 단계가 기다리는 것은 CP2 까지다. CP3 에 묶지 않는다.**
 - `.claude/갈래/F_투자능력.md` 는 **멈춤 문항을 낸 즉시** 던진다(깊이 등급 1). 약정액 · 공시 투자 계획(CP1) → 능력(생산설비 · 매장 ·
   서버 · 좌석 · 인원 · 파이프라인) · 능력 한 단위당 투자 · 리드타임 · 램프업(CP2). 능력 증분과 프로젝트 투자를 **값으로 짝지어**(검사 ㊷) 동인 지도의 성장 CAPEX ·
-  매출 Q 노드에 넘긴다. 2 · 3등급은 도구 판(`python 스크립트/투자능력.py --공시만`)만.
+  매출 Q 노드에 넘긴다. 2 · 3등급은 도구 판(`python 스크립트/투자능력.py --공시만`)만. 도구 판은 등급과 무관하게 `회차실행.py` 사슬의
+  「투자능력」 단계(동인원천 뒤 · 외부 호출 없음)가 돌린다(6차 회차 8번). 깊이 1 에서 F 갈래를 빼도 `_raw/투자능력.json` 이 선다. F 갈래가 쓴 판은 덮지 않는다.
 
 **멈춤을 안 막는다고 병목이 없는 것이 아니다** — 워밍 창의 셋이 늦으면 4단계(값 확정)가 밀린다. 그래서 셋 다 체크포인트와 SLA 가 있다.
 
@@ -108,15 +185,23 @@ WebFetch 가 있는가 — 읽기만 한다)을 더했다. **회차를 열면 `p
 `status: "실패"` 와 사유를 남기고, 본선은 그 갈래를 직렬로 대신하지 않고 멈춰 묻는다. DART MCP 는 ADDER 가 공시를 찾아 쓰는
 연결이다(한국 회사면 필요 — 준비점검 ⑩). 법령 MCP 같은 다른 범용 연결은 있으면 쓰는 선택 재료다. 없거나 끊겨 있으면 그 사실을 적고, 가정의 원천 칸에 적는 재무 수치는 여전히 DART · SEC API 직접 호출에서만 받는다.
 
-**준비점검은 열일곱 항목이다(2026-10-25 온보딩 — 위 문단을 지우지 않고 보완한다).** ⑯ ECOS_API_KEY · ⑰ KOSIS_API_KEY(선택 — 있음과 꼴만 본다)가
-더해졌다. 키트 도구는 아직 두 키를 읽지 않는다 — 없어도 회차는 돈다. 필수 키(OpenDART 인증키 · SEC 연락처)가 둘 다 없고 둘 다 「나중에」도 아니면
+**준비점검은 열여덟 항목이다(2026-11-29 — 아래 문단을 지우지 않고 보완한다).** ⑱ DATA_GO_KR_KEY(공공데이터포털 주식시세 — 국내 종목) · ⑲ ALPHAVANTAGE_API_KEY(미국 종목)가 더해졌고 ⑯ ECOS_API_KEY 는 국내 지수와 원화 환율에 쓴다. 시세는 `시세창구.py` 가 이 공식 창구들에서 받는다 — 종전 창구(네이버 금융 `api.finance.naver.com` · `m.stock.naver.com` · 야후 `query1.finance.yahoo.com`)는 robots.txt 가 자동 접근을 전부 금지해 쓰지 않는다. 키가 없으면 값을 만들지 않고 멈춘다(금지된 창구로 돌아가지 않는다). 무료 창구는 수정주가를 주지 않아 국내는 기준가격(종가 − 대비)의 어긋남으로, 미국은 분할 내역으로 앞 구간을 고친다 — 국내 쪽 방법은 실제 분할 종목으로 검증하지 못했다(조정한 날을 `사건[]` 으로 낸다). 국내 쪽 방법은 실제 키로 다시 확인했다(2026-11-29 — 5대1 분할 둘의 날짜와 계수, 주식배당 권리락을 잡았고 분할 계수는 주식수 비율로 맞춘다). 미국은 무료 키가 일봉을 최근 100거래일만 주므로 회귀 창은 주봉 계열(`미국주별`)로 받는다 — 평가기준일이 그보다 앞이면 그날의 일별 종가는 받지 못한다(값을 만들지 않는다). 공식 창구의 주봉은 다 끝난 주만 주므로 기준일이 든 주가 덜 끝났으면 그 앞 주가 마지막이다. 미국 지수는 무료 공식 창구가 없어 S&P 500 을 따르는 상장지수펀드로 대신한다. 키는 설치 때 `준비점검.py --설치` 한 번으로 차례로 받는다.
+
+**준비점검은 열여섯 항목이다(2026-10-25 온보딩 — 위 문단을 지우지 않고 보완한다).** ⑯ ECOS_API_KEY · ⑰ KOSIS_API_KEY(선택 — 있음과 꼴만 본다)가
+더해졌다. ⑤ 는 쓰지 않는 번호다(레터 영상 점검을 걷었다. 번호는 당기지 않았다). 키트 도구는 아직 두 키를 읽지 않는다 — 없어도 회차는 돈다. 필수 키(OpenDART 인증키 · SEC 연락처)가 둘 다 없고 둘 다 「나중에」도 아니면
 준비점검이 첫 시작 안내를 띄우고 종료 1 로 멈춘다(어느 나라 회사도 받을 수 없다). 발급 · 설치 절차는 키트 폴더의 `시작하기_인증키.md` 이고, 배포본에는 어떤 키도 넣지 않는다.
 
 **A1(원본 확보)은 본선이 먼저 한다.** 관문(현금흐름할인법 성립 판정)이 그 산출물을
-바로 기다리기 때문이다. A2 · A3 부터 갈래로 가른다.
+바로 기다리기 때문이다. A2 · A3 부터 갈래로 가른다. A1 을 부르는 때는 갈래 발사보다 앞 응답이다(위 「A1 먼저」).
 
 **검증은 넷을 나란히 던진다** — V1 · V2 · V3(`.claude/갈래/V1_검증.md` …)과 **V4 동인지도검증**(`.claude/갈래/V4_동인지도검증.md`).
+던지기 전 덤프는 재계산본에서 뜬다(6차 회차 15번). `회차실행.py` 의 「재계산본」 단계가 LibreOffice 로 다시 저장한 사본을 `_회차실행/재계산/` 에 두고
+`_회차실행/재계산/재계산본.json` 에 상태를 적는다. 상태가 「됨」 이 아니거나 원본해시가 지금 워크북과 다르면 덤프에 값이 없다. 그때는 V 갈래에 그 사실을 넘기고 V 는 값 판정을 하지 않는다.
 V4 는 동인 지도와 엔진 `구조` · 가정 값 · 근거가 서로 맞는지, 연결 검사 ㊶~㊽ 과 자체검사 52(시나리오 전파)의 결과를 읽는다. 깊이 등급 3 은 V4 를 안 던지고 연결 검사만 본다.
+
+**기법 검토 갈래 S 는 신호 단계 뒤, 워크북에 붓기 앞에 한 번 던진다**(`.claude/갈래/S_기법검토.md`). 먼저 `python 스크립트/기법검토.py 가정.json` 으로 재료를 짓는다.
+S 는 기법마다 쓸지 적고 되돌릴 재료, 반영 권고, 사람이 정할 것을 돌려준다. 가정은 고치지 않는다. 닫힘은 자체검사 72(R-185)가 본다.
+S 가 본 뒤 가정을 고치면(값이든 근거든) 회차실행 「기법재료」 가 재료를 다시 짓고 「기법검토」 대조는 불통이 된다. 불통 글이 바뀐 기법 줄을 이름하니 S 에 그 줄만 다시 보게 하고 재료해시를 고친 뒤 `--단계 기법검토` 를 다시 돈다. 가정 고침이 끝난 뒤 S 를 던지면 이 되풀이가 없다.
 
 ## 어디를 고치는가 — 이 문서를 여는 첫 규약
 
@@ -263,15 +348,14 @@ V4 는 동인 지도와 엔진 `구조` · 가정 값 · 근거가 서로 맞는
 | 국내 재무데이터 | DART OpenAPI. 인증키는 환경변수 `OPENDART_API_KEY` |
 | (F, T] 자본거래(재무기준일 뒤 · 평가기준일까지 — 증자 · 자기주식 · 배당 · 전환 · 행사) | 국내 OpenDART `list.json`(고유번호 · F − 120일 ~ T · 모든 종류) → `document.xml` 표(`공시표.py` 격자) · 미국 SEC 8-K(배당 선언 · Item 3.02) — `python 스크립트/사이자본거래.py --가정 가정.json --회사 <고유번호>` → `_raw/사이자본거래.json`(「사이자본거래/1」). 값은 원문 표에서만 · 못 읽은 사건은 확인 불가 · 0 으로 메우지 않는다(2026-10-25 날짜 둘) |
 | 신고서 재무(상장 직후 · 분할 신설 — 정기 연간 3해 미만) | 미국 EDGAR 원문(S-1 · F-1 · 424B · 10-12B 확정 판 하나 — `sec_fetch.py --신고서`) · 국내 OpenDART `list.json?pblntf_ty=C` → `document.xml`(증권신고서 · 투자설명서 확정 판 · 분할로 생긴 회사는 원문 분할 문장 → 고유번호 대조표 정확 일치로 분할회사를 잇는다 — `dart_fetch.py --신고서`) → `신고서재무.py` → `_raw/신고서재무.json`(「신고서재무/1」). 값은 원문 표에서만 · 감사인 보고서가 덮는 기간만 「감사」 · 분할 부문 재무는 참고 이력(2026-10-25 Y1) |
-| 독립 리서치 보고서(국내) | 한국IR협의회 기업리서치센터 `www.kirs.or.kr/research/<research22_1 인소싱 · research 아웃소싱 · valueup 밸류업>.html?mode=search&area=code2&keyword=<종목코드>`(키 · 로그인 없음 · PDF 는 `w4.kirs.or.kr/download/…` 바로 받기). `python 스크립트/kirs_리포트.py 받기 --종목 <6자리> --기준일 <평가기준일> --게시판 모두` → `_raw/리포트/KIRS_<종목>_<날짜>.pdf` · `.txt` · `KIRS_<종목>.json`(「KIRS리포트/1」). 인증서는 운영체제 저장소(`truststore`). **축만 가져온다 — 증권사 리포트와 같은 규칙**(2026-10-25 결정) |
+| 독립 리서치 보고서(국내) | 한국IR협의회 기업리서치센터 `www.kirs.or.kr/research/<research22_1 인소싱 · research 아웃소싱 · valueup 밸류업>.html?mode=search&area=code2&keyword=<종목코드>`(키 · 로그인 없음 · PDF 는 `w4.kirs.or.kr/download/…` 바로 받기). `python 스크립트/kirs_리포트.py 받기 --종목 <6자리> --기준일 <평가기준일> --게시판 모두` → `_raw/리포트/KIRS_<종목>_<날짜>.pdf` · `.txt` · `KIRS_<종목>.json`(「KIRS리포트/1」). 인증서는 운영체제 저장소(`truststore`)를 쓰고, 없으면 AIA 중간 인증서를 받아 certifi 로 검증한다. 둘 다 안 되면 확인 불가로 건너뛰고 종료 코드 0. **축만 가져온다 — 증권사 리포트와 같은 규칙**(2026-10-25 결정) |
 | 채권 수익률 | 금융투자협회 채권정보센터. 국고채와 등급별 회사채를 같은 곳에서 받는다 |
 | 다모다란 | **자료 페이지에서 링크를 찾아 받는다.** `pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html` |
-| 주가·지수·환율 | 네이버페이 증권. 국내와 해외를 같은 곳에서 받는다.
+| 주가·지수·환율 | 공식 창구(`스크립트/시세창구.py`). 국내 종목은 공공데이터포털 주식시세(`DATA_GO_KR_KEY`), 국내 지수 · 원화 환율은 한국은행 경제통계(`ECOS_API_KEY`), 미국 종목은 Alpha Vantage(`ALPHAVANTAGE_API_KEY` · S&P 500 은 SPY 로 대신). 네이버 금융 · 야후 금융은 robots.txt 가 자동 접근을 금지해 쓰지 않는다(2026-11-29) |
 | 대만 상장사 재무(연결 · 개별, 분기 · 연간) | 公開資訊觀測站(MOPS) `mopsov.twse.com.tw/server-java/t164sb01?step=1&CO_ID=<종목>&SYEAR=<서기>&SSEASON=<1~4>&REPORT_ID=<C 연결 · A 개별>` — **인라인 XBRL**(ifrs-full 태그 · 맥락) · 키 없음 — `tw_원천.py` → `_raw/companyfacts.json` 에 companyfacts 꼴로(ADR 없는 회사는 새로 짓는다) → `sec_원천.py` 가 그대로 조립 (2026-10-24 W13) |
 | 대만 원주 종가 | 臺灣證券交易所 `STOCK_DAY`(일별 · 민국 연도) — `tw_원천.py --종가 YYYY-MM-DD` → `_raw/tw/종가_<종목>_<날짜>.json`(휴장이면 앞 마지막 거래일) — TPEx(上櫃) 종목은 이 창구 밖 (2026-10-24 W13) |
 | SEC companyfacts 지연 | 공시 색인(`Archives/edgar/data/<cik>/<접수번호>/index.json`)의 XBRL 인스턴스(`*_htm.xml`) — `sec_xbrl보충.py` — submissions 의 XBRL 정기 공시 가운데 companyfacts 가 본문 사실을 싣지 않은 것을 인스턴스에서 보충(비차원 · 표준 이름공간만 · 더하기만 · `_보충` 출처) (2026-10-24 W13) |
 | 미국 · 해외 발행인 부문 매출 · 부문 손익(연간 · 분기 · 누계) | 공시 색인(`Archives/edgar/data/<cik>/<접수번호>/index.json`)의 XBRL 인스턴스(`*_htm.xml`)와 라벨(`*_lab.xml`) — `sec_부문.py` — **companyfacts 는 비차원 사실만 싣는다**. 표준 부문 축(`us-gaap:StatementBusinessSegmentsAxis` · `ifrs-full:SegmentsAxis` 꼴)의 차원 사실 → `_raw/부문매출.json`(「부문매출/1」). 원문 HTML 표 읽기보다 먼저다 (2026-10-25 Y3-2) |
-지수는 `chart/domestic/index/KOSPI` · `KOSDAQ` · `chart/foreign/index/.INX` |
 
 | **국내 전 상장사 본표 전 계정(패널)** | OpenDART 공시정보활용마당 「재무정보 일괄다운로드」 `opendart.fss.or.kr/disclosureinfo/fnltt/dwld/main.do` — 사업연도 · 보고서 · 재무제표(BS · PL · CF · CE) ZIP(탭 TXT · cp949 · 표준 항목코드). 로그인 · 인증키 없이 세션으로 받힌다(2026-10-22 실측 — 2015~2026 · 172 ZIP). `dart_일괄패널.py` 가 상세 패널(`기저율/일괄/상세_{연도}.csv`)로 짓는다. **회사 하나의 재무는 여전히 fnlttSinglAcntAll — 이것은 패널(같은 집단) 용도다** |
 | **주석 태그(XBRL 원본)** | OpenDART `api/fnlttXbrl.xml?crtfc_key&rcept_no&reprt_code` → ZIP 안 인스턴스(`*.xbrl`) — 성격별 비용 · 유형자산 변동(종류 축) · 인건비 태그. 2025FY 부터 비금융 전 상장사. `주석태그.py` 가 A3 텍스트 추출값과 대사한다(재무 주석이라 재무기준일의 보고서를 찾는다 — `기준일.재무기준일` · 2026-10-25 날짜 둘) |
@@ -385,7 +469,7 @@ X-계열로 보탠다 — 스킬 `/모순장부`). **장부에 오른 모순이 
   배당 같은 자본거래는 **이월 다리**(2번 165 · 167)에 든다. 잠정실적은 검토 전 숫자라 **실적 열에 넣지 않는다** — 근거 칸에 「사이(잠정)」 딱지.
   (F, T] 기간의 정기보고서는 재무기준일의 정의상 T 뒤에 제출된 것이라 「뒤」다(제출일이 T 이하로 보이면 F 를 옮긴다).
   **값에 넣지 않는다(「뒤」)** — T **뒤에 처음 생긴** 사건과 발표, T 뒤 주가 · 금리. 그날 시장이 알 수 없던 정보를 넣으면 「그날의 가치」가 아니라
-  사후 평가가 된다. 레터에 **「평가기준일 후 사건」** 으로 따로 적고(레터부록 `기준일후사건[]` · 사이 자본거래 목록의 T 뒤 항목), 값을 바꿀 정도면
+  사후 평가가 된다. **「평가기준일 후 사건」** 으로 따로 적어 두고(사이 자본거래 목록의 T 뒤 항목. `레터부록.json` 의 `기준일후사건[]` 은 옛 회차 호환으로 받고 싣는 시트는 없다), 값을 바꿀 정도면
   **평가기준일을 옮긴 새 회차**를 연다. 섞어 쓰지 않는다.
   **앞을 보는 발언(가이던스 · 전망 · 계획 발표)은 공표일로 가른다** — T 이하에 공표된 것만 쓴다. 처음 공표가 T 전이면 T 뒤 문서가 다시 말해도 쓴다(`첫공표일`).
   **애매하면 사람에게 묻는다** — 「IR 레터(T 뒤 발간)의 신작 일정은 T 전 발표의 재확인인가, 새 발표인가」처럼. 근거 칸에 문서의 발간일과 그 내용이
@@ -416,32 +500,25 @@ X-계열로 보탠다 — 스킬 `/모순장부`). **장부에 오른 모순이 
   B1 이 채운 칸이 안 덮이는가 · **출처가 다르면 같은 이름도 다른 줄인가.** 셋째가 핵심이다 —
   첫 판은 값이 `값` 칸에 있다고 보고 견줬는데 실제 산출물은 능력을 `GWh`, 시장을 `2025`·`2030` 에 담아서
   **같은 공장을 다르게 말해도 조용히 넘어갔다.** 고정된 값 칸을 찾지 말고 **칸마다 견준다.**
-- **레터 v21 — 문체 조문에 셋이 붙었다 (2026-09-29).** 종전 v20 은 말투(경어·작업어·상투어·일인칭)와
-  구조(빈 슬롯·문형 반복)만 봤다. 생성기는 구조화된 값만 쓰므로 초안은 깨끗한데, **5단계 편집이
-  집어넣는 것**을 막을 장치가 없었다. 셋을 더한다 — 셋 다 `레터.py` 와 `레터게이트.py` 양쪽에서 돈다.
+- **저자 글에 넣지 않는 문체 둘 (2026-09-29).** 요약 원고와 근거 칸의 글에 적용한다. 기계 검사는 없다. 쓰는 쪽이 지킨다.
     · **AI 비문** — ① 무생물끼리 만난다(「값이 만난다」·「두 방법이 만난다」) ② 이중 피동(「되어진다」)
       ③ 과잉 명사화(「~하는 자리입니다」·「~할 차례입니다」) ④ 범주 불일치(「것은 ~하는 자리입니다」)
-      ⑤ 번역투(「에 다름 아니」·「에 있어서」·「로 인하여」). **사람이 무언가를 만나다(= 맞닥뜨리다)는 정상이라 안 잡는다.**
+      ⑤ 번역투(「에 다름 아니」·「에 있어서」·「로 인하여」). **사람이 무언가를 만나다(= 맞닥뜨리다)는 정상이다.**
       「A와 B가 만난다」는 겹친다·맞물린다·맞아떨어진다로 가른다
-    · **유치어** — 그냥·진짜·너무·엄청·되게·짜치·대박·어마어마. 클라이언트 산출물에 설 자리가 없다
-    · **조판** — 줄 끝 공백·이중 공백·문장부호 앞뒤 공백·전각 문장부호·강조 표시(`**`) 안 공백·
-      숫자와 `%` 사이 공백·머리 계단 건너뜀. **`**` 는 짝으로 세어 여는 쪽 뒤와 닫는 쪽 앞만 본다** —
-      `\*\*\s` 로 한 번에 훑으면 「**값** 입니다」 같은 정상 문장이 통째로 걸린다(실측 오탐 308건)
-  그리고 **내기 전에 `줄다듬기()` 로 꼴을 맞춘다** — 줄 끝 공백을 털고, 빈 줄 셋 이상을 둘로 줄이고,
-  파일 끝을 줄바꿈 하나로 맞춘다. 검수로 잡기 전에 안 생기게 하는 쪽이 낫다.
-  **회사명에 주석을 넣지 않는다** — `메타.회사명` 은 레터 제목과 첫 문장에 그대로 나간다.
-  예시 파일이 「가상정밀(주)  ← 예시. 실제 종목이 아니다」였고 그 두 칸 공백이 레터 제목까지 갔다.
-- **v14 배선과 레터 문장층은 회귀가 안 본다 — `python 스크립트/_v14시험.py` 를 함께 돌린다.** (2026-09-09 신설) 닻은
+    · **유치어** — 그냥·진짜·너무·엄청·되게·짜치·대박·어마어마. 독자에게 가는 산출물에 설 자리가 없다
+- **회사명에 주석을 넣지 않는다.** `메타.회사명` 은 워크북 파일 이름과 0번 요약 머리에 그대로 나간다.
+  예시 파일이 「가상정밀(주)  ← 예시. 실제 종목이 아니다」였고 그 두 칸 공백이 산출물 제목까지 갔다.
+- **v14 배선은 회귀가 안 본다 — `python 스크립트/_v14시험.py` 를 함께 돌린다.** (2026-09-09 신설) 닻은
   `회귀기준선/이전_v13/예시_v14.json`(한시적 현금흐름 · 제약 · 역산 · 독자 층이 다 찬 보기를 v13 꼴로 옮긴 것)이고, 그 가정으로 스캐폴드를
-  짓고 붓기→엑셀재계산→대조→레터(문체 검수)까지 한 번에 돈다.
-  엔진·붓기·레터·레터1부·자체검사를 고쳤으면 회귀·검사시험·조사시험·v14시험 넷을 다 통과해야 배포다.
+  짓고 붓기, 엑셀재계산, 대조까지 한 번에 돈다.
+  엔진·붓기·자체검사를 고쳤으면 회귀·검사시험·조사시험·v14시험 넷을 다 통과해야 배포다.
 - **배선을 늘렸으면 끈 판만 돌리지 말고 켠 판도 대조한다.** (2026-09-10 신설 · v12 판의 기록) v12 에서는 연동 기준 스위치 넷을
   **끈 판과 켠 판 각각** 붓기→엑셀재계산→대조로 돌리는 시험(`_v15시험.py`)이 있었다. v13 에서 그 스위치가 걷히고 원가 줄마다
   `구조.원가줄[].연동기준` 을 고르게 되어 시험은 `보관/` 으로 갔다(`보관/읽어두기.md`). 남는 교훈은 둘이다 —
   새 갈래(구조 값)를 열면 **그 갈래를 쓰는 가정으로 짓고 부어 대조 0곳**을 본다. 그리고 **「켠 판도 0곳」만으로는 모자란다** —
   아무것도 안 물려도 0곳이 나온다. **값이 실제로 달라지는지를 함께 확인한다**(당시 실측: 주당 33,901 → 34,296).
 - **회귀는 값만 보는 것이 아니다 — 조사 표(`_조사시험.py` 30건)가 함께 돈다.**
-  기준선 두 벌은 주당가치 숫자만 보는데, **받침 판정은 레터의 모든 문장에 걸리는 층**이라
+  기준선 두 벌은 주당가치 숫자만 보는데, **받침 판정은 도구가 짓는 모든 문장에 걸리는 층**이라
   조사가 틀려도 값 회귀는 멀쩡히 통과한다. 실측: 「21,900원였습니다」·「4.18조 원로」·
   「16.61bn USD이 됩니다」·「영구성장률으로도」가 **회귀 두 벌을 통과한 채로 나갔다.**
   **값이 아니라 글이 틀리는 종류는 값 회귀가 못 잡는다** — `조사()` 를 건드렸으면
@@ -469,6 +546,8 @@ X-계열로 보탠다 — 스킬 `/모순장부`). **장부에 오른 모순이 
 
 - 각 단계의 「나와야 하는 것」을 확인하고 통과하면 다음으로 간다
 - 통과하지 않으면 멈추고 무엇이 안 됐는지 먼저 알린다
+- **가정을 세우기 전에 `.claude/갈래/추정방법.md` 를 읽는다.** 변수마다 무엇을 먼저 보고(차례), 무엇에 견주고(닻), 무엇과 맞물리는지를
+  회사와 무관한 순서로 적었다. 본선의 판단 칸과 B · E · F 갈래가 같은 순서를 쓴다. 끝의 여섯 물음은 7단계를 닫기 전에 한 번 더 본다
 - **이 폴더 밖의 파일을 찾아 쓰지 않는다.** 다른 회사를 평가하며 만든 워크북·빌더 스크립트가
   컴퓨터 어딘가에 있어도 쓰지 않는다. 그 회사의 판단이 섞인 물건이고 무엇이 섞였는지 알 수 없다.
   **재사용하는 것은 이 폴더의 빈 스캐폴드와 규칙 파일과 조회 스크립트뿐이다**
@@ -484,8 +563,9 @@ X-계열로 보탠다 — 스킬 `/모순장부`). **장부에 오른 모순이 
   **문항 여부는 거친 민감도로만 정한다 — 축의 근거 신뢰도로 빼지 않는다**(2026-10-16, S1 리뷰). 근거 강도는 **범위의 폭**을 정할
   재료이지 **물을지 말지**를 정할 재료가 아니다. 신뢰도 「약」인 축이 민감도 상위면 오히려 문항으로 올리고 문항 문장에
   「근거 약 — 범위를 넓게」를 싣고 B2 보강(CP2)을 그 문항에 묶는다. 순위의 질은 축마다 **근거 범위**(B1 `근거범위` — 관측 최저 · 최고)의
-  양 끝으로 민 변화에 달려 있다 — 3-1 배선 때 B1 축에 **`가정번호`** 를 적으면 거친 바퀴(`거친바퀴.py`)가 그 축을 근거 범위 양 끝으로
-  밀고, 가정 번호가 없는 축은 `B1축_미배선` 으로 따로 보인다(조용히 빠지지 않게).
+  양 끝으로 민 변화에 달려 있다 — 3-1 배선 때 B1 축의 가정 번호를 **본선 소유 `_raw/축배선.json`** 에 적으면(`거친바퀴.py --배선 "축 이름=034"`. 합본에는 적지 않는다)
+  거친 바퀴(`거친바퀴.py`)가 그 축을 근거 범위 양 끝으로 밀고, 가정 번호가 없는 축은 `B1축_미배선` 으로 따로 보인다(조용히 빠지지 않게).
+  잇지 않은 축은 넘긴 몫 장부의 「미배선 축」 미결로도 오른다(2026-12-03). 배선하거나, 담지 않을 축이면 축배선 줄이나 축 항목의 `안담은사유` 에 까닭을 20자 넘게 적어 닫는다.
   **한 표 · 한 잣대(2026-10-17 S9-01 · 02).** 거친 바퀴는 축 후보 · 이름 손잡이(정상수준 · 고점구간 · 도달연도 · RONIC) · 분해 파라미터 · 판단 칸을
   **한 표**에 싣고, 모두 **근거가 허용하는 범위의 양 끝**으로 민다. 범위의 출처 차례 — 판단 칸(E) → B1 · B2 `근거범위` → 사람이 준 폭 ·
   선언 손잡이의 `범위` + `근거` → 엔진 자 실적(그 줄의 실적 열 · 엔진이 같은 정의로 낸 실적 열 — 회계연도 셋 이상) → 운영 동종 · 관측 →
@@ -499,7 +579,7 @@ X-계열로 보탠다 — 스킬 `/모순장부`). **장부에 오른 모순이 
   직선 감쇠한다고 보고 예측기간 평균을 낸다 — 높은 성장이 예측기간 내내 이어진다고 보지 않는다(창을 예측 연수로 늘리면 관측이 짧은 회사는 범위가
   서지 않고, 짧은 창은 한 해 극단값을 평균에 댄다). **구조 해는 뺀다** — `관측.구조블록시작연도` 의 해와 사업결합 취득이 전년 매출의 5% 이상인 해 **와 그 다음 해**(기중 인수 · 분할은
   다음 해가 첫 온전한 해라 그 해의 연 증가율에도 연결 기간 차가 남는다 — S10R2-N6-a · 2026-10-18 손개입 개선 1 · A2 구조 단절 후보 · 사업결합 모름 배수 해도 같다)(인수 효과는
-  유기 성장이 아니다). **바깥 자를 붙인다** — `관측.시장성장`(1차 자료의 시장 연성장률)과 C2 운영 동종의 매출 CAGR 중앙값이 범위 밖이면 범위를 그쪽으로
+  유기 성장이 아니다). 변화점(`_raw/변화점.json`) 후보만으로는 빼지 않는다(2026-12-01). 고정 배수 자가 같은 해를 짚은 후보만 앞 구간을 빼고, 변화점만 짚은 후보는 그 줄의 비고에 「자르면 범위가 이렇게 된다」 를 나란히 싣는다. 자르려면 사람이 `관측.구조블록시작연도` 를 적는다. **바깥 자를 붙인다** — `관측.시장성장`(1차 자료의 시장 연성장률)과 C2 운영 동종의 매출 CAGR 중앙값이 범위 밖이면 범위를 그쪽으로
   넓힌다. **지금 값은 범위와 같은 자로 잰다**(`거친바퀴._지금값` 한 함수 — 증가율 줄은 예측 열 평균, 영구 줄은 영구 열, 수준 줄은 첫 예측 열 대비 연 증가율.
   표 · 문항 · ㊶ 답 대조가 같은 함수를 쓴다 — S9R2-N2 · S10-10). 영구기간 열의 성장은 g 가 정한다.
   재료는 엔진 4번 실적(구분 금액 · 판매량 · 판매단가 지수) → A3 공시(`_raw/매출구분판정.json` 의 Q지표 · P지표 → 판매량공시 · 사업지표 · 판가공시).
@@ -518,8 +598,9 @@ X-계열로 보탠다 — 스킬 `/모순장부`). **장부에 오른 모순이 
   **범위가 없는데 참고 폭으로도 ±5% 를 넘는 손잡이(상위 3)는 범위 자체를 묻는 문항(`범위문항`)으로 올린다** — 결정 3 이 「근거 범위가 없어 묻지 않음」으로
   끝나지 않게. 문항은 네 요소 뼈대에 범위를 댈 자리(`공급처` — 예: 매출 줄은 B1 근거범위 · A3 판매량 · 판가, 정상 수준은 Narrative 근거 표)를 싣고,
   사람의 답(범위 + 근거)은 `민감도.손잡이[]`(이름 손잡이도 `{"손잡이": 이름, "범위", "근거"}`)에 적으면 다음 바퀴에서 그 출처로 순위에 든다.
-  문항마다 `답틀`(그 손잡이를 적을 JSON 한 줄 · 지금 값 · 자)을 싣는다. 답의 `범위` 는 지금 값 대비 가감으로 읽고, 두 끝이 지금 값을 감싸는 절대값이면
-  절대값으로 읽고 비고에 「절대값으로 읽었다」를 남긴다(`범위꼴: "절대"` 로 못 박을 수 있다 — S9R2-N2).
+  문항마다 `답틀`(그 손잡이를 적을 JSON 한 줄 · 지금 값 · 자)을 싣는다. 답의 `범위` 는 지금 값 대비 가감으로 읽는다. 칸의 값으로 적으려면
+  `범위꼴: "절대"` 를 함께 적는다(엔진 `민감도.범위풀기` 한 곳이 풀고 엔진 표 Ⅲ · 거친 바퀴 · 결합 민감도 · 요약 글이 같이 쓴다. 꼴을 빠뜨린 가감 범위가
+  0 을 감싸지 않고 지금 값을 감싸면 비고로 경보만 단다. 2026-12-03 결함 19).
   B1 축의 `근거범위` 는 지금 값을 감싸지 않아도 그 값 그대로 쓴다(범위 밖으로 순위에 남는다 — 가장 물어야 할 칸). 병합(`스트림병합.py`)은
   `근거범위` 가 빈 축을 `근거범위_빈축[]` 에 적고 경보한다.
   같은 대상의 줄은 한 줄로 합치고, 같은 이야기의 줄(같은 매출 구분의 가동률 · 수율)은 한 손잡이로 묶는다. 율 줄은 정의역을 건다
@@ -629,7 +710,7 @@ python 스크립트/naver_price.py --ticker 011230 --domestic --부터 20230601 
 python 스크립트/sec_fetch.py --ticker PLTR                  # CIK 역조회·제출 이력·companyfacts → _raw/
 python 스크립트/htm2txt.py                                  # 받아 둔 10-K·10-Q htm → 표 구조 살린 txt
 python 스크립트/market_data.py --date 2026-06-30            # 무위험이자율·ERP·스프레드 캐시
-python 스크립트/naver_price.py --ticker PLTR                # 주봉 시세 (국내는 --domestic, 지수는 --index)
+python 스크립트/sec_주봉.py --tickers PLTR,^GSPC --기준일 2026-06-30   # 주봉 시세(공식 창구 Alpha Vantage. ^GSPC 는 SPY 로 대신)
 ```
 
 - SEC 는 WebFetch 로 열면 403 이 난다. **User-Agent 에 연락처(`SEC_CONTACT_EMAIL`)를 붙인 requests 로만 간다** — 키트 sec 도구가
@@ -639,7 +720,7 @@ python 스크립트/naver_price.py --ticker PLTR                # 주봉 시세 
 ## 실행 환경 (윈도우)
 
 - **처음이면 준비점검**(2026-10-23 · 연구/준비점검_mcp_설계_20261023.md) — `python -X utf8 스크립트/준비점검.py`(명령 `/준비점검` · `/preflight`). 파이썬 · 패키지 · 엑셀 · DART 키 · SEC 연락처 · 접속 · DART MCP · 기저율 패널 · 버전 · 쓰기 자리 열세 항목을 끝까지 보고 표 한 장. 키 · 연락처는 `--저장 OPENDART_API_KEY`(표준 입력 · 화면에 안 보임)로만 받고 **값은 화면 · 로그 · 파일 어디에도 적지 않는다**. `_raw/준비점검.json` 은 신호파일 목록에 있어 자체검사 51 이 「준비점검 없이 · 30일 넘게」를 참고로 알린다. 플러그인 매니페스트(`.claude-plugin/plugin.json`)의 version 은 `버전.json` 의 ADDER 와 같아야 한다(도구상태점검 ③). `.mcp.json` 은 서버 쪽 S1 · S2(독자 키 헤더 · 저자 키 폴백 제거) 전까지 비워 둔다 — 채울 항목은 `.mcp.예시.json`
-  위 줄을 지우지 않고 보완한다(2026-10-25 온보딩): 항목은 **열일곱**이다 — ⑭ 법령 조회 · ⑮ 갈래 권한 · ⑯ ECOS_API_KEY · ⑰ KOSIS_API_KEY(선택 · 있음과 꼴만 ·
+  위 줄을 지우지 않고 보완한다(2026-10-25 온보딩): 항목은 **열여섯**이다(⑤ 는 쓰지 않는 번호) — ⑭ 법령 조회 · ⑮ 갈래 권한 · ⑯ ECOS_API_KEY · ⑰ KOSIS_API_KEY(선택 · 있음과 꼴만 ·
   키트 도구는 아직 두 키를 읽지 않는다). `--설치` 는 빠진 키를 하나씩 묻고(빈 값이면 「나중에」), OpenDART · SEC 가 둘 다 없으면 첫 시작 안내 뒤 종료 1 — 절차는 `시작하기_인증키.md`
 - **긴 한글이 든 파이썬은 셸 히어독으로 넘기지 않는다.** 파일로 쓴 다음 실행한다. 따옴표와 역슬래시가 셸에서 한 겹 풀려 문자열이 깨진다
 - **긴 한글이나 정규식이 든 파이썬은 셸을 거치지 않는다 — 실행이든 수정이든 같다.**
@@ -651,7 +732,7 @@ python 스크립트/naver_price.py --ticker PLTR                # 주봉 시세 
     실측 ① 「이 줄」 → 「이 항목」 으로 바꾸다 **「매출이 줄어도」가 「매출이 항목어도」**
        가 됐다. 「줄」이 「줄다」의 어간이기도 하기 때문이다
     실측 ② 「기타」 → 스트림 이름으로 바꾸다 **「수수료·기타」가 「수수료·전자담배」**
-       가 됐다(레터 `사람말로()` — 그때는 「홑낫표로 감싼 자리만 바꾼다」로 막았다)
+       가 됐다(옛 레터 생성기의 `사람말로()` — 그때는 「홑낫표로 감싼 자리만 바꾼다」로 막았다)
   **셋을 지킨다.**
     · **문장 또는 충분히 긴 구를 통째로** 바꾼다. 낱말 하나를 목록에 넣지 않는다
     · 굳이 짧은 것을 바꿔야 하면 **앞뒤 경계를 함께 넣는다** — 「이 줄이」·「이 줄은」처럼
@@ -659,7 +740,7 @@ python 스크립트/naver_price.py --ticker PLTR                # 주봉 시세 
     · **치환한 뒤 결과를 읽는다.** 바꾼 낱말이 다른 낱말의 어간인지 그 자리에서 확인한다 —
       「줄·선·판·세·값」 처럼 흔한 한 글자는 거의 언제나 걸린다
   이 규약은 **회차 산문(`근거`·`서사`)을 손볼 때 특히 걸린다** — 값이 아니라 글이라
-  검사도 회귀도 안 잡고, 레터에 그대로 인쇄돼야 보인다
+  검사도 회귀도 안 잡고, 워크북에 그대로 실려야 보인다
 - 콘솔 인코딩이 `cp949`라 `—`·`−`·일부 기호가 출력에서 터진다. **결과를 화면에 찍지 말고 UTF-8 파일로 쓴 뒤 읽는다.** 또는 `PYTHONIOENCODING=utf-8`을 준다
 - 엑셀 재계산에 COM을 쓰면 연결이 자주 끊긴다. **값은 파이썬에서 굳히고 워크북은 마지막에 한 번 만든다**
 - 외부 조회는 **연속 호출에서 끊길 수 있다.** 재시도를 넣고, 다 실패하면 비슷한 값으로 메우지 말고 멈춘다
@@ -888,14 +969,14 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
   `가정없이` 에 그 사실을 적는다. 가정을 지은 뒤 `가정.json --덮기` 로 다시 짓는다
 - 파일 꼴은 `가정_스키마.md` 「갈래 산출물 — 동인원천 · 동인진단 · 동인지도 · 투자능력」 절
 
-- **동인 그래프 — 지도의 선택이 엔진 안에서 잇는 줄을 구조에서 기계가 파생한다**(2026-10-23 · 연구/동인연동_업그레이드_연구.md P1). `python 스크립트/동인그래프.py 가정.json` → `_raw/동인그래프.json`. 노드 = 가정 번호(`A-273`) · 엔진 줄(`4.Sales:54`) · 거시(물가 · 임금 · 환율), 엣지 = 구조 선택지 하나(열여섯 종류 — 능력 × 가동률 × 수율 → Q · 저량 굴림 · 단가 연동 · 수렴 · 환율 · 매출액비율 · 물량단위원가 · 설비계수 · 지표계수 · 물가연동 · 인원 → 급여 → 성과급 · 유지 CAPEX 규칙 · Sales-to-Capital · 프로젝트 → 빈티지 · 회전일수 · 법인세). 노드마다 단위 종류(회차 스캐폴드 12번 → 키트 이름표)와 기준 시나리오 값이 붙는다. **단위 검사**는 율 · 비율 · 증가율 칸의 수준 값(|값| > 1.5 — 상승률을 수준 칸에 적은 거시 배선 사고와 같은 종류) · 일수 · 연수 · 탄력성 밖 · 수준지수 · 가격지수가 읽는 칸이 빈 것(경보), 물량을 읽는 구분의 판매량단위 · 저량단위 미기재 · 한 라인을 나누는 두 구분의 단위 불일치(참고)를 낸다. **전파**는 `시나리오이야기.<쪽>.driver` 마다 엣지를 따라 닿는 노드와 지나는 엣지의 손잡이를 내고, 주당가치에 닿지 않는 축(대조 줄)과 그래프에 없는 축은 경보, 갈렸는데 driver · 딸린행 선언에 없는 경로상 손잡이는 참고다(갈림의 판정은 ㉕ · ㊻ 이 한다 — 그래프는 「그 칸을 지난다」만 말한다). **전파를 시트로도 낸다**(2026-10-25 M1 — `닿는시트` · `손잡이시트` — 매출 · 원가 · 판관 · 인건비 · CAPEX · 운전자본 · 세금). 그 시트가 세 시나리오에서 실제로 움직였나 · 시나리오 규칙의 범용 표가 따라가라는 시트가 닿나 · 안 움직이면 까닭(`그대로[]`)이 적혔나는 `python 스크립트/시나리오전파.py 가정.json` → `_raw/시나리오전파.json`(형식 「시나리오전파/1」)이 보고 자체검사 52 가 같은 셈으로 운다(경보 = 까닭 없는 안 움직이는 줄 · 그대로 선언과 값의 어긋남 / 참고 = 딸린행 후보 — 값은 내지 않는다). 레터 시나리오 절의 「시나리오 × 줄별 변화 표」 와 원고 요건 「그대로」 가 이 산출을 읽는다. **설명 체인**은 가정 칸마다 「이름 값 → [첫 엣지] 다음 줄 → … → 주당가치(엣지 n개 경유)」 한 줄이고 이 구조가 안 읽는 칸(「읽힘 False」)을 요약에 센다 — 멈춤 통지 · 레터 독자근거 · 변수 카드 · 레터 변수 연결도(2026-10-25 R4 — `레터본문.그래프단계가정` · 고정 번호 목록을 버렸다)의 재료이고, 레터 장부의 재료 파일(「동인그래프」 — 게이트 ⑦ 이 해시로 다시 읽는다)이다. 거친바퀴.json 이 곁에 있으면 칸의 민감도를 붙인다. 값을 바꾸지 않고 엔진 산식을 고치지 않는다 · 파일이 없으면 종전과 같다(신호파일 목록 · 자체검사 51)
+- **동인 그래프 — 지도의 선택이 엔진 안에서 잇는 줄을 구조에서 기계가 파생한다**(2026-10-23 · 연구/동인연동_업그레이드_연구.md P1). `python 스크립트/동인그래프.py 가정.json` → `_raw/동인그래프.json`. 노드 = 가정 번호(`A-273`) · 엔진 줄(`4.Sales:54`) · 거시(물가 · 임금 · 환율), 엣지 = 구조 선택지 하나(열여섯 종류 — 능력 × 가동률 × 수율 → Q · 저량 굴림 · 단가 연동 · 수렴 · 환율 · 매출액비율 · 물량단위원가 · 설비계수 · 지표계수 · 물가연동 · 인원 → 급여 → 성과급 · 유지 CAPEX 규칙 · Sales-to-Capital · 프로젝트 → 빈티지 · 회전일수 · 법인세). 노드마다 단위 종류(회차 스캐폴드 12번 → 키트 이름표)와 기준 시나리오 값이 붙는다. **단위 검사**는 율 · 비율 · 증가율 칸의 수준 값(|값| > 1.5 — 상승률을 수준 칸에 적은 거시 배선 사고와 같은 종류) · 일수 · 연수 · 탄력성 밖 · 수준지수 · 가격지수가 읽는 칸이 빈 것(경보), 물량을 읽는 구분의 판매량단위 · 저량단위 미기재 · 한 라인을 나누는 두 구분의 단위 불일치(참고)를 낸다. **전파**는 `시나리오이야기.<쪽>.driver` 마다 엣지를 따라 닿는 노드와 지나는 엣지의 손잡이를 내고, 주당가치에 닿지 않는 축(대조 줄)과 그래프에 없는 축은 경보, 갈렸는데 driver · 딸린행 선언에 없는 경로상 손잡이는 참고다(갈림의 판정은 ㉕ · ㊻ 이 한다 — 그래프는 「그 칸을 지난다」만 말한다). **전파를 시트로도 낸다**(2026-10-25 M1 — `닿는시트` · `손잡이시트` — 매출 · 원가 · 판관 · 인건비 · CAPEX · 운전자본 · 세금). 그 시트가 세 시나리오에서 실제로 움직였나 · 시나리오 규칙의 범용 표가 따라가라는 시트가 닿나 · 안 움직이면 까닭(`그대로[]`)이 적혔나는 `python 스크립트/시나리오전파.py 가정.json` → `_raw/시나리오전파.json`(형식 「시나리오전파/1」)이 보고 자체검사 52 가 같은 셈으로 운다(경보 = 까닭 없는 안 움직이는 줄 · 그대로 선언과 값의 어긋남 / 참고 = 딸린행 후보 — 값은 내지 않는다). **설명 체인**은 가정 칸마다 「이름 값 → [첫 엣지] 다음 줄 → … → 주당가치(엣지 n개 경유)」 한 줄이고 이 구조가 안 읽는 칸(「읽힘 False」)을 요약에 센다 — 멈춤 통지 · 변수 카드의 재료다. 거친바퀴.json 이 곁에 있으면 칸의 민감도를 붙인다. 값을 바꾸지 않고 엔진 산식을 고치지 않는다 · 파일이 없으면 종전과 같다(신호파일 목록 · 자체검사 51)
 
 ### 연결 검사 — ㊶~㊿ (2026-10-16 번호 확정 · ㊾ ㊿ 2026-10-17 S9)
 
 자체검사의 기호는 ㊵ 까지 쓰였다. 동인 지도가 선 뒤 **매출 · 비용 · 투자가 같은 칸을 같은 뜻으로 읽는지** 보는 검사를 이어 붙인다.
 검토 번호는 R-155~R-164(⑳ 교차 보유는 R-165 — S10-14 · ⑮ 잔여 기간 연환산비는 R-166 — S10R1-N1). **15번에는 이 번호의 줄이 없다**(2026-10-18 S10-02 · S10-17) — 자체검사 경보로 서고
 `검토의견.R-n` 으로 닫으며, 닫히지 않은 경보와 15번으로 넘긴 판정은 넘긴 몫 장부(`python 스크립트/넘긴몫.py 가정.json` → `_raw/넘긴몫.json`)가 세어
-레터 게이트 ⑤ · 8단계가 미결 0(또는 사유)을 요구한다. **번호와 뜻은 여기가 정본이다.** 기호마다 맡은 검증 갈래는 `.claude/agents/검증.md` 「누가 무엇을 보나」 표다.
+납품관문 · 8단계가 미결 0(또는 사유)을 요구한다. **번호와 뜻은 여기가 정본이다.** 기호마다 맡은 검증 갈래는 `.claude/agents/검증.md` 「누가 무엇을 보나」 표다.
 **재료가 없거나 노드가 「해당 없음」이면 검사는 조용히 건너뛴다** — 경보가 아니라 「해당 없음 — 까닭」 목록 한 줄이다.
 
 | 기호 | 검토 | 이름 | 무엇을 잡나 | 건너뛰는 경우 |
@@ -924,7 +1005,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
 
 **원형 판정(2026-10-23 — 연구 P3 · `원형판정.py` · `원형.json`)** — 회사 유형 판정(이 절 첫 조항)을 도구가 거든다. 원형 열둘(설비 집약 제조 · 조립 제조 · 경공업 · 소비재 · 소프트웨어 · 구독 · 플랫폼 · 중개 · 유통 · 소매 · 인력 서비스 · 수주 · 바이오 · 숙박 · 운송 · 클라우드)은 **값이 아니라 배선 묶음**(구조 선택지 + KPI 자리(SASB 코드 · 10-K 관행 · 사업보고서 표 이름) + 2차 연동 기본 + 출발 템플릿)이고, 원천 13번의 재무 지문 여섯(유형자산 ÷ 매출 · 상각 ÷ 매출 · 매출원가율 · 재고 · 채권 · 매입채무 일수)으로 후보 2~3을 세운다. **업종(KSIC · SIC) ↔ 원형 대응표는 두지 않는다**(복합 기업이 틀린다 — 범용). 지문 범위는 판단 초안(「추정」)이다. 고르는 것은 사람이고 부문마다 판정한다. 라이프사이클(젊음 · 성숙 · 쇠퇴 · 사이클)은 원형과 직교하는 보정 한 겹이다.
 
-**변수 카드(2026-10-23 — 연구 P6 · `변수카드.py` → `_raw/변수카드.json` · `.md`)** — 가정 칸마다 카드 한 장: 값 · 출처 딱지 · 기준일 · 근거 강도 · 동인 그래프의 엣지 길(첫 엣지 → … → 주당가치 · 홉) · 민감도 · 문항 · 정보가치 · 지속성 형태 · 같은 집단 백분위 · 사전 제안(계수사전 · 수축 — 적용값 · 범위 · w) · 원형 KPI 자리. **한 줄 = 값 + 출처 + 날짜가 한 몸**(출처가 비면 「출처 없음」을 그대로 찍는다)이고 레터 독자근거 · 워크북 설명 셀이 이 한 줄에서 나온다. 갈렸거나 민감도 ±5% 넘는 칸에 출처 딱지가 없으면 「근거 없는 축」 참고.
+**변수 카드(2026-10-23 — 연구 P6 · `변수카드.py` → `_raw/변수카드.json` · `.md`)** — 가정 칸마다 카드 한 장: 값 · 출처 딱지 · 기준일 · 근거 강도 · 동인 그래프의 엣지 길(첫 엣지 → … → 주당가치 · 홉) · 민감도 · 문항 · 정보가치 · 지속성 형태 · 같은 집단 백분위 · 사전 제안(계수사전 · 수축 — 적용값 · 범위 · w) · 원형 KPI 자리. **한 줄 = 값 + 출처 + 날짜가 한 몸**(출처가 비면 「출처 없음」을 그대로 찍는다)이고 워크북 17번의 설명 셀이 이 한 줄에서 나온다. 갈렸거나 민감도 ±5% 넘는 칸에 출처 딱지가 없으면 「근거 없는 축」 참고.
 
 검증 갈래는 V3 다. 경보만 내고 오류를 내지 않는다.
 
@@ -1158,7 +1239,10 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
   `구조.인건비.산정방식 = 인원` 을 고르는 것만으로는 아무 값도 안 생긴다. **값은 두 축에서 나온다.**
     · **인원은 물량에 탄력성으로 맨다** — 물량이 10% 늘면 인원은 **4~6%** 는다.
       `인원경로 = 물량연동` 이면 A-521(인원의 물량 탄력성)이 그 값이고 인원 가중 판매량 지수(4번 193 · 194)를 읽는다.
-      물량 지수가 없는 회사는 `인원경로 = 증가율` 로 인원 증가율(A-501)을 같은 자로 적고 근거에 남긴다.
+      물량 지수가 없는 회사(인력 서비스 등)는 `인원경로 = 매출연동` 으로 인원을 매출에 맬 수 있다. 평균 인원 = 매출 ÷ 1인당 매출액 경로이고
+      경로는 임금상승률(504)과 인원당 실질 매출 개선률(A-522)로 오른다. 기준 1인당 매출액(A-523)은 반기 기준일이면 직전 회계연도 값으로 적는다.
+      동인진단의 `판정_매출연동` 이 실적 (매출 ÷ 인건비) 변화율로 A-522 의 근거 범위를 낸다. 판가 몫도 인원을 늘리는 점을 근거에 적는다.
+      매출에 매지 않으면 `인원경로 = 증가율` 로 인원 증가율(A-501)을 같은 자로 적고 근거에 남긴다(9차 회차 6번).
       완전 연동(1.0)이 아닌 이유는 **AI·자동화가 생산성을 올리기 때문**이다.
       낙관일수록 탄력성을 낮게(물량이 늘 때 생산성 개선이 더 크게 붙는다),
       비관은 높게(매출이 줄어도 숙련 인력을 쉽게 못 줄인다). A-521 은 한 값 · 공통이므로
@@ -1262,7 +1346,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
     · **자본생산성·자금조달을 실적과 나란히 편다** — 매출÷CAPEX · CAPEX÷영업현금 ·
       (능력 기반이면) 매출÷능력. 실측: 예측이 매출÷CAPEX 6.5~8.1배로 실적(3.4~4.0배)의
       두 배였는데, 원인은 CapEx 부족이 아니라 **판가로 부푼 분자**였다 — 이 표가 없으면
-      그 사실을 아무도 못 본다. 레터 배선은 v19 ⑨-3
+      그 사실을 아무도 못 본다
 - **회수에는 리드타임과 램프업을 건다.** 집행한 해에 바로 매출이 나오지 않는다.
   v13 의 자리는 셋이다 — 투자는 `구조.투자.프로젝트[]`(번호 · 이름 · 리드타임(년) · 상각개시 · 라인) + 가정 A-86p(프로젝트 p CAPEX),
   회수는 그 투자가 늘리는 **판매량 줄**(`판매량산정 = 능력` 이면 라인 생산능력 A-668+2j × 가동률 × 수율, 아니면 판매량 A-6s0),
@@ -1271,7 +1355,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
 - **증설로 늘어난 매출에 본업 마진을 자동으로 얹지 않는다.** 사업 구조가 다르면 원가 구조도 다르다 —
   같은 매출 구분에 넣으면 같은 원가 줄이 같은 동인으로 지므로, 원가 구조가 다른 사업은 **매출 구분을 따로 세우고**(상한 여섯)
   그 원가를 따로 잡을 수 있는지 본다. 규제 이윤율이 걸린 사업(방산 원가보상 등)이면 **규정상 천장**을 근거로 적는다
-- **레터는 서사에서 시작한다 — `가정.서사` 와 `가정.서사연결` 을 채운다.**
+- **평가는 서사에서 시작한다 — `가정.서사` 와 `가정.서사연결` 을 채운다.**
   다모다란의 `Stories to Numbers` 시트를 그대로 옮긴 자리다.
     · **`서사`** — 두 문장에서 여섯 문장. 골격이 정해져 있다:
       ① 무슨 사업을 하는 회사인가(정체성) ② 우위가 어디서 오고 **어디서 깨지는가**
@@ -1280,17 +1364,14 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
       성장률이 올라가고 침식만 쓰면 마진이 내려가는데, 둘을 함께 써야 서로를 견제한다.
     · **`서사연결`** — 가정 행마다 한 문장. **계산 근거가 아니라 사업에 대한 진술이다.**
       「업종 평균이 그러하므로」가 아니라 **「이 회사가 무엇을 할 수 있고 무엇에 막히는가」**
-      로 숫자를 정당화한다. 계산과 출처는 부록(2부)이 맡는다.
+      로 숫자를 정당화한다. 계산과 출처는 근거 칸이 맡는다.
       **숫자 옆에 한 문장이 없으면 그 숫자는 근거가 없는 것이다.**
-  레터 1부는 이 둘을 가치동인 표(기준연도·첫해·마지막해·그 뒤 네 열)의 오른쪽 칸과
-  각 절의 첫 문단에 그대로 싣는다. 비면 레터가 「아직 이유가 안 적힌 줄이 있습니다」로 운다.
+  워크북 16번 시트가 이 둘을 싣는다(`이야기시트.py`). 비면 그 줄의 이유가 독자에게 가지 않는다.
 
-- **레터 1부에 내부 기호를 쓰지 않는다.** 딱지(`[공시]`)·갈래 이름(B·A2)·서식 이름
-  (10-K·10-Q·XBRL)·검사 번호·행 번호·사칙연산이 든 대사 과정은 **전부 2부(부록)** 로 간다.
-  1부는 **표로 뭉개지 않고 줄글로 잇는다** — 「결론만 적지 않는다. 결론에 이르는 논리
-  단계를 다 적는다」.
-  *(실측 MO: 근거를 부록으로 몰았더니 1부가 「숫자만 있고 왜가 없는 표」가 됐다.
-  **금액 변동과 그 이유는 붙어 있어야 한다.**)*
+- **독자가 읽는 글(0번 요약 · 16번)에 내부 기호를 쓰지 않는다.** 딱지(`[공시]`)·갈래 이름(B·A2)·서식 이름
+  (10-K·10-Q·XBRL)·검사 번호·행 번호·사칙연산이 든 대사 과정은 **근거 칸과 기록**에 둔다.
+  **금액 변동과 그 이유는 붙어 있어야 한다.**
+  *(실측 MO: 근거를 뒤로 몰았더니 앞쪽이 「숫자만 있고 왜가 없는 표」가 됐다.)*
 
 - **영구성장률 g 가 음(−)이면 219행(영구 ROIC)을 반드시 채운다. 비움이 보수적인 쪽이 아니다.**
   영구 재투자율은 `g ÷ ROIC` 다. 219 를 비우면 ROIC = 영구기간 WACC 로 놓이는데,
@@ -1340,12 +1421,12 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
   곧 **시장은 그 회사를 채권에 가까운 방어 자산으로 값매김하고 있고, 관측이 순수한
   잡음만은 아니었다.** 사다리는 규칙대로 옳게 작동했지만 그 처방이 우리를 아래에 놓는다.
   **규칙을 바꾸지 않는다** — Ke 가 Kd 아래인 값은 쓸 수 없다.
-  다만 레터에 **「회귀 베타를 버리고 산업평균으로 올렸고, 그래서 시장보다 아래에 설 것이
+  다만 Unlevered Beta 근거 칸에 **「회귀 베타를 버리고 산업평균으로 올렸고, 그래서 시장보다 아래에 설 것이
   예정돼 있었다」**고 적는다.
 
-  > **「사다리」는 이 저장소 안에서만 쓰는 말이다 — 레터와 원고에는 안 나간다.**
+  > **「사다리」는 이 저장소 안에서만 쓰는 말이다 — 독자가 읽는 글에는 안 나간다.**
   > 조어 금지 규칙이 폐기 조어로 못박은 낱말이고(「비유가 대상을 대체하면 조어다」),
-  > 그런데 이 조문이 **레터에 그 말을 적으라고 지시하고 있었다** — 조문이 조어 금지 규칙을
+  > 그런데 이 조문이 **독자 글에 그 말을 적으라고 지시하고 있었다** — 조문이 조어 금지 규칙을
   > 어기라고 시킨 셈이다. 도구·조문 안에서 층을 가리키는 약칭으로 쓰는 것은 그대로 두되,
   > **독자가 읽는 글에서는 「회귀 → 산업평균」처럼 하는 일을 그대로 적는다.**
   > 같은 판정을 다른 폐기 조어(매출 분해 수준 · 소스 3층 지도 · ~의 길 · ~의 자리)에도
@@ -1485,7 +1566,8 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
   라인(`라인[]`)마다 생산능력(A-668+2j 기간 평균 · 669+2j 기말)이 가정 행이고, 판매량 = 능력 × 가동률 × 수율이다.
   능력이라는 개념이 없는 회사는 기본값 `직접` 으로 두므로 빈 행이 늘지 않는다(구조가 줄을 정한다).
   `직접` 으로 세운 회사에서 물량이 공시된 능력에 닿거나 넘으면 그때 프로젝트(투자)와 능력 경로를 담을지 묻고,
-  능력과 판매량의 대조는 검사 ⑨ 가 본다
+  능력과 판매량의 대조는 검사 ⑨ 가 본다. 능력을 매출로 환산한 연도별 상한을 조사나 공시에서 찾았으면 `관측.생산능력.매출환산상한`
+  ({예측 열의 기간 ID: 금액})에 옮겨 적는다. ⑨ 가 예측 매출 ÷ 상한을 표로 보이고 1 을 넘는 열을 경보한다(문턱은 `자체검사문턱.json` 능력초과문턱 · 2026-12-03)
 - **투자와 회수를 담는 자리는 연장 전용이 아니다.** 신제품 양산·증설·사업 전환처럼
   기존 매출 구분으로 세울 수 없는 것은 **매출 구분을 따로 세우고**(구분 상한 여섯 — 램프업은 가동률 또는 라인 능력 열로)
   그 투자는 프로젝트 CAPEX(A-86p)로 넣는다. 예측기간을 늘렸는지와 무관하다
@@ -1605,7 +1687,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
     플랫폼의 정산 채무(예수금)는 동인이 매출이 아니라 거래액이다 — `사업지표.거래액` 이 있으면 정산 채무 ÷ 거래액을 근거로 190 을 고른다.
     **유형이 플랫폼 · 핀테크(A3 유형 판정 「플랫폼 · 중개」 · 「금융」)이거나 계정이 예수금 꼴이면 ㊳ 은 수주 문장 대신 「예수금은 운전자본인가 금융 부채인가」를
     묻는다**(S10R1-N6) — 고객 자금과 짝인 예수금은 순차입금 쪽(현금성과 상계)이 맞을 수 있고, 운전자본으로 두면 거래액 성장분의 예수금 증가가 해마다 FCFF 를 늘린다
-    **금융 부문 예수금 · 금융 차입은 판단으로 정한다(1.1.2 — 레터 원고 `관측.예수금처리`).** 판정 기준: 이자를 지급하고 만기가 있으면 이자부부채,
+    **금융 부문 예수금 · 금융 차입은 판단으로 정한다(1.1.2 — 가정 `관측.예수금처리`).** 판정 기준: 이자를 지급하고 만기가 있으면 이자부부채,
     고객 자금과 짝인 현금성자산이 따로 묶여 있으면 현금 상계(둘 다 브리지에서 빼거나 둘 다 넣는다), 영업 거래의 결제 대기금이면 영업부채(운전자본).
     기본값을 조용히 넣지 않는다 — `{처리: 영업부채 | 이자부부채 | 현금 상계, 근거, 값영향(다른 처리의 주당가치)}` 를 적고, 예수금을 차입금 줄에 넣었으면
     계정 이름도 그대로 둔다(「단기차입금」 에 섞지 않는다)
@@ -1767,7 +1849,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
 - **할인기간은 각 열 기간의 한가운데로 두되 영구가치만 기간의 끝으로 둔다.**
   마지막 예측 열의 할인기간을 영구가치에 그대로 쓰지 않는다. `스위치.영구가치할인시점 = 기말` 이 이 규칙이고 템플릿 · 예시의 값이다(2026-10-17 S8-03).
   「기중」이면 영구가치를 반년 앞당겨(마지막 흐름의 기중 할인 연수로) 할인해 값이 부푼다 — 자체검사 ④ 가 경보하고(기말 흐름 + 기중 영구가치는 오류),
-  엔진 요약 `다른할인시점차` 와 레터 FCFF 절이 「다른 시점이면 ±x%」 를 함께 싣는다(실측: 기본형 예시 −2.9% · 설비 제조 참조 −1.4%)
+  엔진 요약 `다른할인시점차` 가 「다른 시점이면 ±x%」 를 싣는다(실측: 기본형 예시 −2.9% · 설비 제조 참조 −1.4%)
 - **연장은 트리거 넷 중 하나가 사실로 확인될 때만 검토한다.**
   각 트리거는 「왜 5년차가 영구화될 수 없는가」의 답이다.
     T1 명시적 수명 — 특허·면허·계약의 잔여기간이 5년을 넘고, 만료가 실적을 계단식으로 바꾼다
@@ -1809,8 +1891,10 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
   무형 취득(160 · 867) · 유지 CAPEX 직접(148) · 퇴직급여율(511) · 복리후생비율(512) · 성과급 지급률(510) · 인건비율(520) · 인건비 배분(134 · 138 · 142) ·
   연동 배율(54s) 가운데 **그 구조에서 엔진이 TV 칸을 곱하는 줄**(시트 함수 파일의 `TV필수(구)` — `등록.TV필수전부`)은 예측 열에 값을 적은 시나리오의
   TV 가 비면 스키마 오류다. 엔진이 영구기간 열에서 TV 칸을 곱해 빈칸이면 영구기간 값이 0 이 된다(실측: 기본형 예시 80 의 TV 를 지우자 주당
-  18,726 → 67,598원 · 156 +29.9% · 설비형 850 +97.0% — 엔진 오류 없이). 나머지 율 줄은 TV 빈칸에 규약이 있다 — 판매량 증가율 · 물가 · 임금 ·
-  원가 수준 변동률은 g, 판매단가 변동률은 0, 수렴 구분은 정상 수준. 0 이 뜻이면 0 을 적는다
+  18,726 → 67,598원 · 156 +29.9% · 설비형 850 +97.0% — 엔진 오류 없이). 나머지 율 줄은 TV 빈칸에 규약이 있다 — 판매량 증가율 ·
+  원가 수준 변동률(수준지수 = 자체)은 g, 판매단가 변동률은 0, 수렴 구분은 정상 수준. 0 이 뜻이면 0 을 적는다.
+  **물가상승률(106) · 임금상승률(504)은 규약이 없다** — 물가연동 줄(수준지수 소비자물가 · 임금 · 인력)과 인원 방식 인건비가 TV 칸을 그대로 곱하므로
+  TV 필수 줄이다(빈칸이면 영구 첫해에 실질 고정비 · 임금이 g 만큼 깎인 채 영구화된다 — 실측: 기본형 예시 106 +0.6% · 504 +1.9%)
 - **10년까지 늘려도 네 기준이 안 차면 기간 문제가 아니라 서사 문제다.**
   연장을 멈추고 시나리오를 가른다. T2인데 회수 경로를 숫자로 세울 근거가 없는 경우,
   T1·T2 연장인데 전후 가치 변화가 ±5% 안인 경우도 같다 — 값을 풀려던 연장이 값을 못 푼 것이다.
@@ -1876,7 +1960,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
        (순재투자 ≤ 0) 영구에서 재투자가 되살아나는 **재투자 절벽**이다(자산 경량 · 음의 운전자본 유형 — 예: 유통 · SaaS · 플랫폼).
        평균 ROIC ÷ 자본비용은 **참고**로만 싣는다 — 높은 평균 ROIC 는 기존 자산의 해자이지 영구화 불가 사유가 아니다(다모다란 —
        새 투자의 초과수익만 0 으로 간다). 해자 근거가 있으면 219 를 WACC 위로 두는 근거로 쓴다. 자체검사 ㉝ 가 영구 FCFF ÷
-       (마지막 해 FCFF × (1 + g))를 ±20% 로 재고, 레터 · 민감도(Ⅵ RONIC × g)에 RONIC 두 값(= WACC · = 증분 또는 운영 동종 ROIC)의
+       (마지막 해 FCFF × (1 + g))를 ±20% 로 재고, 민감도(Ⅵ RONIC × g)에 RONIC 두 값(= WACC · = 증분 또는 운영 동종 ROIC)의
        주당가치를 병기한다
     연구개발비 자본화를 켠 판(`구조.투자.연구개발자본화 = 예`)은 ② · ③ · ④ 를 조정 값으로 잰다 — ② 조정 영업이익률(2번 119) · ③ 조정 재투자 ÷ 조정
        세후영업이익(2번 117 ÷ 116) · ④ 투하자본에 연구자산(8번 703)을 더한 ROIC. 켠 판의 213(대조 기준값 · 종착 마진)은 자본화 기준이다
@@ -2017,7 +2101,7 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
 - **주식보상비용의 매출 대비 비율을 영구까지 고정하지 않는다(1.1.5 — `안정성장.주식보상` · 자체검사 57 · R-172).** 매출이 커지면 보상 비율은
   준다(다모다란 렉쳐노트 1권 p.251). 주식보상 ÷ 매출(원천 546 · 미국은 companyfacts `ShareBasedCompensation`)이 2%(설정) 이상인데 원고
   `관측.주식보상{영구비율 또는 경로, 근거}` 가 없으면 마지막 실적 비율이 원가 줄 비율에 묻혀 영구까지 간다고 읽고 경보한다. 대안 판 — 보상액 ∝ 매출^0.5
-  (설정 「규모탄력」 — 매출이 두 배면 비율이 약 71%로) — 의 주당가치를 레터 민감도 절에 싣는다(예측 열은 엔진 할인계수로 선형 셈 · 영구기간은 엔진 손잡이).
+  (설정 「규모탄력」 — 매출이 두 배면 비율이 약 71%로) — 의 주당가치를 `_raw/안정성장.json` 에 싣는다(예측 열은 엔진 할인계수로 선형 셈 · 영구기간은 엔진 손잡이).
   **기존 부여분 희석(분모 — 956)과 미래 보상 비용(영업비용)은 그대로 둔다** — 둘이 함께여야 이중도 누락도 없다(1권 p.297 · ㉛). 기준 경로에 줄어드는 비율을
   넣을지는 판단이다(원가 줄 비율을 그만큼 내리고 근거에 적는다)
 - 순운전자본이 **늘면 차감**, 줄면 가산. 증감액 옆에 유입·유출을 글자로 적는다
@@ -2035,1230 +2119,128 @@ $env:DCF_회차 = "2차"        # 파워셸.  bash 는 한글 변수명이 안 �
   그래서 지급 시점 보정과 연도별 WACC 를 함께 쓴다(옛 금지 조합 X6 은 걷었다)
 - 과거 연도로 같은 계산을 해 **현금흐름표와 대사**한다. 어긋나는 항목을 설명할 수 있어야 한다
 
-### 평가 레터 — 읽는 사람에게 주는 산출물
+### 워크북 요약 — 읽는 사람에게 주는 산출물
 
-**어투 — 합쇼체(v27 문장 단계 · 2026-11-11).** 레터의 독자는 **재무제표를 읽을 줄 아는 개인투자자**이고 레터는 **합쇼체(~습니다)** 로 설명한다
-(종전 「기관투자자용 평가의견서 · 서술체 ~다」 를 바꿨다 — 비유 · 구어 · 말 걸기 · 권유 금지는 그대로). 문장 원칙 열셋과 정한 것 여덟이 정본이고
-(원고 작성 지시문 `.claude/갈래/L_레터원고.md` 「문체」 절에 그대로 실었다 — 원고 작성 단계에는 예문 · 문장 틀을 주지 않는다), 기계 검사는 셋이다.
-- **게이트 ③ 「평서체 끝」** — 줄글 · 불릿 · 그림 · 표 제목 뒤 설명 · 3분 레터 · 부록에서 문장이 「~다」 로 끝나면 막는다(`스크립트/어투.py` 의 `평서체끝` ·
-  `끝꼴` — 문체검사 H1 도 같은 함수). 표 · 제목 · 굵은 그림 · 표 제목 · 「> 원문:」 · 코드 · **낫표 「」 안(인용한 원문의 어투는 바꾸지 않는다)** 은 보지 않는다.
-  합쇼체를 막던 금칙말(「습니다」 · 「것으로 보입니다」)은 걷었고, 말 걸기 · 「습니까」 · 「십시오」 · 「세요」 · 「죠」 는 그대로 막는다.
-  평서체로 적은 낱말 목록(상투어 · 비유어 · 메타 선언 · 빈 슬롯 · 자기 지시 · 권유어 · 안내 꼴)은 `어투.평서로` 로 되돌린 글과도 맞댄다 — 목록을 두 벌로 늘리지 않는다
-- **넣기 검수 · 원고 요건** — 원고 조각도 같은 판정(`레터.원고검사`)이라 평서체 원고는 레터에 실리지 않고 그 자리가 누락이 된다
-- **인터랙티브 판 고정 글**(`레터인터랙티브.틀문체`)도 평서체 끝을 잡는다
-**지난 회차의 원고는 바꾸개로 바꾼다** — `python 스크립트/원고어투.py 바꾸기 _raw/레터원고/*.json _raw/편집목록.json 가정_<회사>.json`
-(끝맺음만 바꾼다 · 숫자 · 장부 자리표시 · 낫표 인용은 그대로 · 바꾼 목록과 못 바꾼 낱말 · 물음 꼴을 낸다 · `검사 <레터.md>` 는 평서체 끝을 찾는다).
-가정 파일의 **서술 · 신호 · 3P · 메타.이해관계는 값 해시 안**(붓기가 워크북에 옮긴다)이라 이 블록이 바뀌면 붓기 → 워크북 마감을 한 번 더 돈다(바꾸개가 알린다).
-묶음과 가정 파일을 함께 바꾸면 넣기가 「가정 쪽에서 고친 자리」 로 멈추지 않는다.
-**고정 문장 교열(277종)** — 회사 넷 이상의 레터에 같은 구조로 나오던 코드 문장을 교열 표대로 고치거나 지우거나 표 설명으로 옮겼다. 표 설명은 표 바로 위의
-굵은 한 줄 `**표. 명사구**`(레터가 그림과 같은 꼴로 「**표 N.」 번호를 잇는다 — `레터.그림번호`)와 표 바로 아래 문단이다. 다른 절을 가리키는 말은 문장 끝 괄호로만
-(「…했습니다(15절).」), 증감 방향은 부호에 따라 낱말로(`어투.방향`). 예고 문장(「이 판단이 틀린다면 … 이렇다」 · 「이 평가가 묻는 것은 하나다」 ·
-「이 값은 기준 시나리오의 판단에서 나온다」)은 지웠고 그 자리는 원고가 바로 선다 — `Narrative.틀림.길`(비면 누락) · `Narrative.질문` · `Narrative.한줄`.
-**그림 제목(선택 요건 `Narrative.그림제목`)** — 본편 그림마다 원고가 주장 문장을 주면 코드의 설명 제목을 갈음한다(키 「<절 제목>/<그림 종류>」 는
-`레터.py 가정 --원고요건` 끝 줄 · `레터.그림제목넣기`). 숫자는 장부 자리표시로만 쓴다.
-
-**교열 검토(v27 — `스크립트/레터교열.py` · 지시서 `.claude/갈래/L2_레터교열.md`).** 회차 차례는 원고 → 넣기 → 초안 → **교열 검토 → 다시 쓰기** → 편집 → 게이트다.
-글을 쓴 호출(원고 갈래 · 편집)과 다른 호출(교열자)이 3분 레터와 본편의 산문을 읽고 걸리는 문장을 표시한다 — 문장마다 줄 · 원문(글자 그대로) · 원칙 번호(열셋) ·
-유형(비문 · 번역투 · 개념이름 · 사람처럼 · 반복 · 지시불명 · 군더더기 · 예측단정 · 어긋남 · 방식불일치 · 기타) · 까닭 · 고친 문장(`_raw/교열/표시_<회>.json` · 형식 「교열표시/1」).
-교열자는 `레터교열.py 준비` 가 낸 구조 검사 자리(막음 지표 먼저)와 열쇠 줄을 먼저 본다. 본보기 문장은 이 단계에만 준다(원고 작성 단계에는 주지 않는다).
-- **표시된 문장만 다시 쓴다**(`레터교열.py 고리`) — 몫(장부의 원고 조각으로 가른 코드 · 원고 · 섞임)을 도구가 단다. **원고 문장**은 원고 묶음(`_raw/레터원고/*.json`)의
-  그 문장만 고쳐 넣기부터 다시 돌고(옛 묶음은 `_raw/교열/묶음_전_<회>/`), **섞임**(코드 틀 + 원고 인용)은 코드 틀이 글자 그대로면 인용 안만 묶음에서 고치며,
-  **코드 문장**은 편집 목록의 「다시쓰기」 항목(`{"종류": "다시쓰기", "원문", "새글", "회" …}`)으로 편집 단계(`회차실행.편집적용`)가 적용한다 — 지우기 · 축약 · 병합 · 재배열에 더해
-  문장 다시 쓰기가 열렸다. 원문은 지금 글(앞 항목을 적용한 뒤)에서 찾으므로 둘째 회가 첫 회의 고친 문장을 다시 고친다. 적용한 항목은 `_raw/편집적용.json` 에 남는다
-- **숫자 조건** — 고친 문장의 숫자(자리표시를 편 뒤)는 원문의 숫자 안에서만 나온다(새 숫자 · 바뀐 숫자 0 · 단위가 붙은 값은 단위까지 · 부호는 보지 않는다).
-  값은 장부 자리표시 `{키|꼴}`(장부에서 키 · 꼴이 같은 줄로 편다)로 쓰고, 원문에 같은 글자로 있는 숫자는 글자로 써도 된다 — 다시 쓰기 항목은 원문이 초안의 글자
-  그대로일 때만 적용되므로 엔진 값이 바뀌면 적용되지 않는다. 원고 묶음에는 글자로 쓴 값을 옛 문장의 자리표시로 되돌려 적고(부호를 떼고 방향을 낱말로 쓴 음수는
-  `{음 키|꼴}`), 묶음의 자리표시는 옛 문장의 것 안에서만 나온다
-- **열쇠 말 · 결론 줄 · 3분 레터** — 게이트 · 인터랙티브 판이 줄을 찾는 말(결론 머리 · 「→ 이 판단은」 · 「가정에 반영한 Narrative는」 · DCF 적합성 고지 · 「세 시나리오 범위 밖」)은
-  고친 문장에도 남고, 결론 다섯 줄은 숫자의 차례 · 개수가 같으며, 3분 레터의 다시 쓰기는 원문보다 길지 않고, 「종가」 는 날짜와 함께다 — 도구가 거절한다.
-  게이트가 그 밖의 까닭(⑱ 같은 이름 다른 값 따위)으로 막으면 `레터교열.py 되돌림 --줄 <행>` 으로 그 다시 쓰기만 옛 글로 돌리고 다시 돈다(남은 목록에 든다)
-- **블록 요건 · 게이트 규칙**(1.1.15) — `검사` · `고리` 는 가정 파일(`--가정` · 없으면 회차 폴더의 가정_*.json)로 게이트 ⑬(조사 · 문장) · ⑧(선언하지 않은
-  갈래의 낱말 — 코드 · 섞임 문장) · ⑱(고친 문장을 모두 끼운 레터의 새 막음 → 그 이름 · 값이 든 표시)을 보고, 묶음으로 간 다시 쓰기는 메모리에서 넣어
-  원고 요건(블록의 「밖」 판정 키 · 「한계」 두 문장 · 줄의 가정 · 결과 키)으로 대조한다. 새 누락 · 막음을 낸 표시만 거절(남은 목록)하고 나머지를 옮긴다
-- **두 회 뒤 목록** — 다시 쓰기는 두 회까지다(1회 초안 · 2회 편집본 — 회마다 새 호출). 셋째 회는 확인 읽기(앞 두 회에 다시 쓴 문장과 남은 표시만)이고 그 표시는
-  고치지 않고 `레터교열.py 남은` → `_raw/교열/남은목록.md` 로 사람에게 넘긴다. 회차실행 「교열」 단계는 이 기록이 섰나만 확인한다(판단 구간 — 덜 섰으면 발견 · 허용)
-- **교열 대장**(`_기록/교열대장.json` · `.md`) — 회마다 지적 건수 · 만 자당 · 원칙별 · 유형별 · 코드 · 원고 · 섞임 · 고친 · 남은 한 줄, 지적 줄은 지적 대장과 같은 여섯 칸
-  (날짜 · 회사 · 절 · 원문 · 고친 문장 · 유형)에 원칙 · 몫 · 회 · 처리를 더한 것. `레터교열.py 대장 <회차 폴더 …>` 가 레터 묶음의 유형 분포를 합친다.
-  같은 유형이 세 번 쌓이면 원칙 문구나 구조 검사 지표로 올린다 — 금지 낱말 목록은 늘리지 않는다
-
-**날짜 둘(2026-10-25 결정 — 이월 판 = 재무기준일 ≠ 평가기준일).** 레터는 두 날짜를 나란히 적는다 — 머리 줄 「평가기준일 YYYY-MM-DD · 재무 자료 기준일
-YYYY-MM-DD · DCF …」(IVS 101 20.01(g) · 106 30.06(r)), 3분 레터의 날짜 문장(「재무 자료는 재무 자료 기준일 …의 것」), 인터랙티브 판 머리.
-본문에는 「재무기준일」 낱말을 쓰지 않고 「재무 자료 기준일」 로 풀어 쓴다(용어 확인 전). 재무상태표 · 잔액을 가리키는 문장(현금 · 이자부부채 ·
-미지급 항목 · 건설중인자산 · 이월 세액공제 · 계정 표 · 부록 C · 출발값 소절 · 누계 기준 기간)은 「재무 자료 기준일」, 시장 자료 · 종가 · 자본구조 ·
-정보 경계는 「평가기준일」 이다.
-가치 브리지 절은 **이월 한 줄**을 싣는다 — 재무 자료 기준일 주주가치(2번 161)를 자기자본비용(163)으로 τ 년(162) 이월(계수 164)하고 두 날 사이 자본거래
-(165)를 더한 평가기준일 주주가치(66) · 평가기준일 주식 수(166 + 167 = 152) · 주당가치(68). 자본거래는 거래일에서 평가기준일까지 이월하지 않는다(근사).
-브리지 표 · 부록 C · 가치 그림 · 인터랙티브 판의 다리에 「재무 자료 기준일 주주가치 → 이월 · 자본거래 → 평가기준일 주주가치」 줄이 선다.
-**사이 자본거래 표** — 가정 `관측.사이자본거래[]`(공시채움 ⑦ 이 `_raw/사이자본거래.json` 반영 사건에서 옮긴다) 가운데 (F, T] 의 것(날짜 · 종류 · 내용 ·
-다리에 넣은 현금 · 주식 수 · 출처 — 취득 · 배당은 음수 · 소각은 기록만 · 배당은 지급일, 지급일이 없으면 배당기준일이 T 이하면 넣는다)과 재료
-`_raw/사이자본거래.json` 의 **확인 불가** 사건(결정만 공시되고 T 까지 실행 결과가 없는 것 — 이름 · 결정 금액 · 예정 주식 수와 「확인 불가 — 이월 다리에
-넣지 않음」)과 합계(165 · 167).
-**평가기준일 후 사건** — 레터부록 `기준일후사건[{날짜 · 내용 · 출처}]` 과 사이 자본거래 목록의 T 뒤 항목을 「값에 넣지 않았다」 와 함께 목록으로.
-숫자는 모두 장부 키다(2번 161~167 · `G:관측:사이자본거래:<i>:…` · `파일:사이자본거래:사건:<i>:근거:…` · `메:재무기준일:날짜`).
-시가총액 · PER 다리 · 종가 대비 표의 주식 수는 평가기준일 주식 수(152)다. 옛 판(F = T)이면 위 어느 줄도 서지 않고 레터가 날짜 둘 전과 글자까지 같다.
-
-**레터는 HTML 한 장이다(2026-10-26 결정 — 세 판을 합친다 · 0_결정 같은 날).** 게이트(`레터게이트.py`)가 통과하면 **마크다운 하나(편집본 전부 — 3분 레터 + 본편 + 부록 · 원고와 게이트의 원천)** 와 **HTML 한 장**을 낸다. 한 장의 차례는 ① 첫 화면 = 3분 레터 전부(결론 다섯 줄 · 이 평가가 묻는 것 · 연도별 손익 요약 표 · 다음 점검 — 2026-10-31 요건판 3 L8 부터 그림 1 ~ 3 은 본편의 제자리에 있다. 본편 1절의 결론 다섯 줄은 같은 글이라 `<!-- 합본:3분과같음 -->` 표지 사이를 걷어 3분 레터로 갈음한다) · ② 본편 2 ~ 20절 **전부 펼침**(고정 목차) · ③ 부록 접힘(인쇄 때 펼침)이다. 회차 `_raw/민감도격자.json` 이 있으면 게이트가 `레터인터랙티브.합치기` 로 **움직이는 모듈을 그 숫자가 나온 절 끝에 끼운다** — 손잡이 카드는 그 가정의 절(대상 가정 번호 → `레터이야기.절가정` — 정상 수준 · 연도 · 가동률은 매출, WACC 는 할인율)에 카드마다 「이 칸의 주당가치」 줄과 함께, WACC × g · 영구기간 영업이익률 격자는 Terminal Value, 매출에서 주당가치까지 드릴다운은 가치 브리지, 세 시나리오 단추는 시나리오 분석, 큰 숫자 · 곡선 · 결합 민감도 · 풋볼필드는 민감도 분석, 역산 곡선은 Reverse DCF 절 끝. 결론 · Narrative · 모델 설계 · 끝 모듈은 본편과 같은 글이라 숨긴 칸에 둔다(스크립트가 쓰므로 지우지 않는다). 틀의 CSS 는 `.ix` 안으로 가둔다. **⑦-2 합본** — 데이터 객체 = 장부 · 재료, **끼운 모듈을 걷으면 바탕 한 장(1절 결론 머리 갈음)과 글자까지 같다**, 모듈 글 금지어 0, id 겹침 0. 걸리면 HTML 을 쓰지 않는다. 옛 꼴(2026-10-16 — 3분 레터 · 본편 · 인터랙티브 세 파일)은 `--따로`. 아래 인터랙티브 판 문단들은 모듈의 원칙(브라우저는 계산하지 않는다 · 서사 없이 짓지 않는다)으로 그대로 살아 있다.
-
-**인터랙티브 판(2026-10-23 — 연구/레터_인터랙티브판_제안검토_20261023.md · 결정 ㄱ~ㄹ).** 둘째 독자용 **선택 판**이다 — 3분 레터 · 본편은 지금 원칙(정적 그림 + 단계형 모션 · 자동 재생 없음)을 그대로 지킨다. **브라우저는 계산하지 않는다**: 격자(WACC × 영구성장률 · WACC × 영구기간 영업이익률) · WACC별 역산 곡선 · 동인 표 손잡이의 눈금과 짝 격자 · 모션 재료는 `민감도격자.py`(엔진)가 미리 내고, 분포는 `결합민감도.py` 의 판별 주당가치(`표본주당`)를 쌓을 뿐이다(몬테카를로 · σ 없음 · 확률로 읽지 않는다 — 「종가가 분포의 어느 자리에 서나」). 순서 — `민감도격자.py 가정.json` · `결합민감도.py 가정.json` → 레터(장부가 두 파일의 해시를 재료로 적는다) → 게이트 → `레터인터랙티브.py --장부 레터_초안.장부.json --레터 레터_회사.md -o 레터_회사_interactive.html` → `레터게이트.py … --인터랙티브 레터_회사_interactive.html`(⑦-2 — 판의 데이터 객체 = 장부 · 재료 파일 해시와 내용 · 고정 글 숫자 0 · 금지어 0 · 서사(결론 · Narrative · 시나리오 세계 · 손잡이 Narrative · 역산 판정) = 본편 · 화면 글의 내부 번호 · 내부어 · 비유어 0 — 2026-10-25 R6). 어휘는 레터와 같다 — 적정가치 · 목표주가 · 저평가 · 고평가 · 매수 · 매도 · 상승 확률 · upside · 경고등을 쓰지 않는다. Anime.js 는 키트 자산(로컬) · 외부 CDN 스크립트 없음. 팔레트 · 글꼴(ㅁ)은 디자이너 리뷰 사안이라 레터와 같은 토큰을 쓴다.
-
-**모델 설계를 싣는다(2026-10-23 밤 · W5).** 인터랙티브 판이 본편 없이 혼자 놓이면 「모델 설계가 레터의 몸통」(2026-10-16 결정)이 통째로 빠진다. 그래서 판은 `--레터 레터_회사.md`(게이트를 지난 본편)에서 **추정 구조부터 가치 브리지까지의 절**(추정 구조 · 매출 구분별 · 영업비용 · 인건비 · 설비투자 · 운전자본 · 법인세와 FCFF · 할인율 · Terminal Value · 가치 브리지 — 절은 번호가 아니라 제목 앞쪽으로 고른다)을 글 · 표 그대로 데이터 객체에 싣고, 세 시나리오 다음 · 슬라이더 앞에 접힘 칸으로 보인다(계산의 근거가 먼저 · 열고 닫는 움직임 없음). 절마다 머리에 첫 문장 요약 · 끝에 「본편 N절에서 보기」, 그림 자리는 캡션과 본편 링크만. 결론 아래와 「이 판을 읽는 방법」 끝에 본편 링크(2026-10-25 R6). `검사`(게이트 ⑦-2)는 설계 = 본편(본편 해시 · 절 번호 · 제목 · 블록)인지, 본편의 설계 절이 하나라도 빠지지 않았는지, 본편 없이 낸 판인지, 설계 글에 금지어가 없는지를 본다 — **본편 없이는 짓지 않는다**(2026-10-25 R6 — 종료 1. 실험 판만 띠를 달고 짓는다). 결합 분포 캡션은 할인율(WACC) · 영구성장률이 손잡이에 들었는지를 결합민감도 산출(손잡이 이름 · 대상, 또는 `할인율포함` · `영구성장률포함`)에서 읽어 「포함」 · 「고정」 을 적는다. 3분 레터는 이 회차가 민감도 격자를 재료로 남겼을 때 본편 링크 옆에 인터랙티브 판 링크를 둔다(이름은 회차 관례 `가정_<이름>.json` → `레터_<이름>_interactive.html`).
-
-**서사 없이 짓지 않는다(2026-10-25 R6 — 레터 재구성 계약 0절 6 · 조문 `연구/레터재구성_20261025/조문_인터랙티브.md`).** 판은 숫자만 움직이는 화면이
-아니라 본편의 두괄식을 그대로 따른다. 데이터 객체에 `서사`(형식 「레터서사 1」 — 꼴은 `가정_스키마.md` 「레터서사」 절)를 싣고(글은 본편에서 자른다 — 이 판은 글을 쓰지 않는다 ·
-브라우저는 계산하지 않는다), 첫 화면은 결론이다.
-- **자르는 곳**(`레터인터랙티브.서사읽기` — 절은 번호가 아니라 제목 앞쪽으로 고른다): 1절 결론 다섯 줄(`레터이야기.결론머리` 로 찾는다 — 게이트 ⑯ 과
-  같은 찾기 · 본편 · 3분 레터와 같은 글) · Narrative 절 전부 · 시나리오 절의 「**○○ 시나리오 「이름」** — 세계 서술」 문단(뒤의 3P test · 신호 문장은
-  「관측 근거」 로 갈라 싣는다)과 뒤따르는 문단 · 시나리오 열이 있는 표(「시나리오별 줄 변화와 그 까닭」 · 반올림하지 않은 값 · 시나리오마다 다른 가정 ·
-  가정 묶음) · Reverse DCF 절의 첫 문단(판정)과 「평가기준일 분석」 소절 · 모니터링 절 첫 문단 · 평가자의 이해관계 절의 소절 앞 문단 ·
-  부록 「가정 일람」(번호 → 본편 가정 이름) · 부록 「Narrative와 입력값 전체」(+ Narrative 절의 같은 꼴 표)
-- **손잡이마다 Narrative 문장** — 격자 손잡이의 대상 가정(부록 「가정 일람」 의 이름 · 매출 구분 이름만 다른 가정을 묶은 이름은 풀어서 견준다)이
-  「Narrative와 입력값」 표의 입력값이면 그 Narrative 문장, 없으면 그 가정이 든 항목 절의 「이 절이 담은 Narrative」 줄(「이 가정이 든 ○절의 Narrative」 로
-  밝힌다). 화면의 손잡이 이름은 본편 가정 이름이고, 격자의 근거 글은 내부 번호 · 내부어 · 비유어가 없을 때만 싣는다(아니면 근거 범위 숫자만)
-- **화면 차례** — 결론(첫 화면) → Narrative → 세 시나리오(단추를 누르면 그 시나리오의 이름 · 세계 서술 · 관측 근거 · 뒤 문단과 표의 그 열이
-  숫자와 함께 바뀐다) → 모델 설계(접힘) → 주요 가정 슬라이더(가정마다 Narrative 문장 · 값을 가르는 가정 표지) → 매출에서 주당가치까지 → 격자 →
-  역산 곡선과 그 아래 판정 문단(평가기준일 분석은 접힘) → 결합 분포(값을 가르는 가정이 이 조합에 들었나를 캡션에) → 방법마다의 띠 →
-  틀릴 길 · 다음 점검 · 이해관계 → 이 판을 읽는 방법(「이 페이지는 계산하지 않는다」 는 여기로 내렸다 · 「읽는 법」 은 레터 비유어 목록에 있어 「읽는 방법」 으로 쓴다).
-  날짜 둘(평가기준일 · 재무 자료 기준일)은 머리 그대로
-- **짓지 않는다** — `--장부` 판은 `서사검사` 가 하나라도 걸리면 파일을 쓰지 않고 종료 1(알림과 걸림 목록을 찍는다): 서사 없음(`--레터` 없음) ·
-  결론의 값 · 갈림 줄(종가가 있으면 가격 줄) 없음 · 장부 「결론.줄」 과 숫자가 다름 · Narrative 절 없음 · 세 단추 가운데 세계 서술이 빈 것 ·
-  장부에 전파 표가 있는데 본편 시나리오 절에 그 표가 없음 · 값을 가르는 가정(장부 「지렛대」)이나 시나리오가 가른 가정의 손잡이에 Narrative 문장 없음 ·
-  종가가 있는데 Reverse DCF 판정 문단 없음 · 화면 글(서사 · 판의 고정 글)에 내부 번호(「A-182」) · 번호식 이름 · 내부어 · 비유어 · 권유어. 모델 설계가
-  없어도 짓지 않는다. `--가정` 실험 판은 짓되 머리에 「서사 없는 실험 판」 띠를 크게 두고(알림은 실험 판에만 화면에), ⑦-2 는 그대로 걸린다
-- **⑦-2 에 더한 것**(`레터인터랙티브.검사` — 게이트가 부르는 함수 그대로): `서사검사`(위 목록) · `서사대조`(서사의 본편 해시 · 본편에서 다시 자른 서사와
-  글자까지 같은가) · `틀문체`(판의 고정 글 — 태그 밖 글과 스크립트의 문자열 조각 — 에 내부 번호 · 번호식 이름 · 내부어 · 비유어). 목록은 레터 원고
-  검수와 같다(`레터.번호식이름` · `내부어` · `비유어` · 이 판의 권유어 목록). 모델 설계(본편 3 ~ 12절을 그대로 옮긴 글)에 남은 내부 번호는 걸림이
-  아니라 알림이다 — 본편 글을 판이 고치지 않는다(본편 본문에 번호를 내지 않게 된 뒤 — 아래 문단 — 실측 두 회사에서 0)
-- **회차 순서** — 판은 게이트를 지난 본편으로만 서므로 R2(결론 다섯 줄) 전에 지은 본편으로는 짓지 않는다(실측 — 10-24 회차 본편은 「값 · 갈림 ·
-  가격 줄이 본편 1절에 없다」 셋으로 종료 1 · 파일 없음). 이월 회차는 레터를 다시 낸 뒤 판을 짓는다
-
-**본편 본문에 가정 번호를 내지 않는다(2026-10-26 마무리).** 「A-번호」 는 부록 A(가정 일람)에만 둔다 — 부록에서도 표의 「번호」 열에만 두고 글 안(검토 의견 · 독자근거 ·
-불일치 내용)의 코드는 `레터.독자코드풀기` 가 이름으로 바꾼다(「이름(A-859)」 · 「이름(213)」 괄호는 빼고 · 홀로 선 A- · R- 는 이름 · 기간 ID 는 열 이름 — 2026-11-01). 3절 변수 연결도는 가정 이름과 기준값(구분 하나의 물량 · 가격 상자는
-짧은 이름, 여러 구분이 섞이는 상자는 본편 가정 이름 그대로), 5절 원가 성격 표는 열 「가정과 기준값」(그 줄의 원가 항목 이름을 뗀 가정 이름). 인터랙티브 판의 격자 손잡이도
-같다 — 칸 이름표는 매출 구분의 6s 칸(정상 수준 · 유지 종료 · 정상 수준 도달)만 짧은 말이고 그 밖은 본편 가정 이름이며, 근거 글은 범위의 출처만 독자 말로 적는다
-(「비관 · 낙관 시나리오의 값(…)」 · 저자가 동인 표에 적은 범위 글 · 「근거 범위를 정하지 않은 가정」 — 내부 번호 · 「엔진 손잡이」 · 작업 메모를 쓰지 않는다).
-
-게이트를 **처음** 돌릴 때는 `--인터랙티브` 를 주지 않는다 — 판은 게이트를 지난 본편으로 짓기 때문에, 그 전의 판(지난 회차의 판)은 본편 해시 · 장부 해시가 달라 반드시 걸린다. 본편이 확정된 뒤 판을 짓고, ⑦-2 는 `레터게이트.py … --인터랙티브` 를 한 번 더(또는 `레터인터랙티브.py 검사` 단독) 돈다.
-
-**항목 절의 근거 표(2026-10-23 W3).** 매출 구분 소절 · 영업비용 · 인건비 · 설비투자 · 운전자본 · 법인세 · Terminal Value 절은 가정 표 다음에
-「이 절 가정의 근거 범위」 표를 싣는다(`레터본문.근거표` · `근거블록`). 재료는 가정 곁 `_raw/변수카드.json`(`변수카드.py`)이고, 장부 키는
-`파일:변수카드:카드:<i>:…` 다(게이트 ⑦ 이 같은 파일을 해시로 다시 읽어 셈한다). 열은 재료가 있는 것만 선다 —
-가정 · 이 평가의 값(엔진 키) · 근거 범위(동인 지도 판단 칸) · 같은 업종 상장사 가운데 자리(기저율 — 가장 좁은 집단 · 마지막 예측 열의 백분위) ·
-상장사 실적에서 본 움직임(지속성 — 무엇으로 쟀는지 변수 이름과 함께) · 업종 값과 회사 자료가 말한 몫(계수사전 — Vasicek w) · 출처 딱지.
-근거가 하나도 없는 가정은 줄을 세우지 않는다. **값과 다른 잣대로 잰 범위는 싣지 않는다**(부호가 반대거나 값이 범위에서 폭 · 크기의 절반보다 멀면 —
-`_범위쓰나`). 기법 이름(Vasicek · PELT · 자기상관 따위)은 본문에 쓰지 않고 부록 A 끝 「근거 범위 표의 방법」 한 문단에만 쓴다.
-
-**근거 표의 「상장사 80% 띠」 열(2026-10-24 PM).** 근거 표에 열 하나를 둔다. 칸마다 변수 카드 `같은집단띠`(가장 짧은 앞날 · 지속성 띠 먼저 · 보정 뒤가 있으면 그것)를 읽는다.
-- 정의가 같은 띠 — `하 ~ 상(k년 뒤 · 비슷한 자리의 회사 | 같은 집단 전체 · 백테스트로 폭을 맞춤 | 보정 없음)`. 이 평가의 값(가정 파일의 예측 · 영구 열 ·
-  시점 칸은 그 값)이 띠 안이거나 띠 폭의 1/4 안이 아니면 끝에 「이 값은 띠 밖」(판단의 신호 — 값은 바꾸지 않는다). 숫자는 장부 키 `파일:변수카드:카드:<i>:같은집단띠:범위:0 · 1` 로 싣는다(게이트 ⑦ 이 다시 셈).
-- 정의가 다른 띠 — 「정의가 다름 — <변수> 기준」(숫자를 나란히 놓지 않는다).
-- 띠가 안 선 칸 — 「같은 정의의 상장사 자료 없음」 · 「같은 집단 표본이 모자라 띠 없음」.
-띠 열이 처음 서는 표에 읽는 법 한 문단(열에 여덟 · 비슷한 자리가 먼저 · 백테스트 · 보정 없음 · 정의가 다름 · 띠 밖). 그 문단의 「80%」 는 변수 카드의
-포함 목표(`같은집단띠:포함` = 사후대조설정 띠 위 − 아래)를 장부 숫자로 싣는다 — 게이트 ⑦ 이 머리줄의 「80%」 까지 장부에서 찾는다. 기법 이름은 쓰지 않는다.
-거시 칸(임금상승률 등)은 상장사 띠가 있을 때만 근거 표에 줄을 세운다.
-
-**분포자리 그림은 항목 절로(W3).** 기저율 비율 자리(회전일수 · CAPEX 비율 · 상각률)는 그 가정의 항목 절(`레터본문.항목절` — 회전일수는 운전자본,
-CAPEX · 상각은 설비투자)에 싣는다. 모니터링 절에는 항목 절이 이 레터에 없는 자리만 남긴다(`분포자리그림(맥, "남은")`).
-
-**결합 민감도 몫 한 문장(W3).** 항목 절 끝에 「근거 범위 안에서 가정을 함께 움직여 본 판들에서 주당가치가 흔들린 폭의 x%는 이 절의 가정에서 나왔다」
-(`결합몫글` — 결합 민감도의 주효과 몫을 손잡이 대상의 항목 절로 묶음). 손잡이가 둘 미만이거나 몫이 1% 미만이면 싣지 않는다.
-
-**원고 요건을 사슬로 넓힌다(W3 — `레터원고.절요건` · `덧요건`).**
-- 비용 = 자료 · 배선 · 레버리지 · 경로 · 범위 · 한계 / 인건비 · 재투자 · 운전자본 · 세금 = 자료 · 방법 · 범위 · 한계
-- 판관(판매비와관리비 · 연구개발비를 추정한 방법) — 원가 줄 5~7(6번 시트)이 있거나 판관비를 배분하는 구조
-- 인건비미분리(인건비를 따로 세우지 않은 까닭) — 인건비 절이 없는 구조
-- 매출.연결(요소 「연결」 — 합계 · 배분 · 가격 연동 · 자기잠식 · 같은 고객, 또는 독립이라는 판단과 까닭) — 기타를 뺀 매출 구분이 둘 이상
-- 요건은 회사가 아니라 구조에서 선다. 판관 · 인건비미분리 원고는 비용 절에 실린다
-
-**절 안 차례(W3).** 「뒤」 를 적지 않은 원고 가운데 요소가 자료 · 분류 · 방법뿐인 문단은 절 머리(이음 · Narrative 줄) 바로 뒤에 싣고,
-범위 · 한계 · 수렴 · 레버리지 · 경로 · 어디까지를 단 문단은 절 끝에 싣는다(`레터막.앞자리글인가` · `절글넣기(…, 앞=)`) — 공시가 준 것 → 방법 → 표 → 범위 → 한계.
-
-**경로를 따르는 고정 문장(W3).** 4절 제목 · 머리 문장은 매출 구분의 경로를 따른다(`레터본문.매출꼴`) — 수준 경로가 있으면 「물량과 가격」, 증가율 경로면
-「판매량과 판매단가」, 매출 명칭만이면 「매출 증가율」(「과 판매량」 을 넘기지 않는다). 스트림 그림 제목은 실린 판만. 증가율 경로 구분의 가정 표에는 판매량 ·
-판매단가 증가율(30 + 8(s − 1) · 34 + 8(s − 1)). 성격표의 가정 칸은 그 원가 줄 산식이 읽는 번호(`원가가정` — 매출액비율 → 비율 줄 · 물가연동 → 7k5 · 7k3 ·
-수준지수의 변동률 · 물량단위원가 → 7k5 · 7k3 · 7k2 · 7k7 · 설비계수 → 7k1 · 지표계수 → 7k8). 성격 정의 문장은 표에 있는 성격 전부(고정비 · 조정 포함 —
-넷 이상이면 두 문장). 매출 구분이 둘 이상이면 묶임이 없어도 「매출 구분 사이의 연결」 소절이 선다(구조 문장 + 원고). 절 머리의 Narrative 줄이 2절 표에 없으면
-「부록 I 표의 … 줄」 로 가리킨다(`레터이야기.본문연결줄`).
-
-**넣기는 가정 쪽에서 고친 원고를 덮지 않는다(2026-10-24 W10).** `레터원고.py 넣기` 는 넣은 자리마다 값의 해시를 `_raw/레터원고` 의 `_넣은판.json` 에 남긴다
-(「_」 로 시작하는 파일은 묶음이 아니다). 다음 넣기에서 덮으려는 자리의 지금 가정 값이 비지 않았고 새 묶음 값과 다르며 넣은판 해시와도 다르면
-(넣은판이 없으면 그것만으로) **가정 쪽에서 고친 자리**다 — 기본은 멈추고 자리마다 가정 글 · 묶음 글을 보인다. 고르는 길은 셋이다:
-`--거꾸로`(가정 글을 그 자리를 낸 묶음 파일로 옮긴 뒤 넣는다 — 묶음 = 가정 · 권하는 길) · `--가정우선`(그 자리는 가정 글을 둔다) · `--묶음우선`(덮는다).
-회차 마감 갈래가 가정 파일에서 바로 고친 원고(종가 날짜 · 숫자 정정 · 「뒤」 앵커)가 다음 회차 넣기에서 옛 묶음 글로 경보 없이 되돌아가던 결함이다.
-
-**덧붙이기.** 새 원고 요건(자료 · 한계 …)을 이미 다른 묶음이 맡은 키에 더할 때는 묶음에 `"덧붙이기": {"절글": {키: [문단 …]}, "관측": {키: [객체 …]}}` 를 쓴다 —
-통째로 넣은 뒤 그 키 목록 끝에 더하고, 같은 문단이 이미 있으면 다시 더하지 않는다. 같은 키를 두 묶음이 통째로 내면 멈추는 규칙은 그대로다.
-
-**넣기 검수.** 넣기는 넣은 원고에 문체(`레터.원고검사`) · 날짜 없는 종가(⑫) · 용어 뒤 조사(⑬ 오류)를 미리 걸어 자리마다 알린다(장부 자리표시는 「100」 으로 잰다).
-`--엄격` 이면 걸린 것이 있을 때 넣지 않는다. 지난 회차를 통과한 원고도 규칙이 바뀌면 걸린다 — 초안 · 게이트까지 가서야 드러나지 않게 한다.
-
-**레터 세부(2026-10-24 W10).**
-- **⑫ 날짜 없는 종가** — 표 줄은 같은 줄 안의 날짜(「종가 | 71.95달러(2026년 6월 30일)」)로 갈음한다. 줄글은 종전대로 날짜 바로 뒤에 「종가」.
-- **절 머리 이음 문장의 인쇄 조건** — 영업비용 절: 「판매량」 은 판매량을 읽는 원가 줄(물량단위원가 · 연동기준 판매량)이 있을 때만, 「설비 취득원가」 는 설비계수 산식(주 · 보조)이
-  있을 때만, 같은 절의 둘은 가운뎃점으로 잇는다(「매출과 판매량과」 금지). 설비투자 절: 라인(능력 판매량) · 프로젝트 일정이 없으면 「유지 투자를 정한다」.
-  법인세 절: 세액공제가 값으로 법인세를 움직일 때(200 · 940 예측 열 · 941 잔액 가운데 0 아닌 값 — `레터본문.세액공제값있나`)만 「세율과 세액공제를」.
-- **근거 표의 범위** — 원천은 동인 지도 판단 칸이 먼저, 없으면 결합 민감도 손잡이의 범위(변수카드 `결합범위` — 영구성장률 · 영구기간 ROIC 따위; 표에 「가정을 함께
-  움직여 본 범위」). **값 가운데 하나라도 범위 곁(범위 폭의 1/4 안)에 있어야 싣는다** — 하나도 없으면 다른 잣대로 잰 범위로 보고 싣지 않는다(종전 「크기의 절반」 은
-  매출원가율 28.6 → 32.4% 옆에 22.9~24.2% 를 실었다). 부호가 반대인 값이 범위 폭보다 크면 싣지 않는다. 모든 열이 0 이고 범위도 없는 가정은 줄을 세우지 않는다.
-- **가정 값 글** — 양 끝 열이 0 이고 가운데에만 값이 있는 경로는 값이 있는 구간의 첫 → 끝 + 「(그 밖의 열 0)」.
-- **인건비 절 기능별 배분 표** — 예측 열의 매출원가(5번 17)가 모두 0 인 회사(영업비용 한 줄 표시)는 표를 싣지 않고 한 문장으로 적는다(실적 · 예측 배분이 어긋나 보였다).
-- **작성일** — `메타.작성일` 이 오늘보다 하루 넘게 이르면 초안이 알린다(지난 회차 가정을 이어 쓰면 날짜가 그대로 남는다). 회차를 시작할 때 오늘로 고친다.
-
-**가정 해시는 둘이다(2026-10-24 W10 · `스크립트/가정해시.py`).** 전체 해시 = 가정 파일 전부(레터 장부 · 게이트가 「같은 판의 레터」 를 맞댄다 — 종전 그대로).
-값 해시 = 엔진 값에 닿지 않는 글 블록(Narrative · 서사 · 서사연결 · 독자근거 · 시나리오이야기 · 검토의견 · 관측의 사실 · 위험 · 모니터링 · 출처목록 · 우발부채 · 메타.작성일)을
-뺀 해시. 워크북 마감 기록은 둘 다 적고(`가정.값해시`), **게이트 ⑥ 은 전체 해시가 달라도 값 해시가 같으면 같은 값의 워크북으로 통과**시키며 「마감 뒤 글 블록만 바뀜 —
-워크북 15 · 16번 글은 마감 때 판 · 납품 전 마감을 한 번 더」 를 남긴다. 옛 마감 기록(값 해시 없음)은 종전대로 전체 해시로 맞댄다. 글 블록 목록에 블록을 더하기
-전에 엔진이 그 블록을 읽지 않는지 확인한다(`_가정해시시험` H3 이 엔진 소스를 훑는다 — 엔진은 관측.운영동종 · 정상화 · 이월결손금을 읽으므로 관측 전체를 빼지 않는다).
-
-**할인율 대안 사양은 가정 파일에 둔다(2026-10-24 W12).** 대안 사양(유사기업 묶음 · 베타 회귀 창 · 상장시장 지수 · 영구 βu 1 쪽 수렴 · 사업 지역 가중
-CRP · 결손금 소진 전 한계세율처럼 「대안 사양으로 병기」 하라는 자리의 WACC)은 할인율의 근거 범위다. 종전에는 레터 부록 B 를 쓸 때만 만드는
-`레터부록.json` 의 「자본비용」 에 있어, 레터부록이 없는 회사(미국 세 회차)는 결합 민감도 분포 · 인터랙티브 판에 할인율 불확실성이 빠졌다.
-이제 **가정 파일 최상위 `자본비용` 블록이 먼저**다(꼴은 레터부록의 「자본비용」 그대로 — 방법 · 채택 · 대안[{사양 · 예측기간WACC · 영구기간WACC · 근거}] ·
-교차확인). 읽는 쪽(`결합민감도.할인율손잡이` · `레터.부록B`)은 `자본비용옮기기.읽기` 한 함수로 가정 → 레터부록(옛 회차 호환) 차례로 읽고,
-둘 다 있는데 대안이 다르면 가정을 쓰고 알린다. **엔진은 이 블록을 읽지 않는다** — 채택 WACC 는 종전대로 `WACC` · `스위치` 에서 낸다(값 불변).
-- 옮김: `python 스크립트/자본비용옮기기.py 가정.json [--레터부록 레터부록.json]` — 덮지 않는다(가정에 다른 블록이 있으면 멈춤 rc 1) · 같으면 할 일 없음 ·
-  줄끝 · 들여쓰기를 지킨다. 옮긴 뒤 레터부록의 같은 블록은 두어도 된다(가정이 먼저 읽힌다).
-- **레터부록이 없는 회사의 대안 짓기**: `python 스크립트/자본비용옮기기.py 가정.json --짓기 대안.json` — 대안.json =
-  `[{"사양", "근거", "덮어쓰기": {"예측기간.베타u": …, "영구기간.베타u": …}}]`. 덮어쓰기 열쇠는 가정 `WACC` 블록의 자리(「구간.칸」 — Rf · 성숙시장프리미엄 ·
-  국가위험프리미엄 · 규모프리미엄 · 베타u · 현금비중 · 한계세율 · 스프레드)이고, **엔진이 그 입력으로 WACC 를 다시 셈해** 예측기간WACC · 영구기간WACC 를
-  적는다(손으로 적지 않는다). 엔진이 막는 조합(예: `구조.할인.영구WACC = 예측과같음` 인데 한 구간만 덮음)은 걸림으로 알리고 쓰지 않는다.
-  재료는 이 문서가 「대안 사양으로 병기」 하라는 자리들이다 — 베타 회귀 3년 창(`베타회귀.py` 「대안」 줄) · 상장시장 지수(`peer_조립`
-  `대안_상장지수` · `베타회귀.py --지수 넓은`) · 영구 βu 「1 쪽 수렴」 · 사업 지역 가중 CRP · 결손금 소진 전 한계세율 · 한 사이클 창 βL(C2 사슬 `--창년 10`) ·
-  업종 βU(`산업베타.py`). 그 값을 덮어쓰기에 옮기는 일은 C2 · 본선 몫이고, 블록이 끝내 없으면 결합민감도가 「WACC 근거 범위 없음 — 결합 분포에 할인율을
-  넣지 않았다」 를 알린다(종전과 같음).
-- `--검사` — 블록 꼴(대안 목록 · 예측기간WACC 숫자 · 채택 객체)만 본다.
-
-값 해시의 글 블록에 `자본비용` 을 더했다(2026-10-24 W12) — 엔진이 읽지 않는 블록이라(`_가정해시시험` H3 이 엔진 소스를 훑는다), 대안 사양을 옮기거나 지어도
-워크북 마감을 다시 돌리지 않는다. 결합 분포가 바뀐 것은 레터 장부의 재료 해시(`재료파일.결합민감도`)와 게이트 ⑦ 이 잡는다.
-
-**상황별 그림 · 분포자리(2026-10-23 — 연구/레터그림_참고_외부사례.md · 무디스 · 트레저리 자료 메모).** 그림 종류는 열아홉에서 스물(「분포자리」 신설 — 2026-10-25 R5 가 그리개 넷 · 가로쌓기 · 표본 · 전파 · 범위띠를 더했다)이고, **어느 상황에 어느 그림이 서야 하는지는 `스크립트/그림규칙.json` 이 정본**이다(2026-10-23 여덟 규칙 → 2026-10-25 R5 스물둘 · 「절규칙」 — 아래 「변수 절의 그림」 문단. 공장은 공장표 선언일 때만 · 토네이도는 선언 없이도 선다 — R3 `자동동인표`) — 수준 경로 구분 → 스트림 · 능력 구분 → 공장 · 성과급 → 쌓기 · 세 시나리오 → 전파(길은 정상 수준 판에만) · 종가 → 자(정상 수준을 푸는 판에만 — 증가율 경로 판은 역산자) · 곡선 · 민감도 → 토네이도 · 같은 집단 자리(기저율 비율 자리) → 분포자리 · 지난 평가 → 폭포. `레터그림검사.상황검사` 가 초안에서 빠진 것을 알린다(편집 등급 — 막지 않는다). 「분포자리」는 같은 집단 회사들의 10~90% 띠 · 25~75% 띠 · 중앙값과 이 평가의 첫 · 마지막 예측 점이다 — 외부 사례의 업계 히스토그램에서 **꼴**만 가져왔고 「저평가」류 판단 어휘는 없다. 그 숫자는 **장부 키 「파일:<재료>:…」**(가정 곁 `_raw/기저율.json` · `계수사전.json` · `결합민감도.json` — `레터.재료파일읽기`)로 적히고, 장부의 `재료파일`(경로 · 해시)로 게이트 ⑦ 이 같은 파일을 다시 읽어 맞댄다. 재료가 바뀌면 ⑦ 미통과. 모션은 「시작과 끝 사이에 사건이 있는가」 질문을 그대로 두고, 분포자리는 정적이다(사건이 없다 — 점이 띠 위로 옮겨 가는 재생은 사람이 정한다).
-
-**변수 절의 그림 · 그림마다 출처 줄 · 단위(2026-10-25 레터 재구성 R5 — 연구/레터재구성_20261025/조문_그림.md).** 변수 절(매출 · 영업비용 · 인건비 · 설비투자 ·
-운전자본 · 법인세와 FCFF · 할인율 · Terminal Value · 시나리오 · 민감도 · Reverse DCF)마다 그림 하나 이상 — 매출 「동인」(판매량 몫 · 판매단가 몫 · 겹친 몫 · 매출 증가율) ·
-근거 표 뒤 「범위띠」(근거 범위 · 같은 정의의 상장사 띠 · 회사 실적 범위와 이 평가의 값) · 영업비용 「레버리지」(매출 = 100% 위의 성격별 몫 · 고정비 몫 · 영업레버리지도) ·
-인건비 「인원」 · 설비투자 「투자」(유지 · 성장 · 프로젝트 · 감가상각비) · 운전자본 「회전」 · 법인세와 FCFF 「FCFF」(NOPLAT → 재투자 → FCFF) · 할인율 「WACC」(쌓은 셈) · 「표본」
-(Peer group βU) · Terminal Value 「TV몫」 · 「정합」(g · 재투자율 · ROIC · WACC) · 시나리오 「전파」(줄별 변화율) · Reverse DCF 증가율 경로 판의 「역산자」 · 「곡선」(주가 → 전제한
-영구기간 영업이익률). 그림의 숫자는 모두 장부 키이고, **출처 줄은 그 그림이 찍은 장부 키에서 짓는다**(`레터본문.출처글` — 키 · 파일 이름은 독자 글에 쓰지 않는다).
-단위는 제목 괄호 · 칸 글 · 눈금(「단위: 억 원」 · 「%」)에. 어기면(변수 절에 그림 0 · 출처 줄 없음 · 단위 없음 · 상황 그림 없음) **편집 등급**이다 — 막지 않고 편집 대장에
-오른다(`python 스크립트/레터그림검사.py 초안.md --가정 가정.json -o 편집대장.json` · 규칙은 `그림규칙.json` 「절규칙」 · 「규칙」 — 절 칸). 길은 정상 수준 판에만, 자는 정상 수준을 푸는
-판에만 요구한다(증가율 경로 판은 역산자 · 곡선).
-- **그림 블록의 꼴은 그대로다** — 표지 줄 `<!-- 그림:종류 -->` · 굵은 제목(단위 · 시나리오를 괄호에) · 설명 · 「출처: …」 · 표(그림의 숫자). 그림은 표의 글을 좌표로만
-  바꾸고(계산하지 않는다), 표의 숫자는 모두 장부 키(`맥.수` · `맥.식`)라 게이트 ⑦ 이 같은 키로 다시 셈한다. 그림 열하나의 꼴 · 재료 키 · 서는 조건은 조문 1절 표가 정본이다.
-  민감도 절 격자는 정상 수준 판만이 아니라 첫 두 변수 격자에도 선다(증가율 경로 판의 민감도 그림)
-- **출처 줄의 말** — 그림을 짓는 동안 `맥.수` · `맥.식` 이 찍은 키(식 안의 키까지)를 `_키기록` 이 모으고 그 갈래를 독자 말로 바꾼다: `R:` 예측 열 = 「평가 모델의 ○○ 계산
-  (기준 시나리오 · 시나리오 셋)」 · `R:` 실적 열 · `H:` = 「회사 공시 실적」 · `A:` `S:` = 「이 평가의 가정」 · `파일:변수카드` = 「같은 업종 상장사 재무제표에서 잰 범위」 ·
-  `파일:기저율` = 「상장사 재무제표에서 잰 같은 집단 분포」 · `민:` = 「평가 모델의 민감도 계산」(표 Ⅳ 면 Reverse DCF) · `가:` = 「가정을 바꿔 다시 셈한 평가 모델」 ·
-  `W:` = 「자본비용 입력」 · `주:` = 「일별 주가」. 「종가」 는 날짜와 함께만(⑫). 다른 모듈이 짓는 본편 그림도 `출처붙여` 로 같은 출처 줄을 단다(3분 레터의 그림은 건드리지 않는다)
-- **단위가 그림에도 보인다** — 쌓기는 칸이 모두 % · %p 면 눈금 글에 「%」, 돈이면 눈금 위에 「단위: 억 원」 · 스트림은 돈 판 이름에 단위. 단위가 없는 계수(베타)는 설명에
-  「단위가 없는 계수다」
-- **그림이 다음 표를 삼키지 않는다** — `레터HTML._표줄들` 은 빈 줄 너머의 표를 그림 블록에 잇는다. 그림 바로 뒤에 가정 표가 오는 자리(법인세 · Terminal Value · 설비투자)에
-  「○○ 가정과 그 근거는 아래와 같다」 한 문장(`_표앞글`). 「—」 만 있는 그림 줄은 싣지 않는다. 동인 · 범위띠의 읽는 법은 첫 그림에 한 번이다(같은 문형 되풀이는 게이트 ③).
-  제목 + 첫 문장은 한 문장으로 세어지므로 긴 구분 이름은 제목 밖 첫 문장으로 내고, 범위띠의 가정 이름 나열은 제목과 합쳐 115자 안으로 줄인다(⑬ 131자 오류 실측)
-- **편집 등급 넷**(`레터그림검사.절검사`) — ① 그림 없음(변수 절에 그림 0) ② 그림 · 표 없음(그 밖의 본편 절 — 이해관계와 한계 · 모델 점검 · 모델 파일은 글의 절이라 뺀다)
-  ③ 출처 줄 없음 · 단위 없음(요약 띠 · 신호 카드는 뺀다 · 연결도는 단위를 보지 않는다) ④ 상황 그림 없음(규칙 스물둘 — 구조 · 재료로 서는 상황과 본편 표의 글로 서는 상황).
-  **이 편집 등급은 기록만 한다** — 이름이 같은 구조 검수의 편집 등급(v20 §2 — 게이트가 0 을 요구한다)과 달리 게이트를 막지 않는다. `레터.py` 가 초안을 낼 때
-  「알림 — 그림 상황: 편집 등급 — ○절 「…」: …」 로 찍고, 편집 대장은 형식 「그림편집/1」(`가정_스키마.md` 같은 이름 절 — 종료 코드는 그림검사 ①~⑤ 오류가 있을 때만 1)이다.
-  게이트 ⑬ 이 경보로 남기고 게이트 기록 「그림편집」 에 싣는다(2026-10-26 마무리 — 아래 문단)
-- **규칙을 고쳐 걷은 거짓 알림** — 「세시나리오 → 길」 · 「종가있음 → 자」 는 증가율 경로 회사에 늘 떴다(그 판에는 길 · 자를 지을 정상 수준이 없다 — 실측 MO).
-  세시나리오는 시나리오 절의 전파를, 증가율 경로 판의 종가는 역산자 · 곡선을 요구한다
-
-**편집 등급은 게이트 기록에 · 출처 줄은 한 번 · 곡선 단추는 세로축의 말로(2026-10-26 레터 재구성 마무리 — 연구/레터재구성_20261025/조문_마무리.md).**
-게이트 ⑬ 은 그림 규칙(`레터그림검사.절검사`)의 편집 등급을 막지 않고 경보로 남긴다 — 통과 줄의 「그림 편집 등급 n건」 · 게이트 기록 「그림편집」(편집 대장과 같은 목록) ·
-찍기는 문장 경보와 따로(20건까지). 캡션에 그 그림의 「출처:」 가 있으면 그림 아래 줄은 평가기준일(과 주가 자료)만 적는다(「자료: 이 평가의 계산」 을 되풀이하지 않는다).
-곡선의 단계 단추는 세로축이 무엇인지를 읽어 준다 — 정상 수준 판은 「전제한 정상 수준」, 증가율 경로의 역산 곡선은 「전제한 영구기간 영업이익률」(svg `data-steps` 의 「말」).
-
-**회차 기록(`_경량_*.md`)과 다른 물건이다.** 회차 기록은 「이번에 모델의 무엇을 고쳤나」를
-저자에게 남기는 글이고, 레터는 **「이 회사를 이렇게 봤고 그래서 얼마다」를 읽는 사람에게**
-주는 글이다. 증권사 리포트에 가깝되 **목표주가를 파는 글이 아니라 가정을 파는 글**이다.
-
-    python 스크립트/레터.py 가정.json --엑셀 DCF_워크북.xlsx -o 레터.md     # 검수용(마크다운)
-    python 스크립트/레터.py 가정.json --엑셀 DCF_워크북.xlsx -o 레터.html   # 배포물
-
-**현행은 v26 위의 레터 재구성이다(2026-10-25 — 결론 다섯 줄 · 지렛대 · 이야기 전파 · 변수 절 그림 · 인터랙티브 서사 층 · 근거 칸 숫자화 · 넓힌 원고 요건. 아래 v26 문단 뒤 「레터 재구성」 문단). v26(2026-10-22 — v25 의 차례 위에 원고 요건 대조 · 게이트 ⑭ · L 갈래 · 자료 수집 표). v25(2026-10-16 결정 — 본문 = 모델을 만든 순서).** 절차는 스킬(`/레터 회사명` — `.claude/skills/레터/SKILL.md`)이 갖고 있고, 이 절은 조문이다.
-
-**v25 본편의 차례(`레터본문.py` — 키가 없으면 그 절은 말없이 빠진다).** 3분 레터(두 쪽 요약본 — 첫 화면에 숫자 셋의 띠, 그다음 결론 다섯 줄 — 본편 1절과 같은 글 · 2026-10-25 R2)는
-따로 떼어 내고(`레터.삼분나누기` · 게이트가 `본편만` 으로 걷는다), 본편은 `# 본편` 아래 이 차례다.
-① 결론 : 결론 다섯 줄(값 · 가격 · 갈림 · 근거 · 틀림 — 2026-10-25 R2 · 아래 「레터 재구성」) → 세 시나리오 표 → 종가 행 풀이 · 영구 영업이익 · 보조 시나리오 →
-가르는 가정의 근거 · 값이 있는 절 ·
-② Narrative : 세 문단(정체성과 매출 구성 · 우위와 그 한계 · 값을 가르는 것), 문단마다 「→ 이 판단은 ○절 ○○ 가정으로 간다」 ·
-③ 추정 구조 : 출발값 · 추정 순서(저자 `Narrative.추정구조.순서` — 왜 그 순서인가) · 정합 조건 · 설정한 가정 / 산출된 값을 가른 표 · 변수 연결도(동인 그래프의 설명체인에서 회사마다 — R4) ·
-④ 매출(매출 구분마다 공시가 준 것과 고른 방법 · 물량 · 가격 · 그림 · 실적 열 전부 · 구분 사이의 연결) · ⑤ 영업비용(원가 구성 · 변동비/고정비 기준 ·
-매출 대비 비중 표(첫 예측 열 · 마지막 열 · Δ)와 가장 크게 움직인 항목 한 문장 · 성격별 쌓기 그림) · ⑥ 인건비 · ⑦ CAPEX · ⑧ 운전자본
-(셋 다 「무엇을 추정해야 했나 → 공시가 준 것 → 방법과 가정 → 값 → FCFF · 가치로 넘기는 것」 · 2026-10-25 R5 부터 변수 절마다 그림 하나 이상 — 종전 「그림 또는 표 하나 이상」) ·
-⑨ 법인세와 FCFF · ⑩ 할인율 · ⑪ Terminal Value(절마다 「앞 절에서 넘어온 값 → 이 절의 가정 → 넘기는 값」) · ⑫ 가치 브리지 · ⑬ 시나리오(
-「시나리오 서술」 — 불릿 없음 · 시나리오 × 줄별 변화 표 — R4) · ⑭ 민감도(지렛대 문장 → 토네이도 → 경로 표 → 손잡이 표 — R3) · ⑮ Reverse DCF(값을 다 보인 뒤 · 한계 앞) · ⑯ 모니터링 · ⑰ 평가자의 이해관계와 한계 · 부록(그대로).
-독자층/깊이층 분리와 질문형 막 제목은 폐기했다. 제목은 `실무 용어 : 그 절이 하는 일`. 지수 · 배수는 「무엇의 몇 %」와 함께 —
-가격 눈금은 `Narrative.독자.눈금`(키 하나, 「2025년 평균 = 100」 · 없으면 엔진의 기준 기간). 가정 표의 근거 칸은 `독자근거` → `서사연결` → 항목 절 절글 「범위」 문단 첫 문장 → 변수 카드의 사실 차례(2026-10-25 R7 — 넷 다 없으면 「—」).
-**「앞부분 다섯」(추정 구조 · 역산 · 매출 방법 · 실적 열 · 비중 표)과 「→ 이 판단은」 셋 · 절 순서가 빠지면 게이트 ⑬ 오류다(`레터문장.앞부분점검`).**
-
-**v26(2026-10-22 결정) — 원고 누락은 멈춘다가 코드가 됐다.**
-v20 원칙 3 · §6 은 「원고 누락 → 중단」이었는데 레터.py 는 형식 불일치만 멈추고 빈 원고는 알림으로 넘겼다 — 그래서 표와 산식 설명만 남은
-레터가 게이트를 통과했다(실측 하이닉스: 필수 원고 26자리 가운데 22자리가 빈 채 통과 · 매출 구분 절의 판단 문장 250자 남짓).
-- **원고 요건은 구조에서 선다**(`스크립트/레터원고.py` 의 `요건(맥)`) — Narrative 세 문단(정체성 · 우위 · 그러나 · 틀림, 또는 `서사` ①②③) ·
-  추정 구조 셋 · 3절 `절글.방법`「자료」 · `절글.매출`「분류」 · 소절을 갖는 매출 구분마다 `절글.매출.<번호>`「방법 · 동인 · 수렴 · 한계 · 어디까지」 ·
-  `절글.비용`「배선 · 레버리지 · 경로」 · 레터에 있는 추정 절마다 `인건비 · 재투자 · 운전자본 · 세금`「방법 · 범위」 · `할인율 · 영구 · 역산`「범위」 ·
-  `주주가치`「방법」 · `독자근거.WACC` · `독자근거.종착` · `시나리오이야기` 비관 · 낙관(한줄 · driver) · `관측` 사실 · 위험 · 출처목록 · 모니터링(또는 `신호`).
-  해당이 없는 절(인건비 층 미사용 · 종가 없음)의 원고는 요구하지 않는다. 2026-10-25 R1 이 결론층 · 시나리오 이름 꼴 · 항목 절마다의 서사연결 ·
-  그대로 · 딸린행 대조를 더했다(아래 「레터 재구성」 R1)
-- **요소** — 절 원고 문단마다 `"요소"` 를 단다(자료 · 분류 · 방법 · 동인 · 수렴 · 한계 · 어디까지 · 배선 · 레버리지 · 경로 · 범위). 「수렴」 은 숫자(또는 장부
-  자리표시) 하나 이상, 「범위」 는 둘 이상. 문체 검수에 걸리는 문단은 없는 것으로 센다. 모르는 요소 이름은 Narrative 입력 꼴 오류다
-- **레터.py** — 누락이면 초안을 내지 않는다(종료 1, 「(원고 누락 N · 문체 N · 구조 중단 N · 조판 N …)」). `--원고요건`(표) · `--원고요건 --json`(갈래용) ·
-  `--원고생략`(**픽스처 시험 전용** — 장부에 생략이 남는다). 장부에 `원고요건` {요건 · 누락 · 생략}
-- **게이트 ⑭** — 장부의 요건으로 가정 파일의 독자층을 다시 대조한다. 생략 초안 · 요건 없는 장부 · 누락 1 이상이면 미통과(`--동결생략` 픽스처에서는 보지 않는다)
-- **원고는 L 갈래 여섯이 동시에 쓴다**(`.claude/갈래/L_레터원고.md` — G1 자료와 구조 · G2 매출 · G3 비용과 인건비 · G4 투자 · 운전자본 · 세금 ·
-  G5 할인율 · TV · 브리지 · G6 시나리오 이후). 산출은 `_raw/레터원고/G*.json`, 근거대장으로 대조한 뒤 `python 스크립트/레터원고.py 넣기 가정.json --덮어쓰기`
-  (맡은 키 통째 교체 · 두 묶음이 같은 키를 내면 멈춘다). **직렬로 혼자 쓰지 않는다**
-- **요건에 셋이 더 있다** — `서사연결`(v26 은 매출 절 가정 한 줄 이상 — Narrative ① 의 「→ 이 판단은」 줄이 여기서 선다 · 2026-10-25 R1 부터 레터에 서는 추정 절마다) · `관측.우발부채`
-  ({확인: true/false, 사유} — 비면 한계 절이 「확인하지 않았다」를 지어 찍게 된다) · 저자 글 `{CAGR 끝키 시작키|퍼1}`(「스트림마다 CAGR」 — 장부에 식으로)
-- **견본 셋(가정_예시 · 물량단가형 · 설비동인형)이 원고 요건을 다 갖췄다** — 견본이 자기 규칙을 통과한다(L 갈래로 채움 · `_레터원고시험` P5f).
-  견본에 레터를 돌리자 **회사가 바뀌면 거짓이 되는 코드 문장**이 줄줄이 나왔고 전부 인쇄 조건을 걸었다: 성과급 없는 회사의 인건비 이음 · 공장 없는
-  회사의 「공장별 투자 일정」 제목 · 설비계수 원가가 없는데 「설비 취득원가는 재료비 및 경비로」 · 정상 이익이 올해보다 큰데 「올해 이익은 사이클의
-  높은 곳」 · 목표 D/E 를 안 적었는데 「목표 자본구조로 환산」(→ 평가기준일 자본구조) · 민감도 · 역산에 없는 축에 「바뀔 때의 값은 14절 · 15절」 ·
-  방향 없는 신호에 「괄호는 …」 · 유지 규칙과 다른 유지 투자 문장 · 엔진 기본값 「판매량공시 = 예」를 선언으로 읽은 「판매량을 공시한다」 ·
-  능력 줄에 수율이 든 회사에 「수율은 가격에 이미 들어 있다」 · 매입채무 회전 기준(판관비 원가 줄 포함) · 인용 문서 구분의 고정 나열 ·
-  첫 → 끝만 견준 가정 표 「같음」 · 같은 기간을 두 번 찍던 인건비율 문장 · 넷 넘는 역산 나열(136자). 값을 가르는 가정은 지렛대
-  한 함수가 정한다(2026-10-25 R3 — 아래 「레터 재구성」 R3 · 종전 「`Narrative.틀림` 이 민감도 표 Ⅲ 에 있으면 그 줄」 은 증가율 경로 회사에서 WACC 로 떨어졌다). **검수기도 둘 고쳤다** — 문장 검수의 독자층 검사가 내부어
-  반복문 안에 들어가 한 줄을 내부어 수만큼 되풀이해 세던 것(상투어 · 비문이 2~4건으로 찍혔다) · 일반 이름 검사가 「경비 2.22조 원」을 「경비 2」로
-  잡던 것. 초안 단계 ⑬ 도 「같은 대상의 숫자 둘」(L18)을 게이트와 같이 본다(종전엔 게이트에서만 걸렸다)
-- **그림은 구조가 고른다**(1.1.18 · 레터 v27 7단계) — 회사별 그림을 손으로 그리지 않는다. 생성기(`레터회사그림.py`)가 구조 · 장부를 보고
-  남은 기간 매출 · 매출과 매출원가 두 선 · 저량 굴림 · 이월결손금 사용 그림을 넣고, 3분 레터 결론 표 뒤에 범위 그림을 둔다. 본편에 둘지는
-  `정합설정.json` 「그림.조건」 이 정한다(거짓이면 부록 · 재료가 없으면 그대로)
-- **화면 시안 3C · 누르는 요소 없음**(1.1.16 · 레터 v27 7단계) — 웹 레터 본편은 정적 완성 그림이다(모션 재생 · 「그림의 숫자」 접힘 · 곡선 그림 슬라이더 없음 —
-  `레터HTML.웹모션` 거짓). 아래 v4f · v4g 의 웹 모션 대목은 영상(`레터모션.py` · 회차실행 「모션」 단계 — 기본 꺼짐)과 되살릴 때의 코드 길이다
-- **그림 · 모션 v4f**(2026-10-22 모션 리뷰 두 편) — 게이트 ⑬ 그림 검사가 ⑤ 라벨과 마크 겹침까지 본다(`문서검사(편, 마크=True)`) · 모션은 단계 경계
-  프레임마다 ①~⑤ 를 두 판 다 잰다(`레터모션.경계읽힘`) · 좁은 화면(375 · 360px) 그림 글자 12px 이상 · 계단 그림 「그중 실적」 쌓기 · C 그림 아래 중립 문장 ·
-  곡선 그림 단계 슬라이더(격자 칸에서만 멈춤) · 「완성 그림」 단추가 떠도 주 단추 자리 고정. 웹 모션의 시계는 Anime.js 인라인 그대로(v4e 결정)
-- **그림 · 모션 v4g**(2026-10-27) — 모션 C 의 정지점은 평가기준일 앞 주가 경로의 확정된 꺾임(직전 극값에서 20% 넘게 되돌린 날 · `레터궤적.앞꺾임` — 카드 k01 과 같은 규칙) · 평가기준일 · 뒤 저점, 넷까지.
-  셋 이상이면 그림 「자」 는 꺾은선 주가 경로, 모션은 움직임마다 한 걸음(단계형). 첫 화면(3분 레터) 그림 1 · 2 에도 B · C. 장면이 서지 않으면 조용히 빠지지 않는다 — `레터모션.표지달기`(초안 알림) ·
-  `레터모션.점검`(게이트 ⑬ — 표지 있는데 장면 없음 = 오류 · 장부에만 = 경보). 환산표 → 곡선 그림은 「평가기준일 뒤의 정보」 · 「재무 자료 기준일 뒤의 정보」 어느 묶음에서든. 정지 그림 · 프레임 내보내기는 `레터모션.py … --경계 <폴더> --경계만 --배율 3.4`
-  (2026-10-27 — 프레임을 격자 한 장에 모아 찍을 때 칸마다 id 에 꼬리를 단다(`레터모션._id따로` — 같은 그림의 잘라 보이는 사각형 id 가 겹쳐 B 경로가 모든 프레임에서 사라졌던 결함 · 영상 · GIF 의 경로도 60프레임마다 끊겼다). `--경계만` 은 끝 프레임을 정지 그림과 **픽셀로** 대조해(`레터모션.픽셀같음` — 다른 픽셀 0.1% 이하) 어긋나면 실패한다 — SVG 글이 같아도 찍는 쪽에서 어긋날 수 있다)
-- **자료가 값까지 가는 사슬을 앞부분에 둔다** — 3절 「평가 방법과 사용 자료」에 `_raw` 조사 산출을 센 「자료 · 수집 범위 · 반영한 가정」 표
-  (`스크립트/레터자료.py` — 정해진 산출 칸에서만 센다 · 파일이 없으면 그 줄은 서지 않는다)와 인용 문서 표(`관측.출처목록`), Narrative 절에 위험 표
-  (`관측.위험` — 위험 · 근거 · 전파 경로 · 선행 지표), 모니터링 절에 지표 표(`관측.모니터링`). 산문(`절글.방법`「자료」)은 표를 되풀이하지 않고
-  그 자료가 어느 판단으로 갔는지를 적는다
-
-**레터 재구성(2026-10-25 밤 — `연구/레터재구성_20261025/` 계약 · 진단 · 조문 여섯(본체 · 요건 · 전파 · 인터랙티브 · 그림 · 마무리) · 2026-10-26 D13 합침).**
-진단(`01_진단.md` — 10-24 회차 열 판)이 짚은 빈자리 — 이야기가 매출 절에서 끊긴다(MO 가정 표 24줄 가운데 19줄의 근거 칸이 「—」 · 판관비 · 인건비가 어느 시나리오에서도
-움직이지 않는데 레터가 그 판단을 말하지 않는다) · 두괄식이 숫자 띠에서 멈춘다 · 인터랙티브 판의 서사 층이 0 이다 · 원고 요건이 그 자리를 요구하지 않아 열 판이
-누락 0 으로 지났다 · 「값을 가장 크게 가르는 가정」 을 결론 · 민감도 · 3분 · 결합 · 격자가 서로 다르게 댄다.
-고친 묶음 — R1 원고 요건 · R3 지렛대 하나 · R2 결론 다섯 줄 · R7 근거 칸 숫자화 · R4 이야기 전파(이 문단 아래 차례대로) · R5 변수 절 그림(「상황별 그림」 뒤
-「변수 절의 그림」 문단) · R6 인터랙티브 서사 층(인터랙티브 판 「서사 없이 짓지 않는다」 문단) · M1 시나리오 전파(「시나리오 규칙」 · 자체검사 52) ·
-마무리(R5 게이트 요청 셋 · R6 이 넘긴 것 — 두 문단 끝에 이어 붙인 2026-10-26 문단).
-**엔진 값은 바꾸지 않는다** — 레터 묶음은 글 · 표 · 그림 · 게이트만 고치고, M1 은 검사와 제안만 낸다(시나리오 값은 사람이 고른다). 코드는 범용이다(회사 · 업종 이름 없음).
-레터의 세 원칙 — **두괄식**(결론 다섯 줄이 먼저) · **변수마다** 「무엇을 추정해야 했나 → 공시가 제공하는 것 → 방법과 가정 → 값 → 넘기는 것」 ·
-**절마다 그림 또는 표 하나 이상**(변수 절은 그림).
-
-**R1 — 원고 요건을 결론층 · 항목 절 · 시나리오 전파까지 넓힌다(계약 0절 7 · `조문_요건.md`).**
-v26 요건은 Narrative 세 문단 · 매출 절 서사연결 한 줄 · 절 원고까지였다. 결론 · 3분 레터 · 인터랙티브 머리가 읽는 자리와 매출 밖 절의 이야기는 비어도
-알림이었고, 두 회차 열 판이 원고 요건 누락 0 으로 서사 없이 게이트를 지났다(실측 MO 10-24: v26 요건 29자리 누락 0 → R1 48자리 누락 17).
-게이트가 뚫린 것이 아니라 요건이 그 자리를 요구하지 않았다. 「해당 없음은 지운다」 와 「원고 누락은 멈춘다」 를 이 자리에서 가른다.
-- **결론층**(`레터원고.결론층요건`) — `Narrative.계기` · `질문` · `한줄` · `가격`(종가가 있을 때) · `다음점검` · `신호[]`(「신호」 · 「문턱」 을 함께 적은 줄이 있고
-  그 가운데 하나가 `Narrative.틀림.가정` 을 「가정」 으로 가리킨다 — 또는 「고칠가정」 글) · `메타.이해관계`({보유: true/false, 보유하면 보유내용, 의뢰}) ·
-  `Narrative.동인`(동인 표를 선언했을 때만 — 줄마다 「범위」 글 · 그 표를 견준 「독자」 문장). 결론 다섯 줄 · 3분 레터 · 인터랙티브 머리가 이것을 읽는다.
-  요건표의 차례도 결론층이 맨 앞이다(두괄식)
-- **시나리오 이름 꼴**(`시나리오이름요건`) — 기준 · 비관 · 낙관마다 `서술.이름` 과 세계 서술(`시나리오이야기.<쪽>.한줄` 또는 `서술.세계서술`). 이름에
-  근거 범위 안의 자리 말(하단 · 상단 · 가운데 · 중앙 · 중간값 · 하한 · 상한 · 분위 · 범위 · 아래 끝 · 위 끝 · 끝값 — `레터원고.위치말`)이 들면 누락이다
-  — 시나리오 이름은 매개의 위치가 아니라 세계를 말한다(시나리오 규칙 「이름과 세계 서술을 먼저 쓴다」)
-- **항목 절마다 서사연결**(`연결요건`) — 레터에 서는 추정 절(매출 · 원가 · 판매비와관리비 · 인건비 · CAPEX · 운전자본 · 법인세 · 할인율 · Terminal Value)마다
-  그 절 가정 가운데 하나 이상에 `서사연결` 한 줄. 절은 `레터본문.항목절` 이 정하고, 영업비용 절은 원가 줄 1~4 가 읽는 번호(+ 701 · 702 · 168 · 172)를 「원가」,
-  5~7 이 읽는 번호를 「판매비와관리비」 로 가른다(구조가 안 읽는 칸 — 템플릿에 값만 남은 번호 — 에는 걸지 않는다). 할인율은 `WACC`. 절이 없거나
-  그 절에 값이 있는 번호가 없으면(인건비 층 미사용 · 판관 줄 없음) 요구하지 않는다. 요건이 번호들을 싣고, 옛 장부의 매출 연결 요건(번호들 없음)은 종전대로 본다
-- **그대로**(`그래프요건` ①) — 가정 곁에 `_raw/동인그래프.json` 또는 `_raw/시나리오전파.json` 이 있을 때만 선다. `시나리오전파.짓기`(M1 — 자체검사 52 와
-  같은 셈 · 움직임 문턱 0.1% · 까닭 10자)가 「닿음 · 안 움직임」(driver · 딸린행에서 동인 그래프로 닿는데 기준과 같다) · 「따라가야 · 안 닿음」(시나리오 규칙이 그 축을
-  따라가라고 한 줄인데 닿지 않고 같다)으로 판정한 줄마다 `시나리오이야기.<쪽>.그대로[]` 에 {줄, 까닭}. 줄은 시트 이름(별칭 포함) · 계산 노드 · 그 시트로 읽힌
-  가정 번호. 레터와 자체검사가 다른 줄을 보지 않게 셈을 한 곳(M1)에 둔다
-- **딸린행 대조**(`그래프요건` ②) — 동인 그래프 신호 「경로상 손잡이가 딸린행 밖」 의 손잡이 가운데 지금도 그 쪽에서 기준과 갈린 번호는 딸린행(또는 driver)에 넣는다.
-  **갈린 칸은 그대로[] 로 닫지 않는다** — 그대로[] 는 기준과 같은 줄의 까닭이고, 갈린 번호를 그대로[] 에 적으면 시나리오전파가 「선언과 값 어긋남」 경보를 낸다.
-  축과 무관하게 갈렸으면 사람이 값을 기준으로 되돌린다(시나리오 규칙 「축과 딸린 것을 갈라 적는다」)
-- 「그대로」 · 「딸린」 요건은 판단 재료(줄 · 받는 줄 이름 · 손잡이)를 요건 안에 싣는다 — 게이트 ⑭ 가 가정 파일만으로 다시 대조한다. 그래프가 있는데 셈이
-  예외로 멈추면 「셈실패」 요건 하나가 서고 늘 누락이다(요건이 빈 것과 같으므로 멈춘다)
-- **묶음 · 판** — 요건마다 「묶음」(그 자리를 쓰는 L 갈래 G1~G7 — G7 은 요건판 3)과 「판」(`레터원고.요건판` = 3 — 아래 「요건판 3」)이 붙는다. 요건표에 묶음 열과 끝줄 「누락을 맡을 묶음 —
-  G3 2건 · G6 1건」 이 찍히고, `--원고요건 --json` 의 누락마다 「묶음」 이 있다 — 회차 구동은 그 묶음만 다시 띄운다(`레터.py` 는 원고 누락 줄 앞에 묶음을 찍는다).
-  게이트 ⑭ 는 옛 판 장부(판 1)를 `레터원고.판대조` 로 가려내고, 레터 뒤에 전파 재료가 생겼거나 사라졌는지 `레터원고.재료바뀜` 으로 본다(장부 「원고요건.재료」 =
-  `레터원고.전파재료(맥)` — 있음만 맞댄다)
-- **넣기가 옮기는 칸** — `신호`(목록 통째 · 한 묶음만) · `메타.이해관계`(메타의 다른 키는 멈춘다) · `서술.이름` · `서술.세계서술` · `서술.관측근거`(시나리오마다 한 자리) ·
-  `시나리오이야기.<쪽>.그대로`(`[{"줄", "까닭"}]` 꼴이 아니면 멈춘다)
-- **L 갈래 배정** — G1 계기 · 질문 / G2 매출 서사연결 / G3 원가 · 판매비와관리비 · 인건비 서사연결 / G4 CAPEX · 운전자본 · 법인세 서사연결 /
-  G5 WACC · Terminal Value 서사연결 / G6 한줄 · 가격 · 다음점검 · 신호 · 이해관계 · 동인 표 · 시나리오 이름 꼴 · 그대로 · 딸린행. 꼴과 예시는
-  `.claude/갈래/L_레터원고.md` 「넓힌 요건의 꼴」 표. 레터의 세 원칙(두괄식 · 변수마다 다섯 걸음 · 절마다 그림 또는 표)을 같은 문서 머리에 다시 못 박았다
-- **견본 셋이 넓힌 요건을 다 갖췄다** — 가정_예시 · 물량단가형 · 설비동인형에 가격(종가가 있는 둘) · 항목 절 서사연결 · 그대로 · 딸린행(설비동인형의 정상 수준 경로
-  613 · 618 · 619)을 채웠다(가상 회사 — 글에 「견본」 표지 · `Narrative._견본` 메모). 동인 그래프를 곁에 두어도 누락 0 이다(`_레터원고시험` P14h)
-
-**요건판 3 — 업황 · 경쟁 · 반대 쪽 대조 · 전방 매출 · 절 결론 · 짜임(2026-10-31 · 독립 검토 L1~L4 · L8 · `레터원고.업황경쟁요건`).**
-독립 검토(2026-10-31)가 레터를 열두 칸(첫 장 요약 · 산업 · 시장 · 사업 구조 · 경쟁력 · 매출 분해 · 비용 · 마진 · 투자 · 운전자본 · 세금 · 할인율 · 영구가치 ·
-시나리오 · 민감도 · 역산 · 위험 · 반대 논거 · 근거 추적성 · 읽기 쉬움)으로 매겼다. 할인율 · 영구가치 · 운전자본 · 시나리오 · 반대 논거는 높았고, 산업 · 시장 ·
-사업 구조와 경쟁력 · 읽기 쉬움이 낮았다. 업황 · 수급 절이 없었고 사이클 위치 그림의 출처가 이 평가의 가정 하나라 제 가정으로 제 위치를 정했다. 경쟁사 점유율
-시계열 · 고객이 고르는 기준의 비교 · 격차의 까닭이 없었다. 3분 레터가 요약의 몫을 넘었고, 1절이 3분 레터를 다시 실었으며, 같은 근거 문단이 서너 번 되풀이됐다.
-절이 모델 계산 순서라 업황보다 지수 · 배분율이 먼저 나왔다. 그래서 요건판을 2 → 3 으로 올린다(옛 판 장부는 게이트 ⑭ 가 가려낸다).
-- **업황 절**(L1 · 묶음 G7) — 본편에 「업황과 경쟁 : 사이클 위치 · 수급 · 경쟁 위치」 절을 Narrative 다음 · 추정 구조 앞에 세운다(`레터본문.업황절`).
-  `관측.업황지표[{지표, 종류, 값, 기준일, 읽기, 출처}]` 는 **외부 관측 지표의 종류 셋 이상**(수급격차 · 재고 · 고객설비투자 · 가동률 · 가격)이고, 출처가 이 평가의
-  가정 · 모델뿐인 줄은 세지 않는다(`레터원고.자기출처인가`). `관측.과거사이클` 은 과거 사이클(시작 계기 · 증설 · 종료 계기)과 지금 한 줄, 사이클이 없는 사업이면
-  `{해당없음: 까닭}`. 절글 `업황` 은 요소 「업황」(관측 문단과 판단 문단을 가른다) · 「사이클」
-- **사이클 위치 그림은 외부 지표가 위치를 정했을 때만**(`그림규칙.json` 「금지」 자기출처위치 · `레터막.시계그림`) — 외부 지표 종류가 셋 미만이면 시계 그림을 싣지 않고,
-  실으면 제목 줄에 「지금 위치는 외부 관측 지표 n개로 판정했다」 와 그 출처를 적는다. 이 평가의 경로는 그 위치 위에 단계마다 놓인다(단계 · 해의 출처)
-- **경쟁 위치**(L2 · G7) — `관측.경쟁[{회사, 대상, 기준{사양 · 원가 · 납기 · 인증}, 점유율{기간: 값}, 추가물량{가용능력 · 투자여력 · 규제 · 철수 · 판정}, 출처}]`.
-  대상회사 줄과 경쟁사 줄 하나 이상, 점유율은 두 기간 이상(없으면 `점유율없음` 까닭), 경쟁사 줄은 추가 물량 판정 다섯 칸. 레터가 표 둘(고객이 고르는 기준 · 점유율 /
-  경쟁사별 추가 물량)을 짓는다. 절글 `경쟁` 의 요소 「경쟁」 문단마다 `"가정": [번호 …]`(닿는 가정 칸 — 값이 있는 번호 · `WACC`)가 있어야 하고, 레터가 문단 끝에
-  「이 판단은 … 가정으로 간다」 를 붙인다
-- **반대 쪽 대조**(L3 · G2) — `관측.반대대조{방향, 표{머리, 줄}, 출처, 읽기}`. 판매량을 생산능력으로 정한 매출 구분이 있으면 방향 「수요」(그 물량을 고객 수요가 흡수하나),
-  없으면 「공급」(업계 공급 상한 · 회사 능력이 감당하나 — `레터원고.반대방향`). 연도별 줄 셋 이상 · 이 평가 밖의 출처 · 읽은 문장. 공급 상한이 매출을 묶지 않는 사업이면
-  `{해당없음: 까닭}`. 매출 절 끝에 「수요 대조 · 공급 상한 대조」 소절로 선다. 동인 지도의 Q 노드 검사(V4)에서도 능력 노드가 물량을 정하면 수요 쪽 근거,
-  수요 노드가 정하면 공급 상한 근거가 있는지 같은 방향 규칙으로 본다
-- **전방 매출**(L4 · G2) — `관측.전방매출{표{머리, 줄}, 출처}` 또는 `{공시없음: 근거 종류}`. 매출 절에 전방(고객 산업)별 매출 표, 공시가 주지 않으면 그 까닭 한 문장
-- **연도별 손익 요약**(L4) — 3분 레터의 표 하나(`레터3분.손익요약표`). 12개월이 찬 회계연도마다 매출 · 영업이익 · 영업이익률(실적 · 추정), 끝에 영구기간 한 해.
-  숫자는 모두 장부 키 · 식(`레터막.해들` — 반기 열은 같은 해끼리 더한다). 원고가 필요 없다
-- **절 결론**(L8) — `Narrative.절결론.<절>` 한 문장(업황 · 매출 · 비용 · 인건비 · 재투자 · 운전자본 · 세금 · 할인율 · 영구 가운데 레터에 선 절마다 · 그 절을 맡은 묶음).
-  레터가 절 머리 바로 아래 첫 문단에 그 문장과 **그 절 가정만 비관 · 낙관 값으로 옮긴 주당가치 폭**(장부 키 「가:홀로:<시>:<번+번>」 — 결론 「갈림」 줄과 같은 잣대 ·
-  `레터본문.절폭글`)을 함께 둔다. 그 절에 시나리오마다 갈리는 가정이 없으면 「이 절의 가정은 세 시나리오에서 같다」 를 찍는다(인쇄 조건 — 할인율 · 업황은 찍지 않는다)
-- **짜임 · 길이**(L8 — 생성 쪽 · `레터원고.짜임상한`. 기계 검사는 레터 게이트)
-  - 3분 레터는 약 2,250자 · 표 둘(레터 v27 3분 레터) — (DCF 적합성 고지) → 결론(핵심 숫자 표 + 그 회사의 판단 문단) → 회사와 쟁점(원고 한 단락 `Narrative.회사와쟁점`)
-    → 고지 한 문단 → 연도별 손익 요약. 어느 회사에나 있는 사실(세 시나리오의 주당가치 · 날짜와 종가 · 주당가치를 좌우하는 가정과 그 폭 · 다음 점검)은 표에만 두고
-    문장으로 되풀이하지 않는다. 고정 문장은 고지 문단뿐이고 `<!-- 고지 -->` 표지 안에 둔다(구조 검사 ④ 가 빼고 잰다). 띠 · 날짜 · 낱말 · 말 풀이는
-    본편 1절로, 그림 1(길) · 그림 2(자)는 역산 절(이미 같은 그림이 있었다)로 내렸고, 신호등 · 볼 숫자는 모니터링 절의 신호 표 · 볼 숫자가 맡는다
-  - 1절의 결론 다섯 줄은 그대로다(합본 표지 안). 3분 레터는 같은 줄의 「표」 몫을 핵심 숫자 표로 · 「글」 몫을 문장으로 싣는다(`레터이야기.결론부분` · `삼분결론`).
-    ⑯ 은 표 칸의 숫자 · 이름을 1절 같은 자리 줄과, 3분 레터 문단의 문장을 1절의 같은 문장과 맞댄다
-  - 같은 근거 문단은 한 곳에만 둔다 — 그 사실이 판단을 낳은 절에 한 번 쓰고 다른 절은 자리만 부른다(L 갈래 지시서 「짜임 · 길이」)
-  - 본편 절 차례는 독자가 읽는 차례다 — 결론 → Narrative → 업황과 경쟁 → 추정 구조 → 매출 → 비용 → (인건비) → 투자 → 운전자본 → 세금 → 할인 → Terminal Value →
-    가치 브리지 → 시나리오 이후. 본편 머리 문장도 그 차례를 말한다
-  - 본편 상한은 산문 6만 자 · 표 포함 15만 자다 — 분당 1,000자로 한 시간 안에 읽는 분량이고 근거의 세부(근거 4칸 · 검산 · 조사 산출)는 부록이 맡는다
-  - **본편 그림 상한(1.1.7 · `레터그림배치.py`)** — 본편 그림이 `정합설정.json` 「그림.본편상한」(12)을 넘으면 우선순위(그림 종류가 그 절의 판단에 닿는 정도 ·
-    상황 규칙이 요구하는 그림 · 결합 민감도에서 그 절 가정이 낸 몫 · 지렛대의 절)가 낮은 그림부터 새 부록 「본편에서 옮긴 그림」 으로 옮긴다. 변수 절마다 점수가
-    가장 높은 그림 하나와 모션 짝 그림은 남긴다. 본편 그 절에는 「<!-- 그림옮김:종류 -->」 표지와 가리킴 한 줄(「이 절의 그림 가운데 「…」은 본편 그림 상한에 따라
-    부록 X로 옮겼다.」)이 남고, 번호는 옮긴 뒤 한 체계로 붙는다(본편 1 ~ 상한 · 부록은 그 다음). 그림 절검사는 옮김 표지를 그 절의 그림으로 센다
-- **재료** — B1 · B2 의 `업황_지표[]` · `과거_사이클[]` · `경쟁_위치[]` · `전방_매출[]` · `반대_대조[]`, D 의 `산업상한[].전망`(연도별) · `_raw/경쟁사제약.json`
-  (경쟁사 규제 · 철수). 꼴과 예시는 `.claude/갈래/L_레터원고.md` 「요건판 3 의 꼴」. 견본 셋에 가상 회사의 글을 채웠다
-
-**R3 — 지렛대 하나: 「값을 가장 크게 가르는 가정」 은 한 함수가 정한다(계약 0절 2 · `조문_본체.md` 1절).**
-- **지렛대 함수** `레터이야기.지렛대셈(가정, 구, 민, 값)` — 맥 없이 셈한다(레터 · 게이트 · 결합 민감도 · 격자가 같은 함수). 레터는 `레터이야기.지렛대(맥)`(이름을 붙여 맥에 둔다),
-  레터 앞 단계 도구는 `레터이야기.지렛대독립(가정)`(엔진 세 시나리오 + 장부 키 「가:홀로」 · 필요할 때만 민감도 표 Ⅲ)
-- **잣대 하나** — 「그 가정 하나만 근거 범위의 양 끝으로 옮기고 다른 가정은 기준 그대로 둘 때 주당가치가 움직이는 폭 ÷ 기준 주당가치」. 토네이도 · 결합 민감도와 같은 잣대다.
-  근거 범위는 시나리오가 가른 가정(`레터.폭포묶음` 의 묶음)이면 그 가정의 비관 · 낙관 시나리오 값이다(저자가 근거로 정한 이야기의 양 끝).
-  장부 키 `가:홀로:<시>:<번+번>` = 그 번호만 시나리오 값으로 둔 기준 가정의 엔진 주당가치(`레터이야기.홀로가정` — 게이트 ⑦ 이 같은 함수로 다시 셈한다).
-  민감도 표 Ⅲ 의 손잡이는 선언한 「범위」 가 있을 때만 근거 범위 후보다 — 관행 폭(±1%p · ±0.5%p)만 있는 손잡이는 근거 범위 후보가 하나도 없을 때만 쓴다.
-  폭포 걸음(묶음을 차례로 얹은 걸음)은 쓰지 않는다 — 묶음 차례에 따라 값이 달라진다. 「하나만 옮기기」 는 차례를 타지 않는다
-- **고르는 차례** — ① 저자 선언 `Narrative.틀림.가정`(값을 가르는 축은 저자가 지목한다. 그 가정이 시나리오마다 갈리면 「가:홀로」 로 잰다 · WACC 면 민감도 표의 WACC 줄)
-  ② 근거 범위 후보 가운데 폭이 가장 큰 것 ③ 관행 폭 손잡이 가운데 폭이 가장 큰 것. 선언한 지렛대가 근거 범위 후보 가운데서도 가장 크면 `가장큼` — 민감도 절에
-  「근거 범위로 하나씩 옮겨 본 가정 가운데 주당가치를 가장 크게 움직인다」 를 붙인다(크지 않으면 그 문장을 쓰지 않는다 — 「가장」 은 잰 사실일 때만)
-- **1.1.7 — 대안 사양도 같은 잣대 · 폭 1위.** 할인율 대안 사양(가정 · 레터부록 「자본비용.대안」 — βU 또는 WACC)과 영구기간 자본비용 판(`_raw/안정성장.json` 세 판)을
-  「대안」 후보로 넣는다(폭 = 채택과 대안 가운데 가장 낮은 · 높은 주당가치 ÷ 기준 · 장부 키 「대안β:<βU>:주당」 · 「대안:<예측>:<영구>」 · 「파일:안정성장:영구베타:판:i:주당」).
-  선언과 겹치지 않는 근거 범위 후보(시나리오 · 범위 · 대안)가 선언보다 넓으면 **폭 1위가 지렛대**다(원천 「후보」 · 장부 「선언」 에 선언을 남기고 결론 「갈림」 줄 ·
-  민감도 절 머리에 「이 평가가 먼저 틀릴 가정으로 본 ○○만 … 옮기면 주당가치는 a에서 b까지 움직인다」 를 나란히). 대안 지렛대의 이름은 「Unlevered Beta 산정 방법」 ·
-  「WACC 산정 방법」 · 「영구기간 자본비용」, 결합 민감도 · 격자는 WACC 손잡이로 덮는다. 설정 `정합설정.json` 「지렛대」(대안사양 · 선언보다넓으면 = 1위 | 선언)
-- **다섯 자리가 같은 가정을 쓴다**(아래 표). 종전 「민감도 표 Ⅲ 의 첫 손잡이」 는 증가율 경로 회사에서 WACC 로 떨어져, 같은 회사에 대해 결론은 매출 동인 · 민감도와
-  3분 레터는 WACC 를 댔다(실측 MO · NVDA 10-24)
-
-| 자리 | 쓰는 곳 |
-|---|---|
-| 본편 1절 결론 | 결론 다섯 줄의 「갈림」 줄(`결론줄들`) · 1절 끝 「값을 가르는 가정의 근거와 범위는 ○절 …」(`레터본문.축안내` — 지렛대 번호로) |
-| 민감도 절 머리 | `레터이야기.Value드라이버문장` → `지렛대문장` + `WACC견줌`(저자 `Narrative.동인` 이 있으면 지렛대 문장 뒤에 그 글) |
-| 3분 레터 | 맨 앞 결론 블록의 「갈림」 줄 · 「주당가치를 크게 움직이는 가정」 블록은 같은 잣대의 견줌(정상 수준의 시나리오 자리 · WACC)만 — 종전 「민감도 표의 가정 가운데 가장 크게 움직이는 것은 WACC 값」 을 지웠다 |
-| 결합 민감도 손잡이 | `결합민감도.시나리오손잡이`(시나리오가 가른 묶음마다 — 비관 −1 ~ 낙관 +1 · `레터이야기.시나리오보간` 으로 열마다 선형 · 다른 손잡이가 같은 번호를 덮으면 넣지 않는다) · `지렛대손잡이`(지렛대가 없으면 더한다) |
-| 인터랙티브 격자 손잡이 | `민감도격자.만들기` — 지렛대가 손잡이에 없으면 「지렛대」 손잡이(꼴 「시나리오보간」 · 민감도 표 지렛대는 그 손잡이)를 더하고 후보를 넷으로 줄일 때도 남긴다 |
-
-- **손잡이 이름은 본편 가정 표의 이름이다**(`레터이야기.손잡이본편이름` — 「A-182 재고자산 회전일수」 → 「재고자산 회전일수」 · WACC 대상 → 「WACC」 · 영구ROIC → 「영구기간 ROIC」).
-  인터랙티브 판 화면에 내부 번호가 나가지 않게 결합 민감도 · 격자 산출에서 바꾼다(결합 몫 문장은 같은 파일 안에서 이름으로 맞대므로 그대로 맞는다)
-- **토네이도가 선언 없이 선다** — `Narrative.동인.표` 가 없으면 지렛대 후보(근거 범위 — 시나리오 값 · 선언 범위)로 토네이도 표를 짓는다(`레터본문.자동동인표`). 민감도 절 차례는
-  지렛대 문장 → 토네이도 → 경로 표 → 손잡이 표(종전에는 경로 표가 먼저였다). 엔진 민감도 표 Ⅲ(워크북 14번)은 바꾸지 않는다 — 시나리오 driver 는 토네이도 · 지렛대 문장으로 싣는다
-- **게이트 ⑮** — 장부 「지렛대」 를 같은 함수로 다시 셈해 대상 · 키를 맞대고, 이름(장부 「이름들」 — 3분 레터는 `레터.독자층이름` 으로 독자 층 바꿈을 거친 이름까지)이
-  본편 결론 · 민감도 절 · 3분 레터에 있는지, 결합 민감도 · 격자 재료의 손잡이가 그 가정을 덮는지 센다. 재료가 없는 자리는 「재료 없음」 으로 적고 지나간다.
-  **옛 재료(이 묶음 전에 지은 결합민감도.json · 민감도격자.json)는 ⑮ 에 걸린다** — 회차는 레터 앞에 재료 단계(민감도격자 · 결합민감도)를 다시 돈다
-
-**R2 — 결론 다섯 줄 한 함수(계약 0절 3 · `조문_본체.md` 2절).**
-- **결론 함수** `레터이야기.결론줄들(맥)` → `[(자리, 글)]`(자리 = 값 · 가격 · 갈림 · 근거 · 틀림 차례 · 비는 줄은 빠진다 · 한 번 셈해 맥에 둔다).
-  **장부 키** `결론.줄 = [{자리, 글}]`(글은 용어 병기 · 독자 층 바꿈 전 — 인터랙티브 판은 본편 1절 md 에서 같은 줄을 자르는 편이 화면 글과 같다).
-  줄을 찾는 머리말은 `레터이야기.결론머리`(값 「이 가정들에서 계산한 주당가치는」 · 가격 「다른 가정을 그대로 둘 때」 · 갈림 「갈리는 지점은」 / 「값을 가르는 가정은」 ·
-  근거 「기준 시나리오의 값으로 둔 근거는」 · 틀림 「이 판단이 틀린다면」)
-- **줄의 꼴** — 아래 표(숫자는 모두 장부 키)
-
-| 줄 | 꼴 |
-|---|---|
-| 값 | 이 가정들에서 계산한 주당가치는 약 {기준}다. 비관 시나리오에서는 약 {a}, 낙관 시나리오에서는 약 {b}다. 이 값은 기준 시나리오의 판단에서 나온다. {시나리오이야기.기준.한줄} — 한줄이 없으면 「이 값은 {Narrative.한줄}을 기준 시나리오로 삼은 값이다」 |
-| 가격 | {날짜} 종가 {P}는 다른 가정을 그대로 둘 때 {가정}을 {전제 값}으로 전제한다. 이 평가는 같은 자리를 {기준 값}으로 두었다(「시장은 같은 자리를」). 수준 경로는 정상 수준 역산(눈금 = 100), 증가율 경로는 역산 표 Ⅳ 의 영구기간 영업이익률 줄(없으면 유형 기본 · 풀린 첫 줄 — 지수 꼴 줄은 3분 레터에 소수로 나가므로 고르지 않는다). 풀린 줄이 없으면 「가정 하나만 풀어서는 성립하지 않는다」. 종가가 없으면 지운다 |
-| 갈림 | 두 값이 갈리는 지점은 {지렛대} 하나다(지렛대가 가정 둘 이상이면 「하나」 를 쓰지 않는다 · 종가가 없으면 「값을 가르는 가정은 …」). 그 가정만 비관 · 낙관 시나리오의 값으로 옮기고 다른 가정은 기준 그대로 두면 주당가치는 {x}에서 {y}까지 움직인다 |
-| 근거 | 이 평가가 {지렛대 첫 가정}을 기준 시나리오의 값으로 둔 근거는 이렇다. {근거 한 줄 — R7} |
-| 틀림 | 이 판단이 틀린다면 가장 먼저 틀릴 길은 이렇다. {Narrative.틀림.길} 그것을 먼저 보여 줄 신호는 {신호}이고, 문턱은 {문턱}이다(지렛대를 고치게 할 신호 → 3분 레터의 신호 → 관측.모니터링 첫 지표 · 경보). 다음 점검은 {Narrative.다음점검} 뒤다 |
-
-- 다섯째 줄(「비싸다 · 싸다 · 판단 보류」)의 자리에 신호 · 다음 점검이 선다. 권유어(목표주가 · 저평가 · 고평가 · 매수 · 매도 · 상승 여력 · 적정가치)는 쓰지 않는다.
-  「이 평가의 값」 은 쓰지 않는다 — 3분 레터의 조어 바꿈(`용어.조어로`)이 「이 평가의 주당가치」 로 바꿔 퍼센트 값에 「주당가치」 가 붙었다(실측)
-- 원고가 없어 서지 않는 줄(근거 · 틀림)은 지우고 저자에게 알린다. 결론층 요건(계기 · 질문 · 한줄 · 가격 · 다음점검 · 신호)은 R1 이 센다
-- **본편 1절 차례**(2026-10-31 요건판 3 L8) — 결론 다섯 줄(합본 표지 안 — 3분 레터와 같은 글) → 띠 → 날짜 → (DCF 적합성 고지) → 세 시나리오 표 → 종가 행 풀이 ·
-  영구 영업이익 · 보조 시나리오 → 가르는 가정의 근거 · 값이 있는 절 → 말 풀이 · 낱말. 종전에는 띠도 합본 표지 안이었다(3분 레터가 띠를 싣지 않으므로 밖으로 냈다)
-- **3분 레터 차례**(레터 v27 3분 레터 — 약 2,250자 · 표 둘) — (DCF 적합성 고지) → **「### 결론」**(핵심 숫자 표 + 그 회사의 판단 문단) → 회사와 쟁점(원고 한 단락
-  `Narrative.회사와쟁점` · 없으면 계기 · 질문) → 고지 한 문단(`<!-- 고지 -->` 표지 안) → **연도별 손익 요약**(`레터3분.손익요약표`). [가격] 줄은 「{날짜} 종가는 P입니다」 를
-  따로 찍지 않고 조건 문장 안에 「… {날짜} 종가 P와 같아집니다」 로 둔다. 종전의 띠 · 날짜 · 말 풀이 · 낱말은 1절, 정상 수준 · 종가 블록 · 그림 1(길) · 그림 2(자)는 1절 · 역산 절,
-  크게 움직이는 가정은 민감도 절, 신호등 · 볼 숫자는 모니터링 절이 맡는다(같은 글을 두 곳에 두지 않는다)
-  1.1.6 — 고정 문장을 줄였다(안내 한 줄 · 적합성 끝 문장 · 권유 아님 한 줄). 손익 요약 표는 회계연도 줄이 8개(`레터3분.손익표상한`)를 넘으면 실적 마지막 두 해 ·
-  앞 예측 해 · 끝 예측 해 · 영구기간만 싣고 뺀 해를 머리 글에 적는다(「2031~2035년은 본편에 있다」). 결론이 판단 틀(종가가 범위 밖)이면 3분 레터가 길어지므로
-  고정 문장 쪽을 줄여 상한(약 2,250자 · 넘침 허용 40%) 안에 둔다
-- **`_종가블록` 의 약속 문장**(「이 가격이 맞으려면 무엇이 참이어야 하는지를 보인다」)은 그 블록이 정상 수준 역산을 실었을 때만 찍는다(「조건 없는 고정 문장은 결함」)
-- **⑯ 결론 다섯 줄**(⑬ 문장 점검 안 — `레터문장.결론점검`) — 본편 1절 · 3분 레터에 값 · 갈림(종가가 있으면 가격)이 있어야 하고, 두 자리의 글은 3분 레터의 독자 층 바꿈
-  (`용어.독자로` · `조어로`)만 다르다. 숫자가 다르면 오류, 말만 다르면 경보. 결론 줄의 권유어는 오류
-
-**R7 — 근거 칸 숫자화(`조문_본체.md` 3절).**
-- **근거 한 줄** `레터본문.근거한줄(맥, 번)` = 독자근거 → 서사연결 → **그 가정의 항목 절 절글 가운데 요소 「범위」 문단이 그 가정을 부르면(자리표시 {A:번: · {S:번: 또는 가정 이름)
-  그 문단의 첫 문장**(`범위첫문장` — 자리표시 안에서는 자르지 않는다) → **변수 카드의 사실**(`카드근거` — 같은 업종 상장사 가운데 백분위 · 상장사 띠 안/밖 · 같은 잣대의 근거 범위).
-  가정 표 근거 칸 · 정합 조건 표 · 결론 「근거」 줄이 쓴다. 넷 다 없으면 「—」(지어내지 않는다 — 항목 절 서사연결은 R1 이 요구한다)
-- 같은 근거 문장이 한 표에서 되풀이되면 둘째부터 「○○과 같음」(표 칸은 편집이 못 고친다 — 게이트 ④)
-- **근거 표 「상장사 실적에서 본 움직임」 열에 숫자** — 변수 카드 `지속성형태` 에 `반감햇수 · AR1 · 집단`(`변수카드.지속성숫자` — 지속성 패널 변수의 집단 가운데 표본이 모자라지
-  않은 가장 좁은 집단: 업종 → 같은 규모 → 전체)을 싣고, 칸은 「…는 몇 해 안에 업종 평균 쪽으로 돌아간다(평균과의 차이가 절반이 되는 데 0.4년 · 같은 규모(…) 상장사)」.
-  장부 키 `파일:변수카드:카드:<i>:지속성형태:반감햇수` · `…:집단`(엔진 글). 같은 움직임 글은 둘째 줄부터 「위와 같음」. 기법 이름(AR · 자기상관)은 쓰지 않는다
-
-**R4 — 이야기 전파 · 연결도를 동인 그래프에서(`조문_본체.md` 4절 · M1 과 짝).**
-- **시나리오 × 줄별 변화 표**(시나리오 절 · `레터본문.전파표`) — 항목: 매출 · 매출원가 · 판매비와관리비 · 인건비(인건비 절이 있을 때) · 영업이익 · 법인세 · 감가상각비 · CAPEX ·
-  순운전자본 증감 · 미지급 항목 증감 · 한시적 현금흐름(선언한 판만 — 엔진 FCFF 식과 같다) · FCFF · 주당가치. 열: 기준(최종 예측 연도) · 비관 − 기준 · 낙관 − 기준 · 무엇이 밀었나.
-  「무엇이 밀었나」 = 시나리오 가정 · 연동 변경 항목(딸린행) · 시나리오마다 다르게 둔 가정 · 산식 연동(동인 그래프 전파가 그 시트에 닿는 엣지 이름) · 움직이지 않음 — 까닭
-  (`시나리오이야기.<쪽>.그대로[]` — {줄, 까닭} · 줄은 가정 번호 · 시트 이름 · 「시트:줄」). 까닭이 비면 구조의 사실(「시나리오 가정이 ○○의 산식에 들어가지 않는다」 ·
-  「산식으로 이어지지만 값은 기준과 같다」)만 적고 저자에게 알린다. 「움직였다」 는 예측 열 어디서든 기준과 0.1% 넘게 다를 때(`시나리오전파.py` · 자체검사 ㊻ 과 같은 문턱) —
-  0.1% 안의 차는 숫자를 그대로 싣고 「기준과 0.1% 안」 이라 적는다. 장부 키 `전파표` = {열, 줄[{키, 기준키, 비관, 낙관, 움직임, 상태}]}
-- **항목 절마다 한 문단**(`레터본문.이야기문장`) — 매출 · 영업비용 · 인건비 · 설비투자 · 운전자본 · 법인세는 「시나리오가 바뀌면 ○○은 △△을 따라 움직인다. 그 가정은 ….
-  최종 예측 연도에서 기준 대비 비관 … · 낙관 …다」 / 「시나리오가 바뀌어도 ○○은 세 시나리오에서 같다. {까닭}」, 할인율은 WACC 값이 갈리는지, Terminal Value 는
-  영구기간 영업이익률이 갈리는지. 「이야기」 는 용어표가 Narrative 로 쓰게 하므로 「시나리오가 바뀌면 · 바뀌어도」 로 쓴다(게이트 ⑰ 이 이 말을 센다)
-- **「이 절이 담은 Narrative」 줄** — 인건비 · 운전자본 절에도 선다(`레터본문.절머리` — 항목 절 판정 `항목절` 로 서사연결을 가른다 · 종전 `절가정` 은 인건비를 비용 절,
-  운전자본을 설비투자 절로 보냈다). 서사연결이 없으면 줄을 세우지 않는다(R1 이 요구한다)
-- **변수 연결도는 동인 그래프의 설명체인에서**(`레터본문.그래프단계가정`) — 가정마다 첫 엣지가 들어가는 시트로 단계(매출 · 원가 · 세금 · 재투자 · 할인)를 정하고, 시나리오가 가른
-  가정이 먼저 · 그다음 시트마다 하나씩 돌아가며(세금 · 재투자 칸에 CAPEX · 운전자본 · 세금이 다 서게) 단계마다 다섯까지. 수준 경로의 물량 · 가격 칸에 이미 선 가정은 빼고,
-  `_raw/동인그래프.json` 이 없으면 종전 고정 목록으로 짓고 알린다(종전 고정 번호 목록은 설비 · 수준 경로 회사에 맞춘 것이라 증가율 경로 회사의 매출 · 원가 상자가 「—」 였다 — 실측 MO)
-- **동인 그래프를 장부 재료로** — `레터.재료이름` 에 「동인그래프」(해시를 장부에 · 게이트 ⑦ 이 같은 파일을 다시 읽는다)
-- **게이트 ⑰** — 시나리오 절에 표가 있고 합(매출 − 매출원가 − 판관비 = 영업이익 · 영업이익 − 법인세 + 감가상각비 − CAPEX − 순운전자본 증감 + 미지급 · 한시적 = FCFF)이 세 시나리오에서
-  엔진을 다시 돌린 값으로 맞는지, 본편의 항목 절마다 「시나리오가 바뀌」 문장이 있는지. 「이 절이 담은 Narrative」 줄 수는 적기만 한다
-
-아래는 v23 의 Part I 차례(옛 짜임 — 「# 본편」 이 없는 레터)다. Part I 은 18절 — 1 핵심 요약(결론 표·핵심 가치동인·주요 위험요인) · 2 실적과 재무상태(실적 표 + `관측.사실`) ·
-3 평가 방법과 사용 자료 · 4 사업 개요와 투자 논지 · 5 가치동인(추정 산식 · 가치동인 표 · 가치동인 → 재무제표 → 기업가치 표,
-5.1 가치평가의 구조적 전제 : 핵심 추정 가정과 역산(Plug) 변수의 구분) · 6 매출 추정(매출 구분별) · 7 수익성 추정 · 8 재투자 추정 ·
-9 법인세와 잉여현금흐름(세액공제 일몰기한) · 10 할인율(WACC) · 11 영구가치 · 12 가치 브리지 · 13 시나리오 분석 · 14 역DCF 분석 ·
-15 자료 간 불일치와 모델 점검 · 16 모니터링 · 17 평가의 한계 · 18 평가 모델 파일. Part II 는 부록 A~I — A Key Assumptions ·
-B Cost of Capital · C Equity Bridge · D Terminal Value · E Model Review(모델 점검 결과) · F Sensitivity Analysis ·
-G Calculation Trail(주당가치 산출 경로) · H Discrepancy Log(자료 간 불일치 목록) · I Statutory Review(관련 법령 검토).
-부록은 검증용이라 행 번호를 쓰지만 **키트 내부어는 쓰지 않는다** — 부록 E 는 점검 이름·지적 문구를 레터용 문장으로 옮겨 싣는다(v23).
-- **레터의 용어는 현업 표준이다 (v23, 2026-10-01 결정).** 계정은 K-IFRS 표기(법인세비용차감전순이익 · 판매비와관리비 ·
-  유형자산의 취득 · 현금 및 단기금융자산 · 차입금(유동·비유동)), 가치평가는 국내 실무 표기(무차입/차입 베타 · 현금 조정 ·
-  역DCF 분석 · 부외부채 · 영업필요현금), 보고서 구조어는 의견서 관행(핵심 가치동인 · 주요 위험요인 · 민감도 상위 변수 · 검토 필요).
-  **업계어는 회사마다 다르다** — P × Q 두 항의 이름은 가정 파일 `구조.매출구분[].판매량명칭`·`판매단가명칭`(비우면 판매량·판매단가.
-  예: 메모리 반도체 — 비트 출하량 · ASP / 구독 소프트웨어 — 유료 가입자 · ARPU / 소매 — 객수 · 객단가)에서 받고, 업계 고유 표현
-  (예: 업사이클 · 팹 · 퀄 테스트 · 이탈률 · 동일점 성장 …)은 독자층 원고에만 쓴다. 코드 문자열에 박지 않는다.
-  **유지한 말**: 출처 태그 이름 여덟 · 「목표 영업이익률」.
-  **v24(2026-10-01 결정 · 2026-10-27 고침 — 레터에는 첫 등장 「정상화(Normalization) 영업이익률」, 용어표 병기 · 금지 「정상화 영업이익률」 은 풀었다)** — 213행 값의 이름을 「영구 정규화 마진」에서 **「Normalization 영업이익률」**로 바꿨다. normalization 을 원어로 쓰기로 정했기 때문이다. 「정규화 기준 연도」도 「Normalization 기준 연도」다. 축 키 `정규화마진`, 엔진·자체검사 문구, 워크북 라벨은 내부어라 그대로 두고, 부록 E 에 찍힐 때 변환층이 옮긴다.
-- **개념 이름은 시장 · 회계 용어로 짓는다 — 지형 · 사물 비유로 짓지 않는다 (2026-10-27 결정 · 대원칙).** 키트가 비유로 지은 개념 이름을
-  바꿨다. 옛말 「고원」 → **「고점 구간」**(처음 나올 때 「호황 고점 구간」 · 낙관 시나리오 「고점 구간 연장」 ·
-  손잡이 「고점 구간 길이」 · 「고점 구간 종료 연도」). 키트의 「계단비」도 회계 용어 **「준고정비(Semi-fixed Cost)」**로 바꿨고 「계단식」은
-  풀이로만 남았다(2026-10-27 결정 — 계단식 고정비 = 준고정비 · 인원 × 급여 = 「인건비」 로 따로). 같은 갈래의 짝이 더 있다: 사이클의 꼭대기 → 호황 정점 · 문턱 →
-  임계치 · 누적 변동률 → 단기 변동률 · 프로젝트 투자 → 성장 투자(Growth CAPEX) · 한시적 현금흐름 → 보조금 ·
-  상장사 80% 띠 → 전체 상장사 11년 치 실적 분포. 비슷한 말은 이 순서로 판정해 짓는다.
-  **「적용세율 → 법정 한계세율」 은 1.1.19(2026-11-14)에 옛말에서 뺐다** — 적용세율은 해마다 적용한 세율 경로(가정 196 · 실효세율에서 법정 한계세율로
-  수렴)이고 법정 한계세율은 법령 세율 하나라, 글자만 바꾸면 한 이름에 두 값이 선다(ADDER80 묶음 2). 용어표 「옛말아님」 에 까닭과 함께 둔다.
-  옛말 줄은 같은 개념의 옛 이름만 싣는다 — 회사의 값에 따라서만 맞는 짝은 옛말이 아니다. 196 행 이름(「법정 한계세율 (지방소득세 포함)」)은 그대로
-  **키트에 넣은 것(2026-10-27)** — 용어표 「옛말」 21줄(1.1.19 에 적용세율을 빼 20줄 · 고원 · 계단비 · 이익 연동비 ·
-  무엇에 연동했나 · 문턱 · 프로젝트 투자 → 성장 투자 프로젝트 · 투자이익률 · 80% 띠 → 80% 구간 · 조합 사례 → 복합 가정 사례 · 3P test → 3P 기준 ·
-  사이클의 꼭대기 → 호황 정점 · 재계약 배율 → 연동 배율 · 판단의 영역 · 긍정 신호 → 상방 신호) · 비용 구분 사전(변동비 · 준고정비 · 인건비 ·
-  이익 연동 비용 · 고정비 · 조정 — 「기본 인건비(성과급 제외)」 · 「(−) 재고자산 변동 조정」 · 표 머리 「원가동인」) · 판정 이름(산술적 가능성(Possible) ·
-  역사적 개연성(Plausible) · 현실적 개연성(Probable) · 세부 조정(shift) · 사업 범위 변경(change) · 핵심 전제 훼손(break) · 정상화(Normalization)) ·
-  관측 신호표(관측 신호 · 임계치 · 경보 시 가치 방향 · 상태 경보 / 임계치 근접 / 경보 없음 — 가정 파일의 값은 그대로) · 「평상시」 를 비유어 목록에서
-  풂(지표 이름은 업계어 그대로 — 「정상 수준 웨이퍼당 매출 지수」 를 「정상 가격 지수」 로 바꾸지 않는다). **「적정가치」 는 결론 권유어 · 인터랙티브
-  금지어로 그대로 막는다**. 회사마다 다른 짝(판매량 → 물량 · 외화 → 달러 결제 · 한시적 현금흐름 → 보조금 · 순현금 ↔ 순차입금)과 방향을
-  품는 짝(유지 종료 연도 → 고점 구간 종료 연도 — 오르는 수렴 경로에는 맞지 않는다 · 누적 변동률 → 단기 변동률 — 키트 값은 기준 기간 대비 누적)은 규칙으로 바꾸지 않았다
-  ① **그 이름이 시장 · 실무에서 쓰이는가.** 리포트 · 공시 · 회계 교재에서 그 이름으로 검색되는 말(호황 · 불황 · 고점 · 저점 · 정점 · 바닥 ·
-  하강기 · 회복기 · 정상 수준 · 준고정비 · 램프업)은 비유가 섞여도 쓴다. 검색되지 않고 그림이 개념을 대신하는 말(봉우리 · 사다리 · 손잡이 ·
-  덩어리 · 계단비, 옛말 고원 → 고점 구간)은 개념 이름에 쓰지 않는다 — 조어 금지 규칙의 판정 규칙과 같다.
-  ② **무엇의 고점 · 구간인지 앞에 붙인다** — 호황 고점 구간 · 단가 고점 구간. 처음 나올 때 한 번 풀어 쓴다(「높은 가격이 꺾이지 않고
-  이어지는 '호황 고점 구간'」).
-  ③ **잴 수 있는 말로 끝낸다** — 길이는 「~ 길이(연)」, 끝은 「~ 종료 연도」, 시작은 「~ 시작 연도」. 모양으로 부르는 끝말(옛말 고원 끝 →
-  고점 구간 종료 연도)을 쓰지 않는다.
-  ④ **사건 · 경로를 그리는 서술 비유와 시나리오 이름표는 남긴다** — 「불황의 골」 · 「계단식 하락」 · 「이른 하강」 · 「정상 복귀」 · 보조 시나리오
-  「골 · 회복」 · 「이월 다리」는 그대로 쓴다. 막는 것은 개념에 붙인 이름뿐이다(이름표 가운데 옛말 고원 연장 → 고점 구간 연장만 바뀌었다 —
-  개념어를 품고 있어서다).
-  ⑤ **바꿀 때는 끝까지 바꾼다** — 레터 고정 문장 · 표 머리 · 민감도 이름 · 회차 가정 파일의 서사 · 시험을 함께 고친다. 가정 파일이 쓰는
-  식별자는 새 이름(`고점구간`)으로 바꾸되 옛 이름은 별칭으로 받는다(`민감도.옛이름손잡이`). 걷어 낸 말은 **용어표 「옛말」 에 한 줄**
-  (옛말 · 지금말 · 패턴 · 조사 · 까닭)을 더한다 — 레터를 조립할 때 `용어.옛말로` 가 머리줄 · 3분 레터 · 본편 · 표 · 부록의 옛말을 지금 말로 바꾸고
-  (코드 고정 문장 · 회차 가정의 저자 글 모두 · 코드 블록 · 「> 원문」 인용 · 그림 표지 · 엔진 글은 그대로 · 뒤 조사는 다시 고른다), 원고 검사는 바꾼 글로
-  재므로 옛말 하나로 저자 글이 빠지지 않는다. 남은 옛말은 문장검수(게이트 ③) · 화면 글 검사가 막고(`레터.옛말` 은 용어표에서 읽는다), `용어.py --고치기`
-  는 회차 가정 파일의 저자 글도 같은 표로 바꾼다(워크북 글 시트까지 맞추려면). `_옛말시험.py` 가 표 · 변환 · 검사를 굳힌다.
-  ⑥ **영문 약어 · 영문 개념어의 순서(「영구가치(Terminal Value)」 인가 「Terminal Value(영구가치)」 인가)는 용어표 규칙을 그대로 따른다** —
-  바꿀 것은 개념의 이름이지 병기의 순서가 아니다(2026-10-27 결정).
-아래 조문은 판을 가리지 않는 규율이고, 판별 개정은 v15·v16·v17 소절에 있다.
-
-- **숫자를 옮겨 적지 않는다.** 레터의 모든 값은 엔진 결과에서 온다 — 손으로 옮기는 순간
-  워크북과 레터가 갈리고, **갈린 것을 아무도 모른다**
-- **「왜 그 값인가」는 근거 칸에서 온다.** 비어 있으면 지어내지 않는다.
-  **딱지만 있고 알맹이가 없는 칸(`[판단]` 한 줄)은 없는 것으로 본다** — 빈 자리는 비어 보여야 채운다
-- **출처 딱지를 「어디까지 믿어도 되는가」로 소개하지 않는다.**
-  딱지는 **숫자의 출처**만 말한다 — **그 숫자를 미래로 미는 것이 옳은가는 딱지가 말해 주지 않는다.**
-  「`[판단]` 이 다툴 자리」라고 쓰면 읽는 사람은 **「`[관측]` 은 안심해도 된다」로 읽는다.**
-  실제로 그 오독이 감수에서 나왔다 — 지난 판가 추이는 관측이지만 **그 추이를 10년 미는 것은 판단**이고,
-  그 판단에는 딱지가 안 붙는다. **가장 크게 틀릴 자리가 바로 거기다.**
-  레터는 「이 숫자가 맞나」와 「앞으로도 그러리라 보는 것이 맞나」를 **따로 물으라**고 적는다
-- **영업가치 → 주주가치 브리지를 한 줄로 뭉개지 않는다.**
-  엔진이 비영업 9행·현금성 3행·차입 6행을 항목별로 들고 있으므로 **계정 이름과 원천 행까지 편다.**
-  뭉개면 읽는 사람이 확인할 방법이 없다 — 「엑셀을 보라」로 미루는 것은 실사를 회피하는 것이다
-- **브리지에서 이 모델이 못 하는 것 둘을 레터가 스스로 밝힌다.**
-    · **최소 운영현금을 안 발라낸다** — 현금 전액을 비영업으로 본다.
-      공시로 그 금액을 알 길이 없어서이고, **주주가치가 높게 잡히는 방향**이다
-    · **재무상태표에 안 잡힌 빚**(우발부채·지급보증·소송)은 안 담긴다.
-      주석을 읽고 **확인했는데 없더라도 「확인했고 없었다」고 적는다** — 안 적으면 안 본 것과 구별되지 않는다
-- **정규화를 보인다.** 무엇을 일회성으로 걷어냈고 무엇을 남겼는지.
-  **걷어낸 것보다 「걷어낼까 하다 남긴 것」이 더 중요하다** — 남긴 이유가 곧
-  「이 회사에는 원래 이런 일이 있다」는 주장이다
-- **저자용 메모가 독자에게 새지 않게 한다.** 근거 칸은 원래 저자가 자기에게 쓰는 자리라
-  「비우면 엔진이 …」 같은 도구 설명이 섞인다. 그대로 나가면 읽는 사람은 **그 값에 아무
-  근거가 없다고 읽는다** — 실측으로 「영구 재투자 논리가 빈약하다」는 오독을 불렀다
-  (엔진은 `NOPLAT × (1 − g÷ROIC)` 로 재투자를 g 에 묶는데도)
-- **레터는 실무 평가의견서·실사 보고서의 문체(비유 · 구어 없음)로 쓴다 (2026-09-30 결정 · 2026-11-11 v27 — 어투는 개인투자자에게 설명하는 합쇼체).**
-  에세이·비유·구어 표현을 쓰지 않는다 — 「추정의 뼈대」·「숫자가 나란히 선다」·「다툴 자리는
-  앞쪽이다」·「따라 나온 것」·「흔들면」 같은 말이 그 예다. 친절하고 구체적이되 논리 구조를
-  해설하는 전문가의 문장으로 쓴다. 코드 고정 문장·독자층 원고·편집 모두에 걸리고, 문장검수의
-  `비유어` 목록(116개)이 본문(Part I)에서 잡으면 초안을 내지 않는다.
-  같은 날 레터의 **모든 고정 문장**(레터1부.py·레터.py 부록)과 하이닉스 독자층을 이 문체로 바꿨다.
-  세우다→추정하다 · 잡다→산정하다 · 갈라 세웠다→구분해 추정했다 · 값에 닿는다→반영된다 ·
-  되짚다→검토하다 · 두 값이 갈린 자리→자료 간 불일치 · 손으로 넣은 칸→직접 입력한 가정 항목 ·
-  딸려 같이 가른 칸→연동 변경 항목 · 흔들면→민감도. 이름도 하나로 맞췄다 — **「최종 예측 연도」**
-  (마지막 예측 해 ✕) · **「첫 예측 기간」**(첫 예측 열 ✕) · **「Normalization 영업이익률」은 213행 값**(v24 에서 「영구 정규화 마진」을 바꿨다 —
-  v13 에서는 대조 기준값, 2번 140) · **「영구기간 OPM」은 영구기간 열에서 결과로 나오는 영업이익률(2번 42)** — 종전 「종착 OPM」「영구 마진」이
-  두 값을 번갈아 불렀다(v12 판 하이닉스 41.8% 대 42.4% — 그때는 2번 42 가 증설분까지 가중한 마진이었다).
-  절 제목도 실무 용어로 바꿨다(2 실적과 재무상태 · 3 평가 방법과 사용 자료 · 4 사업 개요와 투자 논지 ·
-  15 자료 간 불일치와 모델 점검 · 17 평가의 한계 · 부록 G 주당가치 산출 경로 · 부록 H 자료 간 불일치 목록).
-  **독자층 원고를 쓸 때도 같은 말을 쓴다** — 원고의 구어는 코드가 고칠 수 없다
-- **추정 구조는 세 가지로 적는다 — 출발값 · 추정 순서 · 정합 조건.** 값의 수준을 해명하는 것과
-  **값을 산출한 과정을 적는 것은 다른 일**이다. 셋이 다 있어야 독자가 같은 수치를 다시 계산할 수
-  있고, 하나라도 빠지면 그 수치는 검증 대상이 아니라 믿음의 대상이 된다
-- **핵심 추정 가정(독립변수)과 역산(Plug) 변수(종속변수)를 가른다.** 가정 표는 둘을 같은 형식으로
-  표시하므로 독자는 전부 설정한 값으로 읽는다. 실측(v12 판): 「매출원가율 16.5%→45.3%」는 목표
-  영업이익률에서 역산된 결과였고, 「단가(ASP) 변동률 349.4%」는 물량(비트 출하량)을 확정하고 매출 경로를 충족하도록
-  역산한 값이었다. **역산 변수는 검토 대상이 아니다** — 가치평가의 타당성은 결과값이 아니라
-  투입된 핵심 가정의 합리성으로 검증된다. v12 레터는 5.1절 「핵심 추정 가정과 역산(Plug) 변수의 구분」으로 이것을 밝혔다.
-  v13 은 목표 영업이익률에서 원가를 역산하는 길을 걷었다 — 영업이익률은 원가 줄 산식의 **결과**다(없어진 키는
-  `스크립트/엔진/스키마.py` 의 없어진 키 표). 그래도 독립/종속의 구분은 남는다: 레터의 「추정 구조」(출발값 · 추정 순서 ·
-  독립/종속 변수)에서 어느 줄이 입력이고 어느 줄이 결과인지를 밝힌다
-- **무엇을 먼저 확정했는지가 곧 모델의 주장이다.** 「매출을 정하고 단가를 역산했다」와 「단가를 정하고
-  매출을 계산했다」는 같은 표를 만들지만 **다른 주장**이다. 추정 순서를 택한 이유를 적고, 모델이
-  궁극적으로 무엇에 대한 평가자의 판단을 반영하는지(예: 중장기 매출 궤적과 수익성 경로)를 밝힌다
-- **추정 구조가 없으면 그 절을 만들지 않는다.** 없는 논리를 글이 지어 주면 그 글이 근거가 된다
-- **단위를 값의 크기로 짐작하지 않는다.** 「`abs(v) < 1.5` 면 퍼센트, 아니면 금액」이
-  가정 일람과 13절의 표기 규칙이었다. **크기는 단위를 모른다** — 실측으로
-  기말 인원 39,994명이 「400억 원」으로, 단가 변동률 349.4%가 **「3」**으로,
-  영업 자본적지출 2,625,078 이 단위 없는 맨 숫자로 나갔다.
-  **행이 무엇인지가 단위를 정한다**(`레터.py` `행단위` 한 곳에서 — 표기 코드마다 따로 두면 갈린다)
-- **행 이름에 무엇을 재는 값인지 적는다.** 값이 증가율인데 이름이 「단가」면 표의 349.4%가
-  단가로 읽힌다 — 「단가 변동률」·「물량 증가율」
-- **부록에 남의 회차 숫자가 그대로 실린다.** 자체검사 문구에는 이 도구가 다른 회사에서
-  재 둔 예가 「실측(…)」으로 붙어 있다. SK하이닉스 레터의 부록 E 에 **「주당가치가
-  122,191 → 244,402원」**이 실렸다 — 이 회사 값이 아니다. **지우지 말고 임자를 밝힌다**
-- **저자에게 거는 명령형을 독자 문서에 두지 않는다.** 「창을 늘리십시오」가 그대로 나갔다 —
-  `_십시오표` 에 없는 꼴은 안 눕는다. 새 회차마다 「~십시오」 잔존을 세어 본다(0이라야 한다)
-- **자체검사가 운 것을 레터에 싣는다.** 저자만 보는 경보를 숨기면
-  **레터의 유창함이 모델의 의심을 덮는다.** 15절에 건수 한 문장을 두고, 부록 E 에 점검 이름과 지적 내용을
-  **빠짐없이** 싣는다(v23 부터는 레터용 문장으로 옮겨 싣는다 — 원문은 점검 로그에 남는다). 종전의 당부 문장
-  「잘 쓰인 문장은 내용과 상관없이 설득력을 갖는다」는 v20 에서 뺐다(경어·당부는 금칙말이다).
-  **글에서 줄 단위로 긁지 말고 검사 함수에서 직접 받는다** — 여러 줄 메시지가 잘린다
-- **빈칸을 남기지 않는다. 다만 지어내지도 않는다 — `〔사람이 쓸 자리〕` 는 폐지한다.**
-  *(2026-09-03 개정. 종전 조문은 「판단이 필요한 문장은 사람 자리로 남긴다」였고 넷을
-  `〔사람이 쓸 자리〕` 로 비워 두었다. **그 안내문은 읽는 사람에게 아무것도 알려 주지
-  않으면서 미완성이라는 인상만 남긴다.** 외부 검토에서 그 지적이 나왔고, 실물을 열어 보니
-  **넷의 성격이 다 달랐다** — 빈칸이라는 이유 하나로 같이 묶여 있었을 뿐이다.)*
-
-  **셋으로 가른다. 가른 뒤에는 「사람이 쓸 자리」가 하나도 안 남는다.**
-
-    · **계산으로 나오는 것은 전부 모델이 쓴다.** 판단 딱지가 붙은 칸이 몇 개인지 ·
-      그중 무엇이 값을 가장 크게 흔드는지(민감도 1위) · 시나리오가 무엇을 밀어 매출과
-      마진이 어떻게 되는지 · 자체검사가 무엇을 짚었는지 · 시장가를 맞추려면 어느 칸이
-      얼마여야 하는지. **여기에 빈칸이 있었던 것은 판단의 문제가 아니라 게으름이었다**
-    · **회차에 사실이 있는데 담을 칸이 없던 것은 스키마에 칸을 만든다.**
-      `관측.우발부채`(확인·사유) 와 `관측.유사기업`(컷기준·표본·사유) 둘을 신설했다.
-      **칸이 없으면 다음 회차도 같은 자리를 비운다** — 빈칸은 대개 스키마의 결함이다
-    · **그 칸이 비면 안내문이 아니라 「확인하지 않았다」를 완결된 문장으로 적는다.**
-      「확인했는데 없더라도 『확인했고 없었다』고 적는다」의 뒷면이다 —
-      **안 본 것과 보고 없던 것은 다르고, 읽는 사람은 그 둘을 구별할 수 있어야 한다.**
-      비었다는 사실 자체가 그 평가의 한계를 정확히 가리키므로 안내문보다 정보량이 많다
-
-  **「판단을 대신하지 않는다」와 부딪히지 않는다.** 그 원칙은 **모델 입력을 고르는 자리**
-  (시나리오 채택·정규화 기준)에 걸리는 것이고, 레터는 **이미 내려진 판단을
-  보고하는 글**이다. 이미 고른 것을 문장으로 옮기는 일은 고르는 일이 아니다.
-  **레터가 여전히 안 하는 것은 하나다 — 근거 없는 문장을 만들어 칸을 메우는 것.**
-
-- **매출을 세운 「방법」을 레터가 말한다 — 매출 분해 규칙의 여섯 갈래가 산출물에 실려야 한다.**
-  *(2026-09-03 신설.)* 종전 레터는 「매출은 사업마다 따로 세웠습니다」로 끝났고,
-  **왜 이 사업은 단가×물량이고 저 사업은 성장률 하나인지**가 한 줄도 없었다.
-  그런데 **「공시가 이만큼 주면 이걸 하고 없으면 여기로 물러선다」가 매출 분해 규칙의 뼈대**인데,
-  **그 뼈대를 산출물이 안 보여 주고 있었다.**
-  `관측.매출스트림.방법` 에 스트림마다 넷을 적고(방법 · 공시가준것 · 근거 · 한계),
-  레터 매출 절이 **표로 먼저 보이고 문단마다 방법을 앞세운다.**
-  **번호로 부르지 않는다** — 「수준 1」은 폐기된 조어다. 방법 이름으로 부른다.
-  **한계를 반드시 적는다** — 방법만 밝히고 한계를 안 적으면 그 방법이 다 되는 줄로 읽힌다.
-
-- **부록 A 는 줄글만이 아니라 일람표를 먼저 낸다.** *(2026-09-03 개정.)*
-  종전에는 근거 줄글만 늘어놓아 **값이 안 보였다** — 「이 가정이 예측 기간에 어떻게
-  움직이나」를 보려면 워크북을 열어야 했는데 **레터를 받는 사람은 워크북을 안 받는다.**
-  절마다 `행 · 가정 · 출처 딱지 · 예측 열 값들 · 시나리오` 표를 먼저 놓고 줄글을 잇는다.
-    · **예측 열만 편다** — 가정은 앞으로에만 걸고 실적은 원천에서 오기 때문이다.
-      그 사실을 한 줄로 적어 「실적 칸이 왜 비었나」를 묻지 않게 한다
-    · **「시나리오」 칸에 축인지 고정인지를 적는다.** 대부분이 「고정」이라는 사실 자체가
-      **「비관은 하나의 이야기」의 증거**다. *(이 칸은 자체검사 ㉕보다 눈금이 잘다 —
-      ㉕ 는 물량 행들을 「매출」로, 단가 행들을 「단가」로 **묶어** 세므로 한 스트림에서
-      둘을 밀어도 한 칸으로 접힌다. 일람은 낱개로 보인다. **둘은 다른 눈금이고 둘 다 맞다.**)*
-  **0 과 빈칸을 가른다** — `_값있나` 가 `x != 0` 이라 **일부러 0 으로 둔 칸이 표에서
-  통째로 사라졌다.** 실측(MO): 84·88 행(외주·기타 제조경비)에 「공시가 안 갈라 줘서
-  0 으로 둔다」는 근거까지 적어 놓고 일람에서 빠졌고, 70 행(기타 성장률 0.0%)도 그랬다.
-  **0 은 「안 담았다」가 아니라 「0 으로 담았다」이고 그 자체가 추정이다** —
-  고치자 **원가 스택이 80 한 줄에 뭉쳐 있다는 사실이 표에서 바로 보였다.**
-
-- **스키마에 최상위 키를 더하면 엔진의 `최상위키` 도 같이 고친다.**
-  *(2026-09-03. 레터 2단 개편에서 `서사`·`서사연결` 을 스키마에 넣고 이 목록을 안 고쳐
-  **매 실행마다 「스키마에 없는 최상위 키 — 오타가 아닌지 보십시오」 경보가 떴다.**
-  엔진이 안 읽는 키라도 스키마에 있으면 이 목록에 있어야 한다. 경보가 늘 뜨면
-  사람이 경보를 안 읽게 되고, 그때 진짜 오타가 지나간다.)*
-
-- **서사(`가정.서사`)는 세 문단으로 쓴다 — 뼈대가 정해져 있다.**
-  *(2026-09-04 조문화. CJ프레시웨이·MO 두 회차가 이미 같은 꼴로 수렴해 있던 것을 굳힌다.)*
-  이 칸이 레터의 `Investment Narrative` 로 그대로 나가고, **각 문단이 뒤의 어느 절을
-  떠받치는지가 정해져 있다.** 순서를 바꾸거나 한 문단을 비우면 그 절의 근거가 사라진다.
-
-        ① 무슨 회사인가        사업의 구조와 매출 구성비        → Sales 절이 받는다
-        ② 우위와 그 한계       무엇으로 남보다 잘 버는가,       → Profitability 절이
-                               그리고 **그 우위가 어디서 깨지나**    받는다
-        ③ 그래서 무엇으로 갈리나  값을 가르는 축 (보통 둘)        → Scenario 절이 받는다
-
-  · **②의 뒷절반이 이 칸의 핵심이다.** 우위만 적고 그것이 깨지는 지점을 안 적으면
-    **비관 시나리오를 세울 근거가 없어진다** — 그러면 비관은 「다이얼을 나쁜 쪽으로 민 판」이
-    되고 검사 ㉕ 가 「전멸」이라 부르는 것이 된다. 실측: CJ 는 「사서 파는 사업이라 매입가가
-    오를 때 판가로 넘기지 못하면 그 차이가 그대로 이익에서 빠진다」가 그 자리였고,
-    MO 는 「값을 올려 물량 감소를 덮어 왔는데 이제는 올린 만큼 물량이 빠져 겨우 비긴다」였다.
-  · **③은 축을 지목한다.** 「값이 좋아질 수도 나빠질 수도 있다」가 아니라
-    **어느 칸이 갈리는지**를 적는다. 그 칸이 곧 `시나리오이야기.<시>.driver` 가 되고,
-    셋이 어긋나면 검사 ㉕ ③-b·③-d 가 잡는다.
-  · **숫자는 방향과 비중만 넣는다.** 매출 구성비·마진의 이동 방향 정도이고,
-    **추정값은 넣지 않는다** — 그것은 근거 칸의 몫이다. 서사에 예측을 적으면 근거 칸과
-    두 곳에서 같은 말을 하게 되고, 한쪽만 고치는 사고가 난다.
-  · **문체는 레터 본문과 같은 합쇼체(`~습니다`)로 쓴다**(v27 · 2026-11-11). 서사는 인용 블록이 아니라 본문 문단으로 실린다 —
-    종전 「서술체로 두어 인용으로 보이게」 는 인용 블록으로 싣던 때의 규칙이다. 지난 회차의 서사는 `원고어투.py` 로 바꾼다.
-  · **`서사연결` 은 각 가정 행이 서사의 어느 문장에서 왔는지를 건다.** 비면 레터가
-    그 행을 근거 없이 싣게 된다 — 두 회차 실측이 12·15행이고, **축이 되는 행은 반드시 건다.**
-  · **서사가 비면 레터가 안 써진다** — 그것이 이 칸의 첫 번째 쓸모다. 값은 다 들어갔는데
-    글이 한 문단도 안 나오는 절이 있으면, 그 절의 값은 근거 없이 들어간 것이다.
-
-- **레터의 문체는 「실무 산출물」이다 — 말을 걸어 오는 꼴로 쓰지 않는다.**
-  *(2026-09-04 결정.)* 이 레터는 **초보가 배워서 만들지만 건네는 상대는 대개
-  실무자**다. 목차만 보고 무엇이 어디 있는지 짚을 수 있어야 하고, 회계법인이 기관투자자에게
-  내는 문서의 무게를 가져야 한다.
-    · **소제목은 `실무 용어 : 그 절이 하는 일`** — 「이 회사를 어떻게 보았나」·「무엇을 팔아
-      얼마를 버나」 같은 꼴을 쓰지 않는다. `Sales : 매출 스트림 분해와 성장률 추정` ·
-      `Profitability : COGS·SG&A 구조와 OPM 추정` · `Discount Rate : WACC 산출` 처럼 쓴다
-    · **영문 재무 용어를 억지로 한글화하지 않는다** — Sales · COGS · SG&A · D&A · CAPEX ·
-      NWC · WACC · FCFF · OPM · CAGR · Terminal Value · Enterprise Value 를 그대로 쓴다.
-      **다만 처음 나오는 자리에서 한 번 풀어 준다**(받는 사람이 늘 실무자라는 보장은 없다)
-    · **표 항목명은 현업 이름으로 쓴다(v23)** — 계정은 재무제표의 K-IFRS 이름(매출원가(감가상각비 제외) ·
-      판매비와관리비 · 유형자산의 취득), 가정은 레터 용어(판관비율(감가상각비 제외) · 유지 CAPEX · 프로젝트 CAPEX).
-      워크북과의 대조는 **부록 A 가 행 번호로 잇는다** — 레터를 읽다가 워크북의 그 행으로 바로 갈 수 있다.
-      종전의 「영문 실무 표기 (워크북 행 이름)」 병기는 표가 읽히지 않아 그만뒀다
-
-  > **가치 층위를 뭉개지 않는다 — 셋은 서로 다른 값이다.** *(2026-09-04 결정.)*
-  >
-  >     Operating Value (영업가치)    FCFF 현재가치 합산. **여기까지가 영업이다**
-  >     + 비영업자산 + 현금
-  >     = Enterprise Value (기업가치)
-  >     − 이자부부채 ∓ 그 밖의 청구권
-  >     = Equity Value (주주가치)  ÷ 유통주식수 → Value per Share
-  >
-  > **FCFF 현재가치 합산을 `Enterprise Value` 라 부르지 않는다.** 실측: 브리지 첫 줄에
-  > 그 이름을 붙여 놓고 **바로 아래에서 비영업자산을 더하고 있었다** — 표가 스스로
-  > 모순이었다. 엔진은 이 값을 처음부터 「영업가치」로 옳게 부르고 있었고, 영문 이름을
-  > 붙이면서 어긋난 것이다. **자체검사도 같은 값을 「EV」라 부르고 있어 함께 고쳤다**
-  > (⑳ 과 시장 대조 문구). 브리지에는 **EV 소계를 명시적으로 세워** 세 층이 표에서
-  > 보이게 한다.
-  >
-  > **「사업의 값」·「주주의 값」 같은 표현은 쓰지 않는다.** 층위가 흐려지고, 받는 사람이
-  > 어느 단계의 값인지 짚을 수 없다.
-
-  > **모델의 구조나 숫자의 흐름을 비유로 설명하지 않는다.** *(2026-09-04 결정.)*
-  > **금지어 — 「줄」(사업부문·항목의 뜻으로) · 「이음매」 · 「세계」 · 「선」.**
-  > 이 문서는 PE·기관투자자에게 제출하는 Valuation Report 이고, 비유는 그 자리에서
-  > 문서의 무게를 깎는다. 실측으로 걷어낸 것과 그 대체어는 이렇다.
-  >
-  >     계절적으로 부풀어 있다   → 운전자본의 계절성으로 회전일수가 일시적으로 과대 계상된다
-  >     (손익) 이음매            → 실적과 추정치의 경계 · 첫 예측 연도
-  >     해외 세율 혼합           → 해외 종속기업의 유효세율 가중평균 효과
-  >     그 훼손이 되돌아오지     → 해당 수익성 하락이 구조적으로 고착화되는 시나리오다
-  >       않는 세계다
-  >     물가에 매인 줄이 많을수록 → 인플레이션에 연동된 고정비의 비중이 클수록
-  >     작고 흔들리는 줄          → 매출 비중이 미미하고 이익 변동성이 큰 부문
-  >     매출 한 줄               → 부문 매출액만 공시
-  >     한 번의 현금 · 자국이     → 일시적 현금 유출입으로 계상 · 손익계산서에 반영되지 않음
-  >       남지 않는다
-  >
-  > **이 규약은 레터 산출물과 회차 산문(`근거`·`서사`·`관측.매출스트림.방법`) 양쪽에
-  > 걸린다.** 자체검사 문구는 레터 부록 E 에 찍힐 때 평가의견서 문장으로 옮긴다(v23, 레터.py 부록 E 변환층) — 옮긴 말도 이 규약에 걸린다 —
-  > 실측: ㉑·㉗ 이 「이음매」를 쓰고 있어 레터 부록 E 에 세 번 인쇄됐다.
-  > **저장소 안의 코드 주석과 이 조문에서는 그 말을 써도 된다**(작업 언어와 산출물 언어를
-  > 가른다). 나가는 글에서만 막는다.
-    · **Sales 절은 스트림 단위로 분해하고**, 스트림마다 ① 적용한 추정 방법과 그 방법을 택한
-      근거(공시 제공 범위) ② 성장률 driver 와 그 관측 ③ **CAGR 로 수렴 수준** ④ 한계를 적는다
-    · **COGS 절은 결과 비율만 적지 않고 driver 배선을 먼저 밝힌다** — 무엇이 Sales 에
-      비례하고 무엇이 물가에 매여 있는지. **그 배선이 곧 operating leverage 의 크기**이고,
-      그것이 OPM 을 거쳐 FCFF 로 이어지는 사슬까지 한 문장으로 잇는다
-
-- **레터는 HTML 한 장으로 낸다. 마크다운은 중간 산물이지 배포물이 아니다.**
-  *(2026-09-03 결정.)* 레터는 표가 많고(가정 일람·가치동인·부문별 P·Q) 마크다운
-  그대로는 표가 안 보인다 — 받는 사람에게 「뷰어를 까세요」라고 할 수는 없다.
-    `python 스크립트/레터.py 가정.json -o 레터_MO.html`
-  `-o` 의 확장자가 정한다. **`.md` 는 디버깅용**이고 그때도 「배포물은 HTML 입니다」라고
-  화면에 적는다. 꼴은 `스크립트/레터HTML.py` 가 만들고 **계산은 한 줄도 안 한다** —
-  레터가 낸 글의 꼴만 바꾸므로 워크북·레터·HTML 셋이 갈릴 자리가 없다.
-
-- **엑셀은 먼저 주지 않는다. 필요하신지 묻고, 필요하다 하면 그때 만들어 보낸다.**
-  *(2026-09-03 결정. 종전 조문 「엑셀은 레터에 딸려 나가지 않는다」의 뒷면이다.)*
-  **없는 파일 이름을 대지 않는다** — 경량 회차는 엑셀을 아예 안 만드는데, 종전 판은
-  `--엑셀` 로 넘긴 이름을 그대로 실어 **만든 적 없는 워크북을 있는 것처럼 약속했다**
-  (실측 MO: `DCF_워크북.xlsx` 를 안내했는데 그 파일이 없었다).
-  레터가 **파일이 실제로 있는지 보고** 문면을 가른다 — 있으면 「보내 드리겠습니다」,
-  없으면 **「필요하신지 여쭙습니다 … 말씀해 주시면 그때 만들어 보내 드리겠습니다」**.
-
-- **스위치를 기본값과 다르게 두었으면 사유를 적는다 — `스위치사유`.**
-  *(2026-09-03 신설.)* 검사가 여러 자리에서 「그렇다고 근거 칸에 적으십시오」라고
-  말하는데 **정작 읽을 칸이 없었다.** 그래서 사유가 회차 기록에만 남고 산출물에는
-  「껐다」만 나갔다. 이제 **자체검사가 경보 끝에 「적어 둔 사유」로 싣고, 레터 1부가
-  그 경보 바로 뒤에 싣는다.** **등급은 안 내린다** — 적었다고 사라질 사실이 아니다.
-  *(실측 MO 인건비시트: 회차 기록에는 「담배는 사람이 거의 안 드는 사업」이라는 판단만
-  있었는데 **진짜 이유는 따로 있었다** — 미국 보고서에는 성격별 비용 주석이 없어
-  종업원급여 총액이 안 나온다. 인원은 「약 5,900명」으로 공시되는데 곱할 단가가 없다.
-  **계획(회차 기록)과 실물(JSON)이 어긋난 채로 남아 있었고 아무도 안 물었다.**)*
-
-- **1부 매출 절은 그림이 아니라 논증이다 — 외부평가기관 의견서 꼴로 쓴다.**
-  *(2026-09-03 개정. 하루 전 판은 매출을 **나무 한 장**으로 보였는데, 뺐다 —
-  **「무엇을 팔아 얼마를 버나」는 계층 구조를 보여 줄 자리가 아니라 추정을 논증할
-  자리**다. 계층형 다이어그램·마인드맵은 1부에 두지 않는다.)*
-
-  **스트림마다 한 절을 두고 여섯을 순서대로 편다.**
-    ① **소제목에 이름과 매출 비중**을 적고 **무게 큰 순서로** 내려간다
-    ② **서사연결 한 문장**을 인용으로 — 이 사업이 무슨 사업인가
-    ③ **표** — `팔리는 양(Q) · 받는 값(P) · 부문 매출 · 매출 증감률`을
-       **실적 열 전부 + 예측 열 전부**에 걸쳐 편다. **Q·P 행은 P/Q 로 갈리는 스트림에만
-       둔다** — 안 갈리는 줄에 빈 행을 두면 없는 물량을 센 것처럼 읽힌다.
-       **실적 열의 Q·P 는 비어 있고, 왜 비었는지를 표 밑에 적는다**(가정은 예측에만 걸고
-       실적은 재무제표에서 매출 한 줄로 들어온다)
-    ④ **「어디까지 갈 수 있었나」** — 공시가 준 것과 그래서 고른 방법
-    ⑤ **추정 논리 줄글**(`관측.매출스트림.방법[…].추정논리`) — **불릿으로 가정을 나열하지
-       않는다.** 「과거에는 이러했다 → 그래서 앞으로 이러할 것으로 보았다」로 **관측과 판단을
-       문장 층위에서 가른다.** 거시 지표(물가)나 회사 전략(할인 정책·전국 확대)에 무엇을
-       연동했는지 밝힌다
-    ⑥ **「이 추정이 못 하는 것」** — 회사가 뭉뚱그려 발표해 우리가 못 발라낸 자리
-
-  **단가와 물가의 관계는 계산해서 붙인다.** 마지막 해 단가를 12번 106행(일반물가)과 견주고,
-  물가를 웃돌면 **「그 근거가 위 문단에 서 있어야 한다」**고 레터가 스스로 적는다.
-  지어내지 않고 모델이 실제로 쓴 두 값을 견주는 것이라 회차가 바뀌어도 성립한다.
-
-- **나무는 2부 부록 G(주당가치 산출 경로)에만 남는다.** 거기는 **「이 값이 어디서 왔나」**를 보이는
-  자리라 그림이 맞다 — 주당가치에서 거꾸로 내려가 **손으로 넣은 칸**에 닿고,
-  행 번호·시트 번호를 쓰며, **자체검사가 운 자리에 ⚑**, 민감도 큰 칸에 **「민감도 몇 %」**,
-  **㉖이 실측한 함축 탄성**을 같이 싣는다.
-  **고정폭 정렬은 `글폭()`으로 잰다** — 한글은 두 칸을 먹어 `len()` 으로 맞추면
-  종목마다 이름 길이가 달라 나무가 무너진다.
-  *(참고한 것 — 외부에서 도는 매출 트리 도구는 잎이 「가정변수: 하드코딩」 한 줄이고
-  **출처도 기준일도 왜인지도 없다.** 그 구조를 1부에 옮기려다 접었다 —
-  **깊이가 필요한 자리에 그림을 놓으면 오히려 얕아진다.**)*
-
-- **레터의 표는 실적 열을 전부 싣는다 — 마지막 하나만 싣지 않는다.**
-  *(2026-09-03 개정.)* 스캐폴드는 실적을 셋(Y-2·Y-1·당기 경과분) 들고 있고 엔진도 그 셋을
-  계산해 두는데 **레터가 계산된 것을 버리고 마지막 하나만 싣고 있었다.**
-  읽는 사람이 「이 숫자가 어떻게 움직여 왔는가」를 못 따라가면 **예측 열의 방향이 옳은지
-  판단할 재료가 없다.** 문장이 「지금」이라 부르는 것은 여전히 **마지막 실적 열**이다.
-  **실적 마진이 크게 출렁였으면 그 폭을 말한다** — 「어느 해를 평상시로 보느냐」가
-  이 평가에서 가장 크게 갈리는 판단이고, 실적을 셋 실으면 그 판단이 표에서 보인다.
-  *(실측 MO: 영업이익률 실적이 55.0% → **49.2%** → 60.2% 로 오갔다. 가운데 해에 손상이
-  들어 있고, 저자가 「손상 정상화 0」을 고른 자리가 바로 거기다 — 실적을 하나만 실었을
-  때는 그 선택이 독자에게 보이지 않았다.)*
-
-- **역산을 부록으로 미루지 않는다. 1부에 싣는다.** 「시장가와 15% 벌어져 있습니다」는
-  그 자체로 아무 판정도 아니다. **그 값이 나오려면 무엇이 참이어야 하는지**를 되짚어야
-  「내 가정과 시장의 가정이 어디서 갈리는가」가 문장으로 선다.
-  엔진의 `역산()` 을 **표 Ⅳ 의 축(엔진 `역산축목록` — 유형 기본 축 · 영구성장률 · 영구이익률 · WACC · 매출성장 · 목표마진) 다 돌리고 나란히 적는다** —
-  나오는 이야기가 각각 다르다. **어느 쪽이 옳다고 말하지 않는다.**
-  못 푸는 축은 「그 칸 하나만 움직여서는 지금 주가에 닿지 못한다」고 적는다.
-  **g 의 역산 범위 위끝은 영구 WACC 바로 아래로 잡는다** — `g ≥ WACC` 면 영구가치가
-  발산해 이분법이 부호를 못 잡고 「해가 없다」로 잘못 떨어진다(실측 MO).
-
-- **자체검사가 운 것을 부록에만 두지 않는다. 그 값을 세운 절에서 고백한다.**
-  종전 조문(「자체검사가 운 것을 레터에 싣는다」)을 부록 E 하나로 지켜 왔는데,
-  **부록은 이익 절을 읽는 동안에는 안 보인다.** 원가를 한 칸에 뭉갰다는 사실은
-  **바로 위 표를 어떻게 읽어야 하는가**를 바꾸므로 그 자리에 있어야 한다.
-  ㉔·㉖이 울면 이익 절 끝에, ㉓이 울면 매출 절에 끌어올리고, 「담지 못한 것」에서 한 번 더
-  요약한다. **검사는 한 번만 돌려 1부와 부록이 같은 결과를 쓴다**
-
-- **시나리오를 값 목록으로 늘어놓지 않는다 — 이야기 → 미는 칸 → 그래서 무엇이 달라지나.**
-  「A는 6.0%→5.0%, B는 −4.5%→−6.0%」로 적으면 **읽는 사람이 항목 사이의 연결을 스스로
-  메워야 하고, 그 연결이 곧 이 시나리오다.** 사슬의 뒤쪽(마지막 해 매출·영업이익률·
-  주당가치)은 **엔진이 실제로 계산한 값**이므로 지어내지 않고도 인과가 이어진다.
-  **비관↔낙관이 4배를 넘으면 레터가 그 사실을 먼저 말한다**(driver 를 많이 민 신호 — 엔진 `민감도.시나리오폭` 의 EV 폭 · 주주가치 폭 · 순부채 ÷ EV 를
-  레터 시나리오 절 · 자체검사 ⑱ 목록이 읽는다 · S9-12)
-- **시나리오는 「무엇을 바꾸면 얼마」로 쓴다.** `시나리오이야기` 의 한줄과 driver 를 받아
-  **기준 값 ↔ 그 시나리오 값을 나란히** 놓는다. 다이얼을 다 민 표가 아니라 이야기를 보인다
-- **비관↔낙관 폭이 4배를 넘으면 레터가 그 사실을 말한다.** 성숙 기업은 2~3배가 흔하다
-- **엑셀은 레터에 딸려 나가지 않는다.** 레터 끝에 「원하시면 보내 드린다」고 적고,
-  읽는 사람이 원할 때 건넨다 — **파일을 먼저 주면 사람은 표부터 열고 가정을 안 읽는다**
-- 엔진이 그 가정 파일을 못 읽으면 **역추적 대신 무엇을 해야 하는지 한 줄로** 말하고 rc=2
-
-#### 레터 v20 — 전면 개정: 층 분리 · 빈자리 3갈래 · 편집 단계 · 게이트 (2026-09-11 결정. **v15~v19 ①~④를 대체한다. v19 ⑤~⑨-3 은 「레터 검산 조문」으로 그대로 보존한다**)
-
-**왜 전면 개정인가.** 릴리 회차(2026-09-11)의 레터는 문체 검수 0건이었는데 편집자가 읽자 여섯 축에서
-결함이 나왔고, 그 원인은 문장이 아니라 파이프라인이었다 — ① 「실을 것」 조문 스무 가지에 「쓰는 법」은
-금지어 여덟뿐이라 양식을 채운 문서가 나온다 ② 검수가 단어만 보고 반복·대칭·자기지시·인용 블록을 못 본다
-③ 생성 → 검수 → 출력이라 편집 단계가 없다 ④ 「적혀 있지 않다」 한 문장이 정보 부재·형식 불일치·원고
-누락 셋을 한꺼번에 뜻해 정직성이 미완성 신호로 작동한다 ⑤ 조건 없는 고정 문장이 회사가 바뀌어도 인쇄돼
-**사실 오류**를 만든다(실측: 세액공제가 0 인 릴리에 「공제가 시한에 끝나기 때문이다」, 유한 흐름이 없는데
-「떼어 낸 흐름은 시한까지만 더한다」, 제약사 KPI 표에 「수주」). 조문 몇 줄로는 안 닫힌다 — 통로를 바꾼다.
-
-**원칙 열.**
-1. 독자 문서에 시스템 경보를 인쇄하지 않는다. 경보는 stderr·회차 기록으로 간다.
-2. 저자 메모는 어떤 경우에도 본문으로 승격하지 않는다. 근거 칸·검사 출력·장부 문장·조사 산출·인계 메모는 부록 전용이다.
-3. 빈칸은 문장으로 고백하지 않고 생성 실패로 처리한다. 해당 없음은 지우고, 확인 불가는 이유를 쓰고, 원고 누락은 중단한다.
-4. 회사에 참인지 확인되지 않은 문장은 인쇄하지 않는다. 코드가 쓰는 모든 고정 문장은 인쇄 조건을 갖는다.
-5. 숫자를 반복 설명하지 않는다. 표가 말한 것을 본문이 되풀이하지 않고, 본문이 숫자를 들면 표에 없는 해석이 따른다.
-6. 분량은 중요도에 비례한다. 매출 비중·민감도·시나리오 축 여부가 절의 길이를 정한다.
-7. 같은 틀을 세 번 쓰지 않는다. 세 번째부터는 표다.
-8. 생성과 게이트 사이에 편집이 있다. 편집을 거치지 않은 레터는 산출물이 아니다.
-9. 검수는 두 층이다 — 단어(정규식)와 구조(반복·대칭·자기지시·빈 슬롯·일반 이름). 둘 다 0 이어야 게이트를 지난다.
-10. 정확성 규칙은 하나도 버리지 않는다. 표닫기 게이트·행이름 대조·검산 아홉·사람 점검 아홉·대조 0곳은 그대로다.
-
-**§1 네 층 — 본문에 들어오는 층은 하나다.**
-
-| 층 | 무엇 | 어디로 |
-|---|---|---|
-| 수치층 | 워크북·엔진이 낸 표와 값·민감도·역산·4기준·브리지 | 본문 표 + 부록 |
-| **독자층** | `서사`(세 문단) · `서사연결` · `시나리오이야기(한줄·driver·딸린행·그대로)` · `독자근거[*]` · `관측.사실·위험·모니터링·출처목록` · `관측.매출스트림.방법[*].추정논리` · `스위치사유` · 장부 항목의 `독자` · 법령의 `독자` | **본문 문장의 유일한 출처** |
-| 저자층 | 근거 칸(S~V) · 모순 장부 문장 · 조사 산출 문장 · `역산.출처` · 법령 규칙 전문 | 부록 전용 |
-| 검사층 | 자체검사·대조·독립 검증·안정성장 판정어·시트 상태 | 부록 E + 회차 기록 |
-
-`레터1부.독자글()` 은 `독자근거[키]` 만 읽는다 — **근거 칸으로 떨어지지 않는다.** 없으면 그 자리를
-비우고 `가정["_원고누락"]` 에 적는다(종전 v16 「독자근거가 없으면 근거 칸을 그대로 싣는다」 조문 폐기).
-독자층 키는 형식을 검증한다 — `관측.사실` 은 `{항목·값·비교·출처·태그·쓴곳}` 목록, `위험` 은
-`{위험·근거·전파·선행지표}`, `모니터링` 은 `{주기·지표·현재·긍정·경보}`, `출처목록` 은 `{문서·태그·쓴곳}`.
-문자열 목록은 「없음」과 같아 중단이다.
-
-**필수 원고**(v20 판의 목록) — `서사` 세 문단 · 시나리오 `한줄` · 축 밖에서 갈리는 칸의 `딸린행` 선언(레터가
-「선언 밖 갈림」을 고백하지 않는다 — 선언하거나 기준으로 되돌린다) · 개별 절을 갖는 매출 구분의 `추정논리` ·
-`관측.사실`·`위험`·`모니터링`·`출처목록`.
-**`독자근거` 의 키는 지금 레터 코드가 읽는 것만 쓴다(2026-10-16 확인)** — 둘뿐이다.
-  · **가정 번호 문자열**(「616」 · 「30」 · 「212」 …) — 그 가정의 독자용 근거. `레터본문.근거글()` 이 가정 표의 근거 칸으로,
-    `레터1부.py` 가 매출 구분 절(수준 경로 6s6 · 6s7 · 6s3, 증가율 경로 30 · 34 꼴)과 영구가치 절(212 · 213 · 219)에서,
-    `레터.py` 부록이 절마다 읽는다
-  · **「WACC」 · 「종착」** — 할인율 절과 영구가치 절의 독자용 문단
-  v20 판에서 쓰던 이름 키(원가 · 판가 · 인건비 · 매출 구분 · 연장 · 역산 · 한시적 흐름 · 계단 류)는 v13 레터 코드에 읽는 자리가 없다 —
-  넣어도 레터에 안 실린다. 같은 뜻은 해당 가정 번호 키에 적는다.
-
-**§2 파이프라인 — 여덟 단계, 건너뛰기 없음.**
-
-    0 동결 → 1 수치층(레터.py 안) → 2 독자층 선별(레터.py 안) → 3 초안 → 4 구조 검수 → 4-2 교열 검토(v27) → 5 편집 → 6 게이트 → (7 반환)
-
-- **0 동결** — 자체검사 오류 0·대조 0곳·승격 없는 critical 0 이 아니면 레터 단계에 들어오지 못한다. 초안·편집본의
-  sha256 을 회차 기록에 적는다(⑨-2).
-- **1~4** — `python 스크립트/레터.py 가정.json --엑셀 워크북.xlsx -o 레터_초안.md`. 수치층을 굳히고(표 행 이름은
-  `구조.원가줄[].이름`·`구조.매출구분[].이름` 으로 치환), 독자층만 골라 초안을 만들고, **문장검수(단어층, 인용 블록 포함)** 와
-  **구조검수(구조층)** 를 건다. 결과는 `레터_초안_구조검수.json`. **원고 누락·문체·구조 중단 등급이 하나라도 있으면
-  초안 파일을 내지 않는다**(종료 코드 1). 편집 등급만 남으면 초안을 내고 목록을 넘긴다.
-- **4-2 교열 검토**(v27) — 다른 호출이 읽고 표시한 문장만 다시 쓴다(원고 → 묶음 · 코드 → 편집 목록 「다시쓰기」 — 위 「교열 검토」 문단 · 두 회 뒤 남은 목록).
-- **5 편집** — 사람 또는 편집 프롬프트(아래 §9)가 `레터_초안.md` → `레터_편집.md`. 동작은 삭제·축약·병합·재배열
-  넷과, 교열 검토가 표시한 문장의 다시 쓰기(편집 목록 「다시쓰기」 — 숫자는 원문 안에서만). 숫자·표·부록은 불변. 반드시 하는 일 일곱: 반복 축약 · 괄호 정의 제거 · 자기지시문 삭제 · 숫자 반복 병합 ·
-  중요도 비대칭화 · 템플릿 문장 제거 · 해석 없는 숫자 문장 처리(해석은 독자층 원고에서만 가져온다).
-- **6 게이트** — `python 스크립트/레터게이트.py 레터_초안.md 레터_편집.md -o 레터_회사.md`. 부록 동일 · Part I 표 줄
-  동일 · 편집본 숫자 ⊆ 초안 숫자(새 숫자 0) · 문장검수 0 · 구조검수 0(중단·편집 등급 모두) · 빈 슬롯 문구 0.
-  전부 통과해야 `.md`·`.html` 을 쓰고 해시를 찍는다. **「경고 후 진행」은 없다.**
-  ⑱ 이름 · 정의 일관(같은 이름 다른 값 · 그림 번호 겹침 · 빈 칸 · 「0건」 요약 대 미결은 막고, 같은 효과 다른 수치 · 줄 이름과 장부 정의 ·
-  개수 서술 · 「가는 곳」 은 경보 — 시나리오 · 대안 · 역산 · 반대 논거 · 레짐의 값은 가상 값이라 기준값과 이름이 같아도 막지 않는다. 엔진 키(`반:` · `레:` · `대안:` …)와
-  원고가 쓰는 같은 갈래의 파일 키(`파일:반대논거:` · `파일:레짐:` · `파일:안정성장:영구베타:판:` — 1.1.7)가 같다) · ⑲ 논리 · 변수 연결(동인의 가정 칸 · 근거 없는 조정 — 경보) · ⑳ 독자 글(3분 레터 1,500자 · 표 하나 ·
-  내부 표기 — 막음, 되풀이 — 경보)도 본다. 길이 상한은 `레터원고.짜임상한`(3분 · 본편 산문 · 본편 전체)을 읽고, 3분 블록의 본편 재수록 ·
-  절 첫 줄(`Narrative.절결론`) · 금지 그림(자기출처위치)도 막는다. 옛 판 레터는 `--일관경보` 로 읽는다(`레터게이트.py` 머리말).
-- **7 반환** — 원고 누락·형식 불일치·원고의 작업어·자기지시 → 저자가 독자층을 고친다(2단계, 해시가 바뀌므로 0 부터) ·
-  코드 고정 문장·일반 이름·조건 미평가 → 레터 코드(3단계) · 편집 등급 잔존 → 편집 재실행(최대 2회, 그 뒤 저자가 직접) ·
-  게이트 미통과 → 원인 단계로. 반환 사유는 단계 번호와 함께 회차 기록에.
-
-**§3 Part I 구성 — 절은 회사가 정한다.** 여덟 마디의 흐름(Executive Summary → Facts → Scope·Sources·Method →
-Investment Narrative → Value Drivers → 모델 본문 → Scenario·Market-Implied → Contradictions·Monitoring·Limitations)은
-유지하되 **절의 존재와 길이는 회사가 정한다.**
-- 세우지 않은 자리(인건비 층 미사용·유한 흐름 없음·증설 없음)는 절을 만들지 않는다. 안 세워서 값이 달라지는 자리만 한 문장.
-- **스트림 개별 절**은 매출 비중 15% 이상이거나 시나리오 축(driver·딸린행)인 것만. 나머지는 「기타 스트림」 합산 표
-  한 장 + 스트림당 한 문장. 각주는 첫 표에만, 「현재 X에서 Y로 간다」 결론 문장은 두 스트림까지, 물가 대조 문장은 한 번.
-- Investment Narrative 는 세 문단(무슨 회사인가 / 우위와 한계 / 무엇이 값을 가르는가 — 축 2~3개 지목). 둘 이하면 중단.
-- 1절 핵심 요약: 결론 표 · 핵심 가치동인 · **주요 위험요인은 `관측.위험` 에서만**(장부로 대체하지 않는다) · 「목표주가를 제시하지
-  않는다」 한 문장. 검사 건수 문장은 1절에 없다(15절 한 문장 + 부록 E·H).
-- 7절: 검사 출력 인용 블록을 싣지 않는다. 원가 구성의 한계는 저자가 원가 줄 가정 번호의 `독자근거` 로 쓴다.
-- 9절: 세율 문장은 세액공제가 있을 때만 「공제 시한」을 말한다. 유한 흐름 문단은 블록이 있을 때만. **법령은 적용행이 있는
-  것만** 이름·조문·`독자`(또는 적용메모) 한 줄씩. 규칙 전문·연도별 경로·값에 안 닿는 법령은 **Appendix I**.
-- 11절: 「절반을 넘는다」 같은 판단 없는 문장 대신 `독자근거["종착"]` 이 영구가치 비중의 뜻을 말한다. 안정성장 4기준 표의
-  판정은 「충족/미충족」으로 쓴다 — 「확인 필요」는 검사층이다.
-- 13절: 축 driver 표 + 「연동 변경 항목」 한 문장(종전 「축에 딸려 같이 가른 칸」). 「선언한 driver 밖에서 갈리는 칸이 N곳 … 되돌려야 한다」는
-  인쇄하지 않는다 — 딸린행이 없으면 중단이다.
-- 14절: 손잡이별 결론은 독자층 원고에서만(`역산.출처` 는 저자층). 닿지 못한 손잡이 문장은 셋 전부 문구를 갖는다.
-- 16절 Monitoring 은 `관측.모니터링` 에서만. 17절 Limitations 에 확인 불가를 모은다. 끝은 모니터링 포인트와 민감변수 둘로.
-
-**§4 표 규약** (v19 ③ 유지 + 셋): 행 이름은 회사의 이름이다 — `구조.원가줄[].이름` 이
-없으면 「Cost Item 1」이 나가고 구조검수가 **중단**으로 잡는다 · 「—」만 있는 행·열은 싣지 않는다(2절 Facts 의 빈 행, 5절 KPI 표의
-「민감도 —」 행은 자동으로 접힌다) · 표가 말한 숫자를 본문이 되풀이하지 않는다.
-
-**§5 할인율 절** — v19 ④ 그대로. 이 절만은 길어도 된다.
-
-**§6 빈자리 — 셋을 가르고 문장은 하나만.** 해당 없음 → 행·문단·절 삭제(「해당 없음」이라고 쓰지도 않는다) · 확인 불가 →
-「확인하지 못했다」 + 이유 + 모델의 대체 처리, Limitations 에 · 원고 누락/형식 불일치/안 읽힘 → **중단**(stderr 「N절 X — 원고
-없음」). 「적혀 있지 않다」·「동상」·「위와 같다」·「미기재」는 어느 단계에서도 생성되지 않고, 구조검수가 잡으면 중단이다.
-
-**§7 고정문장사전 — 조건 없는 고정 문장은 없다.** 레터 코드가 쓰는 문장은 인쇄 조건을 갖는다: 「공제가 시한에 끝나기 때문이다」는
-세액공제 ≠ 0 일 때 · 「떼어 낸 흐름은 시한까지만」은 유한 블록 ≥ 1 · 「Ke 가 Kd 보다 높다」는 삭제(Ke < Kd 경보만 남긴다) ·
-「TV 가 절반을 넘는다」는 삭제(`독자근거["종착"]`) · 스트림 결론 문장은 두 번 · KPI 표의 「수주」 류 업종 문구 삭제. 문장을
-새로 넣으려면 조건과 함께 넣는다 — 조건 없는 고정 문장은 코드 리뷰에서 결함이다.
-
-**§8 검수 두 층.** 단어층 `문장검수()`(유지·확장): 경어·말 걸기·상투어·비유·일인칭·판 이력·작업 언어(행·시트·검사 기호·장부 ID·
-엔진·워크북·스캐폴드·.json·.py·패치·폴백·근거 칸·메모·회차·**갈래·소관·조립·원천 N·백틱 키 이름**). **인용 블록도 검사한다** —
-`> 원문:` 접두의 공시·IR 원문 인용만 예외. 구조층 `구조검수()`(신설): 중단 등급 ① 빈 슬롯 문구·「—」만 있는 표 행 ③ 자기 지시문
-(「~해야 한다」·「~하십시오」·「되돌려」) ⑧ 스캐폴드 일반 이름(Cost Item·원가 항목 N·보증·판촉) / 편집 등급 ④ 같은 문형 3회 ⑤ 같은 각주
-2회 ⑥ 괄호 정의 한 문장 3개·본문 10개 초과 ⑩ 「N절」·「Appendix X」 안내 절당 3개째. 중단 등급은 편집으로 못 고친다(반환).
-
-**§9 편집 프롬프트** (5단계에서 그대로 쓴다):
-
-    너는 이 valuation letter 의 편집자다. 숫자와 논지는 확정됐고 검증도 끝났다. 네 일은 문장을 사람이 쓴 글로 만드는 것이다.
-    바꾸면 안 되는 것: 숫자·단위·연도·비율·표의 값·태그·판정·장부 상태·결론의 방향. 표와 부록(Part II)은 손대지 않는다
-    (캡션은 손댈 수 있다). 고치다 숫자가 바뀌면 그 문장은 원문으로 되돌린다. 초안에 없던 숫자를 넣지 않는다.
-    동작은 넷뿐이다. 1 삭제 — 같은 정보를 두 번 말하는 문장 · 판단 없이 사실만 있는 문장 · 「N절에 있다」가 절당 둘 이상이면
-    둘째부터 · 지시문 · 회사가 바뀌어도 그대로일 문장. 2 축약 — 괄호 정의를 별도 문장 하나로 빼고 두 번째 이후는 정의 없이.
-    한 문단에 줄표(—)가 둘 이상이면 하나만. 3 병합 — 한 생각이 문장 둘셋으로 쪼개져 있으면 하나로. 같은 문형이 세 번 이어지면
-    둘째부터 한 문장으로. 4 재배열 — 문단이 숫자로 시작하면 해석을 앞으로. 절의 첫 문단이 결론이 아니면 결론을 맨 위로.
-    원고 요소 문단은 지우거나 반 넘게 줄이지 않는다 — 장부 「원고자리」 에 적힌 문단(매출 구분 · 비용 · 인건비 · 재투자 · 운전자본 ·
-    세금 · 할인율 · 영구의 방법 · 동인 · 수렴 · 한계 · 범위 · 배선 문단)은 모델 설계의 몸통이다. 「사실만 있는 문장」 삭제를 여기에는
-    걸지 않고, 고칠 것은 문장 단위로 다듬기만 한다(게이트 ⑭ 가 편집본에서 요소마다 문장의 절반 이상이 남았는지 본다).
-    짜임(2026-10-31 · 요건판 3 L8): 같은 근거 문단(같은 사실 · 같은 숫자를 같은 까닭으로 드는 문단)이 두 절 이상에 있으면 그 사실이 판단을
-    낳은 절의 것 하나만 두고, 나머지는 「업황과 경쟁 절의 재고 지표」 처럼 자리를 부르는 한 구절로 줄인다(원고 요소 문단이면 그 절의 것을 남긴다).
-    1절에 3분 레터의 블록(회사와 쟁점 · 손익 요약)을 다시 옮기지 않는다. 3분 레터는 약 2,250자 · 표 둘이다 — 넘치면 회사와 쟁점 단락을 줄이고,
-    결론 표와 판단 문단은 1절 결론 줄과 같게 둔다(3분 레터 문단만 고치면 ⑯ 이 막는다). 절 첫 문단(절 결론 + 주당가치 폭)은 지우거나 옮기지 않는다.
-    하지 말 것: 새 정보 · 비유 · 「~로 볼 수 있다」 류 완충 · 일인칭·경어·말 걸기 · 문단 늘리기. 해석을 붙일 때는 첨부한
-    독자층 원고에 있는 문장에서만 가져온다.
-    문단마다 둘에 답한다 — (a) 이 문단이 없으면 독자가 무엇을 모르게 되나? 답이 없으면 지운다. (b) 이 문단이 다른 회사에도
-    그대로 들어가나? 그러면 이 회사에서만 참인 문장으로 바꾸거나 지운다.
-    출력: 고친 레터 전문 + 끝에 「지운 문장 수 · 합친 문장 수 · 괄호 정의 제거 수 · 회사 무관 문장으로 지운 것 목록(원문 첫 열 자)」.
-
-**§10 최종 게이트** — 단어 검수 0 · 구조 검수 0 · 편집 통과(편집보고) · 편집본 숫자 ⊆ 초안 · 부록·표 동일 · 필수 원고 전부 · 부록
-글자순 · HTML 강조 잔존 0 · 동결 해시 일치 · 자체검사 오류 0 · 대조 0곳 · 승격 없는 critical 0. **「검수 0건」은 배포 조건이
-아니라 게이트 항목 하나다.** 통과 뒤에도 「레터 검산 조문」의 사람 점검 아홉은 사람이 돈다.
-
-**§11 폐기하는 조문** — 7-1단계 「비는 자리는 「적혀 있지 않다」로 나간다」 · v16 「독자근거가 없으면 근거 칸을 그대로 싣는다」 ·
-v15 「자체검사 결과를 본문 인용 블록으로」 · v15 「제약.법령이 있을 때 9절 법령 전문」 · v15 「문장검수는 인용을 건너뛴다」 ·
-v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 ⑧(→ 게이트) · 레터 코드의 무조건 고정 문장 전부.
-**보존하는 조문** — v19 ⑤ 검산 아홉 · ⑥ 2차 감수 · ⑦ 원천·컷 기준 · ⑧ 브리지 검산 · ⑨ 사람 점검 아홉 · ⑨-1 코드로 옮긴 셋 ·
-⑨-2 얼린 판 · ⑨-3 출처 되짚기 — 아래 「레터 검산 조문」에 그대로 있다. 이 개정은 숫자를 건드리지 않는다 — 숫자가 독자에게
-도달하는 통로만 바꾼다.
-
-**실측 (릴리 v20 첫 가동, 2026-09-11).** 같은 가정 JSON 에서 v19 판은 「적혀 있지 않다」 7곳·검사 인용 블록 3개·법령 전문 8건·
-자기지시문 2곳·조건 위반 고정 문장 2곳을 실은 채 검수 0건이었다. v20 은 그 판을 **초안 단계에서 중단**시켰고(원고 누락·구조
-중단), 독자층을 채운 뒤에야 초안이 나왔다.
-
-#### 레터 검산 조문 (v19 ⑤~⑨-3 — 숫자와 정직성의 조문. v20 이 그대로 보존한다)
-
-**⑤ 표를 낸 뒤 반드시 도는 검산 아홉.** 한화오션 회차의 감수가 우선순위 1급 오류 일곱을
-표에서만 찾아냈다. **표는 문장보다 조용히 틀린다** — 아래는 그 일곱이 남긴 검산이다.
-
-1. **표에 산식을 적었으면 그 산식으로 표의 값이 재현되는지 돌려 본다.** 실측: 유사기업 표의
-   「현금비중」 열에 다른 회차가 만든 파일의 **영업이익률**이 실렸다. 키 이름(`성숙동종`)만 보고
-   가져온 탓이고, 문서 안에서는 안 잡힌다 — 다른 표의 「건조 3사 영업이익률」과 같은 숫자라
-   **오히려 서로 맞아 보인다.** 잡아 준 것은 각주의 산식으로 재계산해 본 것뿐이다.
-   이름 붙은 데이터는 키 이름이 아니라 **값의 자릿수와 분포**로 정체를 확인한다
-2. **옛 중간산출물을 재사용할 때 그 값이 어떤 가정 위에서 계산됐는지 먼저 본다.** 실측: 유사기업
-   파일의 βU 는 1차 회차의 한계세율 20.9% 로 벗긴 값인데 이번 회차는 26.4% 였다. 세율·할인율처럼
-   **회차 중간에 바뀌는 것**이 특히 위험하다
-3. **캡션이 계산을 다 말하게 한다.** 「예측기간 기간가중평균」이라고만 적었는데 엔진은 그 평균을
-   영구기간 중간시점까지 **환산**하고 있었다(16.298조 → 17.449조, 배수 1.0706). **가장 무거운
-   단일 입력값이 보고서만 읽고 재현되지 않으면 그 표는 미달이다** — 환산 전 값과 배수를 행으로 편다
-4. **배분율 가정은 실적에 소급하지 않는다.** 실측: 최근 반기의 기능별 배분율(제조 82.44%)을
-   실적 네 기간에 소급해 2023년 판관 인건비를 두 배로 만들었고, **같은 문서의 판관비 표는 공시액을
-   싣고 있어 두 표가 서로 어긋났다.** 실적 열은 공시가 준 배분, 가정은 추정 열에만
-5. **한 문서에서 같은 열 머리가 표마다 다른 것을 뜻하면 안 된다.** 추정 시트에 실적 열이 없는 표는
-   「2026E」가 **하반기 반년치**가 된다 — 열 머리를 「2026.2H E」로 따로 적는다
-6. **방법론의 축으로 내세운 항등식은 추정 구간에서도 닫힌다.** 실측: 수주잔고 표의 기납품액 행에
-   연결 총매출을 적어 「기말 = 기초 + 신규 − 기납품」이 8.6조 어긋났다. **잔고에서 나오는 매출과
-   잔고 밖 매출을 갈라 함께 편다.** 그리고 잔고 경로와 매출 시트가 갈리면 **그 차이도 행으로 낸다** —
-   두 수가 갈리는 것을 숨기면 독자가 어느 쪽을 믿을지 알 수 없다
-7. **표를 낸 뒤 비율 행이 0 이나 100배로 찍히지 않았는지 눈으로 훑는다.** 실측: 금액을 조 단위로
-   나누는 함수가 비율 행에도 걸려 유효세율이 전 구간 0.00% 로 나갔다. 본문은 옳게 적고 있어
-   **본문과 표가 서로 다른 말을 했다**
-8. **「모델이 그 항목을 직접 구동하지 않는다」가 표를 비워 둘 이유는 못 된다.** 회전일수를 0 으로 둔
-   수주업이라 매출채권·재고·매입채무의 추정 잔액을 비웠는데, 요구는 **항목별로 과거~추정이 이어질
-   것**이었다. 회전기간을 유지 가정으로 두고 참고 잔액을 낸 뒤 잔여를 흡수하는 순액 행으로 합을
-   맞춘다. **사실을 밝히는 것은 성실하지만, 인정이 요구를 대체하지 않는다**
-9. **표 번호는 등장 순서를 따른다.** 만든 순서로 번호를 박으면 본문 등장 순서가 3 → 19 → 8 → 1 이 된다.
-   조립이 끝난 뒤 캡션 등장 순서로 다시 매기고 본문 참조도 함께 옮긴다
-
-**⑥ 감수는 한 바퀴로 안 끝난다.** 한화오션 회차에서 **1차 지적을 고치는 과정에 새 오류 열 가지가
-들어갔고**, 2차 감수가 그것을 잡았다. **고치다가 새로 만든 것은 아무도 다시 안 본다.**
-지적을 반영한 뒤에는 반드시 다시 감수를 걸고, 두 번째 지시문은 「해소 여부 확인」과
-**「새로 들어간 오류 탐색」을 함께** 요구한다 — 해소 확인만 시키면 새 오류를 못 본다.
-2차가 잡은 것 중 되풀이되는 넷:
-
-- **자기 표가 반증하는 문장을 쓰지 않는다.** 「배부 기준 차이는 최대 1.6%p」라고 적었는데 같은 절의
-  표에 3.54%p 와 9.59%p 가 이미 실려 있었다. 최근 한 칸만 보고 쓴 값이다. **「최대」·「최소」·
-  「~안쪽」을 쓰는 문장은 표의 모든 칸을 훑고 쓴다**
-- **한 열 안에서 기간 기준이 섞이면 롤포워드가 안 닫힌다.** 잔액 행과 흐름 행을 한 표에 담을 때
-  **기초는 「직전 열의 기말」로 정의하고 그 열의 흐름 행도 같은 기간으로 맞춘다.** 다른 열이 다
-  닫히면 어긋난 한 열은 오히려 안 보인다
-- **라벨이 값의 범위를 정확히 말해야 한다.** 「유형자산」이라 적고 유형+사용권을 담으면, 차감은
-  사용권상각을 포함하는데 가산은 유형 취득뿐이라 신규 리스 유입이 사라진다
-- **항등식으로 역산한 값으로 그 항등식의 성립을 자랑하면 순환 논증이다.** 검증된 것과 정의인 것을
-  문장에서 갈라 적는다
-
-**⑦ 원천과 컷 기준은 레터가 직접 읽는다.** 3차 감수가 잡은 둘은 계산이 아니라 **근거의 출처**였다.
-
-- **표에 쓴 관측의 기간이 원천 문단이 밝힌 범위를 넘으면, 넘는 부분의 원천을 따로 적는다.**
-  실측: 사이클 정규화 표가 열한 해(2015~2025)에 기대는데 원천 문단은 네 해치만 적고 있었다.
-  **종착 마진이 그 표 하나에 걸린 자리**였다 — 넘는 부분을 다시 받아 대조하고 원천을 넓혔다
-- **탈락 사유를 사후적으로 지어내지 않는다.** 유사기업 제외 사유를 「소재 회사라 사이클 노출이
-  간접적」·「결정계수가 낮다」로 적었는데, **채택한 표본에 결정계수가 더 낮은 회사와 사업 설명이
-  같은 회사가 있었다.** 실제 컷은 시가총액 밴드 하나였다. **컷 기준 선언 파일이 있으면 레터가
-  그것을 읽어 그대로 쓴다** — 밴드를 넓혔으면 넓힌 사다리와 멈춘 단까지 적는다
-- **모형이 세우지 않은 것이 표에서 0 으로 보이면 각주를 단다.** 0 은 「없다」가 아니라
-  「안 세웠다」일 수 있다(실측: 신규 리스 계약을 안 세워 롤포워드의 기타증감이 추정 내내 0)
-- **HTML 로 내는 문서에 마크다운 강조를 쓰지 않는다.** 고칠 때 쓰는 표기가 산출 형식과 맞는지 본다
-
-**⑧ 브리지의 모든 줄을 표에 싣고 항목 합 = 주주가치를 눈으로 검산한다.** 4차 감수가 잡은 것은
-**값을 5.0% 바꾸는 오류**였고, 세 바퀴를 돌고도 남아 있었다 — **브리지 표가 그 항목을 아예 안 실어서
-합이 맞아 보였기 때문**이다. 표의 항등식은 전부 닫혔고 엔진↔워크북 대조도 0곳이었다.
-
-- **자산 쪽에 「A + B 합산」으로 담은 계정이 있으면 부채 쪽에도 같은 짝이 있는지 반드시 본다.**
-  실측: 파생상품·확정계약·금융보증의 **자산**을 비영업자산으로 가산하면서 **짝인 부채는 「명시적
-  제외」**로 두었다. 원천 조립이 자산과 부채를 각각 다른 소비처로 보내는 순간 짝이 끊긴다
-- **유동분이 순운전자본에 있으면 비유동분이 어디에 있는지 확인한다.** 장기매입채무와 비유동
-  충당부채가 어느 자리에도 없었다
-- **엔진을 고치기 전에 스키마가 이미 마련해 둔 조정 줄을 찾는다.** NOA 블록의 부채성 차감 줄은
-  특정 원천 행만 담도록 배선돼 있으므로 다른 항목을 욱여넣으면 라벨이 거짓이 된다.
-  **시점가정 218 「기타 브리지 조정」**이 그 자리다 — 엔진을 건드렸으면 회귀 기준선이 모든
-  회사에서 갈렸을 것이다
-- **실적 열을 손으로 채울 때 열마다 같은 계정 범위를 쓴다.** 한 해에만 장기·확정계약 계정을
-  얹으면 회전기간 추세가 거짓말을 한다(실측: 매출채권 개선 폭이 두 배로 과장됐다)
-
-**그리고 하나 더 — 큰 결정을 떠받치는 문장일수록 논거의 순서를 다시 본다.** 실측: 「자기자본비용이
-세전 타인자본비용을 0.33%p 밖에 웃돌지 않는 자본구조는 재무론적으로 성립하지 않는다」로 국내
-유사기업 표본 전체를 폐기하고 WACC 를 1.2%p 올려 주당가치를 21% 낮췄다. 세전 K<sub>d</sub> 는
-약정수익률이고 K<sub>e</sub> 는 기대수익률이라 직접 비교 대상이 아니며, 부도확률을 반영하면 역전이
-이론적으로 배제되지 않는다. **더 튼튼한 논거(결정계수 0.035~0.094)가 옆에 있었는데 약한 논거를
-주논거로 세웠다.** 이 절이 이미 「전문가체가 모르는 것을 아는 척할 허가는 아니다」라고 적어 둔
-자리인데 실제로 그 함정에 빠졌다.
-
-**⑨ 검수 통과는 배포 조건이 아니라 최소 조건이다.** (SK하이닉스 회차 2026-09-10)
-「문체 검수 0건 · 적혀 있지 않다 0건」을 보고 다 됐다고 판단했는데 사람이 읽자 결함이 열둘 나왔다.
-**그 두 검사는 말투와 빈칸을 본다 — 숫자도, 표의 산수도, 판정의 조작도 안 본다.** 배포 전에 사람이 도는 아홉.
-
-1. **판정 기준이 항등식이면 그 판정은 늘 통과한다.** 실측: 안정성장 ④ 가 「영구 ROIC ÷ 영구기간 WACC」
-   였는데 219행을 비우면 엔진이 그 둘을 같게 두므로 **언제나 1.00배**였고 「OK」로 인쇄됐다.
-   마지막 예측 해의 ROIC ÷ 그 해 WACC 로 고치자 **4.70배(문턱 0.7~1.5 밖)**가 나왔다.
-   **판정 칸을 볼 때는 그 값이 무엇에서 나왔는지를 함께 본다** — 늘 통과하는 기준은 기준이 아니다
-2. **절이 통째로 없는 것은 어떤 검사도 못 잡는다.** 실측: 법인세 절이 아예 없어 FCFF 의 `(1−t)`를
-   설명하는 자리가 없었고, **연도별 FCFF 표가 한 번도 인쇄되지 않아** 영업가치가 어디서 왔는지
-   되짚을 길이 없었다. **레터의 수익 방정식에 나오는 항은 저마다 자기 표를 갖는다**
-3. **원고를 가정 JSON 에 써 놓고 그 키를 읽는 코드가 없으면 아무 데도 안 나온다.** 실측:
-   `독자근거["종착계단"]`·`독자근거["역산"]` 이 그랬다. **JSON 에 넣은 뒤 레터에서 찾아본다**
-4. **건수를 세는 문장은 그 표를 세어 본다.** 실측: 「미해결 6, critical 1」이 **부분해결 2를 미해결에
-   섞고** critical 은 미해결분만 세어 장부의 2건 중 1건을 감췄다. 표를 세면 미해결은 4다.
-   상태가 셋 이상이면 뭉치지 말고 상태별로 편다
-5. **인용 블록은 문체 검수가 건너뛴다.** 실측: 자체검사의 「…갑니다」가 그대로 실려 한 문서에 두 목소리가
-   섰다. **저자가 쓴 인용은 말투를 옮기고(`레터.평서()`), 공시·IR 원문 인용은 그대로 둔다** — 남의 말이다
-6. **「전문」이라 이름 붙인 부록을 자르지 않는다.** 실측: 부록 H(자료 간 불일치 목록 — 종전 이름 「모순 장부 전문」)가 셀을 120~200자로 잘라
-   문장이 한복판에서 끊겼고, **닫는 `**` 가 함께 잘려 HTML 에 별표가 샜다.** 상한을 없애고,
-   HTML 변환기에는 짝 잃은 강조 기호를 지우는 그물을 둔다. **금액 칸에 지수 표기(`8.617e+07`)를 내지 않는다**
-7. **같은 이름이 두 값을 가리키면 이름을 가른다.** 실측: 2절 「CAPEX」는 유형 취득만, 8절 「CAPEX」는
-   유형+무형이었다. 5절 「Tax rate 27.5%」는 한계세율인데 9절 유효세율은 22.7%였다.
-   **유형·무형·합계 셋으로, 한계세율·유효세율 둘로 편다** — 독자는 두 표를 나란히 놓고 읽는다
-8. **레터가 스스로 제기한 물음은 레터가 답한다.** 실측: 「선언한 driver 밖에서 갈리는 칸이 3곳 있다」가
-   두 시나리오에 그대로 남았다. 시나리오 규칙의 「축과 딸린 것」이 이미 그 답인데 산문에만 있었다 —
-   `시나리오이야기.딸린행` 으로 구조화해 갈라 적는다. 같은 자리에서
-   **마지막 예측 해 마진이 관측 최고 위이면 레터가 먼저 그것을 말하고 종착에서 내린 계단을 적는다**
-9. **부록 순서는 코드가 쓰인 차례가 아니라 글자 순이다.** 실측: A B C D E H G F 로 나갔다.
-   본문 조립은 그대로 두고 **부록 블록만 마지막에 다시 세운다**
-
-**⑨-1 근원 대책 — 조문을 코드로 옮겼다.** (SK하이닉스 회차 2026-09-10 2차)
-같은 종류의 사고가 되풀이되는 이유는 조문이 사람의 기억에만 있기 때문이다. 위 아홉 중 셋을 도구로 옮겼다.
-
-- **표닫기 게이트** (`레터1부.py`) — 6절 스트림 합 · 7절 원가/판관 스택 · 12절 브리지를 **표를 찍은 직후
-  같은 배열로 검산하고, 어긋나면 레터 생성을 그 자리에서 죽인다.** 첫 가동에서 실제로 물었다 —
-  판관 인건비 한 줄(마지막 해 11.27조, OPM 의 5.1%p)이 인쇄 목록에 없던 것을 붙잡았다.
-  실적 열처럼 스택이 통째로 비는 열은 검사하지 않는다(표도 「—」를 찍고 캡션이 그 사실을 말한다)
-- **행이름 ↔ 스캐폴드 라벨 대조** (`좌표점검.py 행이름대조`) — 좌표가 맞아도 **이름이 반대면 사람이
-  거꾸로 채운다.** 실측: 스캐폴드 12번은 138=연구개발·142=판매관리인데 `레터.행이름` 이 반대로 적혀
-  있었고, 저자가 그 사전을 믿고 JSON 을 거꾸로 채웠다 — 두 몫이 다 판관비 합계로 가서 영업이익도
-  대조도 안 틀렸고, **항목 라벨만 조용히 틀렸다.** 의미어군(제조·연구개발·판관·유형·무형)이 양쪽에서
-  갈리면 좌표점검이 운다. **규칙 문서도 같은 자로 본다(2026-10-17 S4-07)** — 이 문서 「매출원가·판관비 규칙」 절에 배분 번호의 뜻이 뒤바뀐 줄(138 을 판관으로, 142 를 개발로)이 남아 있었다(스캐폴드는
-  138 = 연구개발 · 142 = 판매관리). 좌표점검 `규칙문서배분대조` 가 키트 문서(.md)의 「배분 번호 + 의미어」를 스캐폴드 12번 라벨과 견준다
-- **안 읽힌 원고 검출** (v20 판 `레터.py main` 의 장치) — `독자근거` 에 키를 넣었는데 그 키를 읽는 레터 코드가 없으면
-  원고가 어디에도 안 실린다(실측: 종착계단·역산 증발). 그때는 `독자글()` 이 읽힌 키를 기록하고, 조립이 끝나면
-  **안 읽힌 글자 이름 키**를 경고로 올렸다. 첫 가동에서 매출 스트림 이름으로 적은 키를 잡았다.
-  v13 레터 코드에는 이 검출이 없다(2026-10-16 grep) — 그래서 위 §1 「`독자근거` 의 키는 지금 레터 코드가 읽는 것만 쓴다」를 지킨다
-
-**⑨-2 감수는 얼린 판에 건다.** 실측: 2차 감수가 도는 동안 저자가 레터를 다시 생성해 998행 판과
-1009행 판이 섞였다 — **어느 판을 감수한 것인지가 기록에 안 남는다.** 감수를 걸기 전에 산출물의
-바이트 수·해시를 회차 기록에 적고, 감수가 돌아올 때까지 그 파일을 다시 생성하지 않는다.
-감수 지시문에는 그 해시를 함께 준다.
-
-**⑨-3 가정의 출처 문장은 원천으로 되짚는다.** 실측: 「설비투자는 회사가 밝힌 계획에서 출발한다
-[회사주장]」 이 레터에 나갔는데, 회사가 말한 것은 **2026년 한 해**뿐이었고 2027년 이후 다섯 해
-(합 244조)는 평가자의 판단이었다 — 내부 근거 칸에는 [판단]이라 적혀 있었는데 **독자가 읽는 문장에서만
-남의 말로 둔갑했다.** 가이던스가 덮는 범위(어느 해, 어느 항목)를 문장에 적고, 범위 밖은 무엇으로
-되짚었는지(이 회차: 물량 증가율 × 실측 자본집약도)와 그 되짚기가 실측 범위 안인지를 표로 낸다.
-그리고 **CapEx 당 매출 · CapEx ÷ 영업현금 · 매출 ÷ 능력**을 실적과 예측 나란히 한 표로 편다 —
-비율 하나가 과거의 두 배면 그 표가 먼저 말하게 된다.
-
-**곁들여, 문장 조립이 조각을 이어 붙이면 어미가 깨진다.** 실측: 「~가 4.9%p 오르고.」(연결어미에 마침표) ·
-「~ 오르다」(사전꼴) · 「순효과는 13.6%p 훼손다」. **조각에 어미를 붙이지 말고 문장을 통째로 세운다.**
-
-#### 레터가 스스로 어긴 것들 (CJ프레시웨이 회차에서 드러난 다섯)
-
-레터는 **읽히려고 쓴 글**이라, 잘 읽히는 문장이 틀린 사실을 실어 나르면 그 오류가
-검사보다 멀리 간다. 아래는 전부 「문장은 매끄러운데 내용이 틀린」 종류다.
-
-- **「바뀌는 것은 여기까지」라고 적으려면 정말 여기까지여야 한다.** 종전엔 `driver` 로
-  선언한 칸만 훑고 그 문장을 무조건 붙였다. 실측: 148행 CapEx 를 비롯한 **세 칸이 더
-  갈렸는데** 레터는 안 갈린다고 적었고, **자체검사 ㉕ 는 그것을 이미 잡고 있었다.**
-  레터가 검사와 다른 말을 하면 그 레터는 못 믿을 글이 된다 — 선언 밖에서 갈리는 칸을
-  레터가 직접 세어 고백한다
-- **부록은 접는 자리가 아니다.** 종전엔 부록 E 가 14건까지만 싣고 「그 밖에 N건」으로
-  접었다. 실측: 접힌 3건에 **㉗ 손익 이음매**가 들어 있었다 — 첫 예측 열이 실적과
-  0.80%p 벌어진 것을 짚은 검사이고, 그 낙차가 마지막 해까지 실려 종착 마진에 앉는
-  자리였다. **레터만 받은 독자는 그 검사가 울었다는 사실 자체를 모른다.** 오류를 위로
-  올려 정렬하되 **전부 싣는다**
-- **부호는 「빼려는 뜻」이 아니라 「실제로 어느 쪽으로 갔나」를 적는다.** 실측: 비지배지분이
-  음수라 주주가치를 **+499억 늘렸는데** 브리지 표가 「(−) 비지배지분 500억 원」으로 찍었다
-  — 999억, 주당 8,400원어치를 거꾸로 읽게 만든 표기다
-- **1부 표에 워크북 원값을 찍지 않는다.** 실측: 손익표가 「3,224,779,013,000」으로 나갔다
-  (`표줄()` 이 `메타` 를 받아 놓고 안 썼다). 자릿수를 세게 만드는 순간 표는 안 읽힌다 —
-  1부는 `금액글()`, 원값은 부록 A·D 와 워크북에 남는다
-- **열 길이가 섞이면 그 말을 해 준다.** 매출 절은 연환산해 나란히 놓는데 손익·재투자 절은
-  원값이라 **반기 열 옆에 연간 열이 선다.** 실측: 반기 1.79조 옆의 연간 3.66조가
-  「한 해 만에 두 배」로 읽혔다. 값은 그대로 두고 한 줄로 알린다
-
-#### 한국어를 틀리지 않는다
-
-문장이 틀리면 숫자도 안 믿긴다. `조사()` 를 거치지 않고 조사를 박아 넣은 자리가
-회차마다 새로 생긴다 — **금액·주당 표현 뒤에는 반드시 `조사()` 를 붙인다.**
-
-- 「21,900원**였습니다**」·「2.95조 원**가** 됩니다」·「4.18조 원**로**」가 실제로 나갔다
-- **ㄹ 받침은 「으로」에서만 예외다** — 「서울로」·「연필로」이지 「서울으로」가 아니다.
-  다른 조사쌍은 예외가 없다(「서울을」·「연필은」). 실측: 「영구성장률**으로도**」
-- **「퍼센트」는 받침이 없다**(「트」는 ㅌ+ㅡ 라 종성이 빈다) — 「5.0%**으로**」가 나갔었다
-- **천단위 구분자를 죽이지 않는다.** `"%,.0f"` 는 파이썬 printf 에 없는 서식이라
-  `.replace("%,", "%")` 로 쉼표를 지운 코드가 있었고 **「8413억 원」**이 나갔다
-- **같은 어미를 잇달아 쓰지 않는다.** 한 절에서 「셈입니다」가 넷, 「자리입니다」가 셋
-  나오면 읽는 사람은 문장을 세기 시작한다
-- **개수를 문장에 박아 두지 않는다.** 실측: 역산 축 셋 중 둘만 실렸는데 「**셋** 중 어느
-  것이」로 이어졌다. 세어서 말한다
-- **말의 세기를 값에 맞춘다.** 영구가치 비중 88% 자리에 「절반을 넘으니」가 붙어 있었다
-- **업종을 짐작해서 말하지 않는다.** 「공장에 크게 기대는 사업이 아니라는 뜻입니다」가
-  유통·급식 회사 레터에 나갔다. 재는 것은 **매출 한 단위를 지키는 데 드는 돈** 하나다
-- **흔든 폭은 `%p`, 흔들린 값은 `%`.** 민감도 세 축은 비율 가정에 절대치를 더해 흔든다
-  — 「1.0% 움직여도」로 적으면 상대변화로 읽혀 **지렛대가 40배 커 보인다**
-- **같은 검사가 여러 번 울면 이름을 여러 번 적지 않는다.** 시나리오마다 도는 검사는 셋이
-  각각 울어 「㉑ 운전자본(확인 요청)」이 **한 줄에 세 번 연달아** 찍혔다 — 건수로 묶는다
-- **좌표를 사람말로 풀 때 괄호를 겹치지 않는다.** 검사가 「88행(기타 제조)」이라 적은 것을
-  「기타 제조경비율(88행)(기타 제조)」로 만들었다 — 이미 이름이 붙었으면 그대로 둔다
-- **경어체를 평서체로 옮기는 규칙은 품사를 봐야 한다.** (v27 — 레터가 합쇼체가 되어 이 옮김은 쓰지 않는다. 지금은 반대 방향,
-  지난 회차 원고의 평서체 → 합쇼체를 `어투.합쇼` 가 한다.) 자체검사는 저자에게 「…습니다」로
-  말하고 레터는 「…다」로 썼다. 그 사이를 기계로 옮기면 **동사와 형용사가 갈린다.**
-  · 자음 어간 **동사**는 「는다」다 — 「쌓습니다」는 **「쌓다」가 아니라 「쌓는다」**
-  · 지정사 「아니다」는 ㅂ니다 규칙(ㅂ→ㄴ)에 걸린다 — **「아닌다」가 나갔다**
-  · ㅡ-형용사도 같다 — 「나쁩니다」는 「나쁜다」가 아니라 「나쁘다」
-  **예외표는 실측으로만 늘린다.** 새 회차에서 「~습니다」 낱말을 전부 긁어 돌려 보고,
-  결과가 이상한 것만 표에 올린다(`레터.py` `_평서예외`)
-- **「입니다」는 앞 음절에 받침이 없으면 줄인다.** 한 레터 안에 「하나이다」와 「숫자다」가
-  같이 섰다 — 받침이 있으면 「것이다」, 없으면 「하나다」
-- **드문 종결 어절을 세어 본다.** 변환 사고는 한 번만 나타난다. 레터의 종결 어절을 세어
-  **1회짜리를 눈으로 훑는 것**이 가장 싸게 잡는 방법이다(180종 중 144종이 1~2회였고,
-  그 안에 「아닌다」·「쌓다」가 있었다)
+**결과물은 워크북이다.** ADDER 는 레터를 내지 않는다. 독자가 받는 것은 `짓기/<표기>_DCF.xlsx`(한국어판)와 `짓기/<표기>_DCF.en.xlsx`(영어판) 둘뿐이다.
+워크북 맨 앞 「0. 요약」 시트가 숫자만으로는 알 수 없는 것을 줄글로 싣는다. 판단의 까닭, 가격이 전제하는 세계, 틀리는 길과 볼 신호, 한계다.
+독자는 재무제표를 읽을 줄 아는 개인 투자자다. 유료 자료를 가진 독자를 전제하지 않는다.
+
+**기본 사슬은 워크북 길이고 납품관문에서 끝난다.** `python 스크립트/회차실행.py` 가 아래 차례로 돈다(차례의 정본은 `회차실행.단계표`).
+
+    엔진 · 짓기 · 신호앞 · 거친바퀴 · 결합 · 신호 · 기법재료 · 기법검토 · 모순앞 · 자체검사 · 요약글 · 붓기 · 마감 · 대조 · 모순장부 · 넘긴몫 ·
+    (둘째 돌기) 요약글 · 붓기 · 마감 · 대조 · 요약검사 · 납품관문
+
+- 신호 도구는 둘로 나눠 돈다. 「신호앞」 의 산출(변화점, 국면, 수축, 진실발견, 이례표시 등)은 거친 바퀴, 자체검사, 모순 장부가 읽는다. 뒤와 끝 단계는 거친 바퀴와 결합 뒤 「신호」 에서 돈다
+- 「기법재료」 뒤에 본선이 S 갈래(`.claude/갈래/S_기법검토.md`)를 던지고 사슬을 다시 돌린다. 「기법검토」 가 갈래의 판정을 재료와 맞댄다. 자체검사 72 와 0번 「한계」 가 그 판정을 읽는다
+- 재료가 먼저 선다. 14번 결합 구획과 17번이 읽는 결합민감도 · 변수카드 · 동인지도, 0번 「한계」 가 읽는 자체검사는 붓기 앞에 짓는다
+- 둘째 돌기가 있다. 0번 「한계」 는 넘긴 몫 장부를 읽고 넘긴 몫 장부는 마감 기록을 읽는다. 요약 글이 첫 번과 같으면 「같은 입력」 으로 건너뛴다
+- 날짜 둘 회차는 `--단계 주가,지수` 를 신호 앞에 돈다(갭해석의 재료. 주가는 `--종목` 이 있어야 받는다)
+- 납품관문이 통과해야 워크북을 내보낸다. 납품관문 뒤에 서는 단계는 없다
+
+**0번 요약의 구획과 짓는 쪽.** 구획은 일곱이고 줄 수는 상한이다. 비는 줄은 워크북마감이 접는다.
+
+| 구획 | 줄 상한 | 도구가 짓는 것(`요약글.py`) | 저자가 쓰는 것(W 갈래) |
+|---|---|---|---|
+| 결론 | 6 | 값(세 시나리오 주당가치), 가격(종가의 자리, 역산값과 그 값의 근거 범위 판정), 가격의 전제(종가에 맞춘 경우의 매출 금액, 반대 논거를 받아들인 주당가치), 갈림(값을 움직이는 가정과 폭), 근거의 기간 문장 | `Narrative.한줄` · `가격`(「가격의 전제」 줄) · `반대논거` · `틀림.길` · `다음점검` · `3P.시나리오.기준.근거` |
+| 회사와 쟁점 | 4 | 없음 | `Narrative.정체성` · `구성` · `우위` · `그러나` · `질문` |
+| 시나리오 | 3 | 주당가치와 종가 대비(시트 수식) | `서술.이름.<시>` · `시나리오이야기.<시>.한줄` · `Narrative.값으로` |
+| 추정 블록 | 10 | 블록 머리와 시트 번호 | `Narrative.절결론.<블록>` |
+| 볼 신호 | 5 | 덧문장 | `신호[].신호` · `기준일값` · `문턱` |
+| 한계와 열린 질문 | 8 | 자체검사 · 넘긴 몫 · 모순 장부 · 기법 검토 · 정합 경로의 건수와 목록, 조사 공백 | `관측.조사공백[]` |
+| 고지 | 2 | 고지 문장 | `메타.이해관계` |
+
+- 도구가 짓는 문장의 틀은 `templates/<언어>/요약글.json` 에 있다. 저자는 도구가 짓는 문장을 다시 쓰지 않는다
+- 저자 글은 갈래 `.claude/갈래/W_요약원고.md` 가 가정 파일의 글 블록에만 쓴다. 값 칸(`가정` · `시점가정` · `WACC` · `원천` · `구조` · `스위치`)은 건드리지 않는다
+- 키의 뜻과 꼴은 `가정_스키마.md` 「요약 글이 읽는 키」 절이 정본이다
+- 재료가 없는 줄은 지어내지 않고 비운다. 도구가 「빠짐」 으로 무엇이 없어 뺐는지 알린다
+
+**글 속 숫자는 자리표시로만 적는다.** 엔진에 있는 숫자(주당가치, 매출, 이익률, 증가율, 할인율)는 `{키|꼴}` 로 적고 도구가 엔진 값으로 편다.
+
+- 쓸 수 있는 키는 `python 스크립트/요약글.py 가정.json --자리표시` 가 지금 값과 함께 보여 준다
+- 연도, 날짜, 분기, 기간 ID(FY2027E)는 그대로 적는다. 그 밖의 맨 숫자는 관문이 경보로 잡는다
+- 신호의 `기준일값` 과 `문턱` 은 저자가 관측하고 정한 값이라 숫자를 직접 적는다. 출처에서 확인한 값만 적는다
+- 워크북에 없는 숫자와 출처를 확인하지 못한 사실은 쓰지 않는다
+
+**유불리를 단정하지 않는다.** 요약은 매수와 매도를 말하지 않는다. 수치와 조건을 적고 판단은 독자에게 남긴다.
+
+- 쓰지 않는 말: 싸다, 비싸다, 저평가, 고평가, 매력적, 사야 한다, 팔아야 한다
+- 과장 부사와 평가 형용도 쓰지 않는다: 매우, 극히, 훨씬, 확실히, 반드시, 압도적
+- em-dash, 화살표, 이모지를 쓰지 않는다
+- 금지 낱말과 금지 문자의 목록은 `스크립트/요약글설정.json` 이 정본이다. 도구의 문장 틀과 저자 글을 같은 목록으로 찾는다
+
+**한국어를 틀리지 않는다.** 문장이 틀리면 숫자도 믿기지 않는다.
+
+- 어투는 합쇼체(「~입니다」)다. 한 구획 안에서 같은 어미를 잇달아 쓰지 않는다
+- 조사는 앞말의 받침에 맞춘다. 금액과 주당 표현 뒤가 자주 틀린다(「21,900원였습니다」 가 실제로 나갔다)
+- ㄹ 받침은 「으로」 에서만 예외다(「영구성장률로」). 「퍼센트」 는 받침이 없다(「5.0%로」)
+- 흔든 폭은 `%p`, 흔들린 값은 `%` 로 적는다. 비율 가정에 절대치를 더해 흔든 것을 「1.0% 움직여도」 로 적으면 상대 변화로 읽힌다
+- 개수를 문장에 박아 두지 않는다. 세어서 말한다
+- 말의 세기를 값에 맞춘다. 영구가치 비중이 88% 인 자리에 「절반을 넘으니」 를 쓰지 않는다
+- 업종을 짐작해서 말하지 않는다. 공시에서 확인한 사업만 말한다
+- 같은 검사가 여러 번 울면 이름을 되풀이하지 않고 건수로 묶는다
+- 개념 이름은 시장과 회계의 용어로 적는다. 지형이나 사물의 비유로 짓지 않는다(`스크립트/용어표.json`)
+- 내부 기호(딱지, 갈래 이름, 가정 번호, 기법 이름)를 글에 쓰지 않는다. 그 기법이 본 사실을 쓴다
+
+**가정을 고치면 요약글부터 다시 돈다.** 납품관문은 요약 글의 가정 해시와 마감 기록의 가정 해시를 지금 가정과 맞댄다. 글 블록만 고쳐도 옛 판으로 본다.
+
+    python 스크립트/회차실행.py 돌기 --가정 가정.json
+
+실행기는 입력이 같은 단계를 건너뛴다. 값을 고쳤으면 엔진부터, 글 블록만 고쳤으면 가정 전체를 읽는 단계(거친바퀴, 결합, 자체검사, 요약글, 붓기, 마감, 대조 등)가 다시 돈다.
+값이 바뀌면 자리표시는 도구가 다시 편다. 이야기가 새 값과 맞는지는 저자가 다시 읽는다.
+
+**영어판.** W 갈래가 가정 곁 `_raw/요약원고.en.json` 에 한국어 글과 같은 키로 영어 글을 쓴다. 가정 파일에 영어를 넣지 않는다.
+
+- 자리표시는 한국어 글과 글자 그대로 같게 둔다. 키를 번역하지 않고 숫자를 풀어 적지 않는다
+- 원고가 서면 `python 스크립트/회차실행.py 돌기 --가정 가정.json --언어 둘다` 로 두 판을 함께 짓는다. 원고가 없으면 영어 단계는 해당없음이다
+- 영어 원고가 없는 줄은 비운다. 한국어 글을 영어판에 섞어 싣지 않는다
+
+**관문은 막기만 한다.** 값과 글을 고치는 관문은 없다. 고칠 자리를 알리고 멈춘다.
+
+- 요약 글 관문(`요약글.py --검사`). 불통은 못 푼 자리표시, 칸 길이 넘김, 구획 줄 수 넘김, 영어판의 다른 줄과 다른 자리표시와 남은 한글과 없는 이름이다.
+  경보는 맨 숫자, 금지 낱말, 금지 문자, 긴 칸이다. Narrative 꼴이 틀리면 입력 오류(종료 코드 2)로 사슬이 붓기 앞에서 멈춘다
+- 납품관문(`납품관문.py`). 회차에 하나인 조건은 자체검사 오류 0 과 검토 의견 없는 경보 0, 승격 없는 critical 모순 0, 넘긴 몫 미결 0 이다.
+  지은 언어마다 보는 조건은 워크북 마감 판정, 지금 가정으로 지은 워크북, 엔진 대조 어긋남 0, 요약 글 관문, 붓기 보고다
+- 입력을 못 찾으면 통과가 아니라 「확인 못 함」 으로 미통과다. 산출은 `_raw/납품관문.json` 과 `_raw/납품관문.txt` 다
+- 경보를 없애려고 관문의 판단값을 고치지 않는다. 글을 고치거나 가정의 「검토의견」 에 답을 적는다
+
+**줄 상한과 글자 기준.** 값의 정본은 `스크립트/요약글설정.json` 과 `생성기/납품시트/S00.jsonl` 이다. 이 문서의 숫자는 옮겨 적은 것이다.
+
+- 요약 전체는 한국어 2,000~3,000자다. 그 가운데 저자 글은 1,500자 안팎이다
+- 구획별 줄 상한은 위 표와 같다(결론 6 · 회사와 쟁점 4 · 시나리오 3 · 추정 블록 10 · 볼 신호 5 · 한계와 열린 질문 8 · 고지 2)
+- 한 칸은 한국어 300자, 영어 600자가 기준이다. 기준을 넘으면 경보, 기준의 1.5배를 넘으면 불통이다
+- 한 문장은 한국어 120자, 영어 240자가 기준이다. 넘으면 알림이다
+- 줄을 더하거나 빼려면 `S00.jsonl` 의 자리 수와 `요약글설정.json` 의 「줄상한」 을 함께 고친다
+
+**옛 회차.** 앞 판이 낸 레터 산출(`레터_*.md` · `레터_*.html` · `레터_초안.장부.json` · `_raw/레터원고/` · `_raw/편집목록.json` · `모션/`)은 워크북 길이 읽지 않는다.
+이름에 「레터」 가 남은 입력 파일 넷(`레터부록.json` · `레터_가격성립.json` · `레터_주가.csv` · `레터_지수.csv`)은 남는 도구가 읽는다. 옛 회차와 맞추려고 이름을 바꾸지 않았다.
+`python 스크립트/회차실행.py 재실행` 이 옛 회차를 새 판으로 다시 돌 때의 차례를 알린다.
+
+### 값을 가르는 가정과 할인율 대안 사양 — 결합 민감도와 요약 「갈림」 줄의 잣대
+
+**잣대는 하나다.** 「그 가정 하나만 근거 범위의 양 끝으로 옮기고 다른 가정은 기준 그대로 둘 때 주당가치가 움직이는 폭 ÷ 기준 주당가치」 로 잰다.
+결합 민감도의 손잡이와 같은 잣대다(`시나리오귀속.지렛대셈` · 앞 단계 도구는 `시나리오귀속.지렛대독립`).
+
+- 근거 범위는 시나리오가 가른 가정이면 그 가정의 비관 값과 낙관 값이다. 저자가 근거로 정한 이야기의 양 끝이다
+- 민감도 표 Ⅲ 의 손잡이는 선언한 「범위」 가 있을 때만 근거 범위 후보다. 관행 폭(±1%p · ±0.5%p)만 있는 손잡이는 근거 범위 후보가 하나도 없을 때만 쓴다
+- 묶음을 차례로 얹는 폭포 걸음은 쓰지 않는다. 묶음 차례에 따라 값이 달라진다
+- 고르는 차례는 ① 저자 선언 `Narrative.틀림.가정` ② 근거 범위 후보 가운데 폭이 가장 큰 것 ③ 관행 폭 손잡이 가운데 폭이 가장 큰 것이다
+- 할인율 대안 사양과 영구기간 자본비용 판(`_raw/안정성장.json`)도 같은 잣대의 후보다. 선언보다 넓은 후보가 있을 때의 처리는 `정합설정.json` 「지렛대」 가 정한다
+- 「가장 크게 움직인다」 는 잰 사실일 때만 쓴다
+- 결합 민감도는 시나리오가 가른 묶음마다 손잡이를 세우고(비관 −1 ~ 낙관 +1 · `시나리오귀속.시나리오보간`), 지렛대가 손잡이에 없으면 더한다
+
+**할인율 대안 사양은 가정 파일에 둔다(2026-10-24 W12).** 대안 사양(유사기업 묶음, 베타 회귀 창, 상장시장 지수, 영구 βu 1 쪽 수렴, 사업 지역 가중 CRP,
+결손금 소진 전 한계세율처럼 이 문서가 「대안 사양으로 병기」 하라는 자리의 WACC)은 할인율의 근거 범위다. 가정 파일 최상위 `자본비용` 블록에 둔다
+(방법 · 채택 · 대안[{사양 · 예측기간WACC · 영구기간WACC · 근거}] · 교차확인).
+
+- 읽는 쪽(`결합민감도.할인율손잡이`)은 `자본비용옮기기.읽기` 한 함수로 가정, `레터부록.json`(옛 회차 호환) 차례로 읽는다. 둘 다 있는데 대안이 다르면 가정을 쓰고 알린다
+- **엔진은 이 블록을 읽지 않는다.** 채택 WACC 는 `WACC` 와 `스위치` 에서 낸다(값 불변). 값 해시의 글 블록이라 대안을 옮기거나 지어도 워크북 마감을 다시 돌리지 않는다
+- 옮김: `python 스크립트/자본비용옮기기.py 가정.json [--레터부록 레터부록.json]`. 덮지 않는다(가정에 다른 블록이 있으면 종료 코드 1). 줄끝과 들여쓰기를 지킨다
+- 짓기: `python 스크립트/자본비용옮기기.py 가정.json --짓기 대안.json`. 대안.json 은 `[{"사양", "근거", "덮어쓰기": {"예측기간.베타u": …, "영구기간.베타u": …}}]` 꼴이다.
+  덮어쓰기 열쇠는 가정 `WACC` 블록의 자리(「구간.칸」)이고 엔진이 그 입력으로 WACC 를 다시 셈해 적는다. 손으로 적지 않는다
+- 재료는 베타 회귀 3년 창(`베타회귀.py` 「대안」 줄), 상장시장 지수(`peer_조립` `대안_상장지수` · `베타회귀.py --지수 넓은`), 영구 βu 「1 쪽 수렴」,
+  사업 지역 가중 CRP, 결손금 소진 전 한계세율, 한 사이클 창 βL(C2 사슬 `--창년 10`), 업종 βU(`산업베타.py`)다. 값을 덮어쓰기에 옮기는 일은 C2 와 본선 몫이다
+- 블록이 끝내 없으면 결합민감도가 「WACC 근거 범위 없음」 을 알리고 결합 분포에 할인율을 넣지 않는다
+- `--검사` 는 블록 꼴(대안 목록 · 예측기간WACC 숫자 · 채택 객체)만 본다
 
 ### 영구가치 규칙
 
@@ -3294,19 +2276,19 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   말고는 그대로다(다모다란 렉쳐노트 1권 p.131 꼴). 이 스위치를 켜면 영구 RONIC(219)도 조정 투하자본(연구자산 포함)에 대해 정하고 근거에 그렇게 적는다 —
   NOPLAT 만 자본화 기준으로 올리고 RONIC 을 보고 기준에 두면 그 차가 위 한 자리의 값이 된다. 미국 회계로 연구개발비를 전액 비용 처리하는 회사(연구개발비 ÷
   매출 ≥ 5% — 설정)는 스위치를 켜지 않아도 `안정성장.연구개발` 이 마지막 실적 회계연도의 조정 영업이익 · 조정 투하자본 · 조정 ROIC 를 보고 기준과 나란히
-  재는 **측정 보조 표**를 레터 Terminal Value 절에 싣는다(자체검사 59 — 목록 · 값 불변 · 상각연수 = 시점가정 805, 없으면 설정 5년 · 연구개발비는 원천 536,
+  재는 **측정 보조 표**를 `_raw/안정성장.json` 에 싣는다(자체검사 59 — 목록 · 값 불변 · 상각연수 = 시점가정 805, 없으면 설정 5년 · 연구개발비는 원천 536,
   옛 해는 companyfacts). 영구 RONIC 을 무엇에 대해 쟀는지를 보이는 표다. 국내 K-IFRS 회사는 개발비를 이미 자산화하므로 대상이 아니다(다시 하면 이중)
 - **마지막 예측 해의 재투자와 영구 재투자가 갈리면 어느 쪽을 고칠지 판단대장에 적는다(1.1.5 — `안정성장.재투자방향` · 자체검사 55 · R-170).**
   마지막 예측 해의 재투자율((CAPEX − D&A + 순운전자본 증가) ÷ NOPLAT) · 매출 · NOPLAT 증가율과 그 둘이 함축하는 증분 ROIC(NOPLAT 증가율 ÷ 재투자율)를
-  영구 RONIC · g ÷ RONIC 과 나란히 표로 싣는다(레터 Terminal Value 절). 재투자율 차가 ±15%p 밖이거나 함축 증분 ROIC ÷ RONIC 이 0.5 ~ 2.0 밖이면(설정 —
+  영구 RONIC · g ÷ RONIC 과 나란히 싣는다(`_raw/안정성장.json`). 재투자율 차가 ±15%p 밖이거나 함축 증분 ROIC ÷ RONIC 이 0.5 ~ 2.0 밖이면(설정 —
   안정성장 ③ · ④ 와 같은 문턱) 셋 가운데 어느 쪽인지 판정 근거를 판단대장(`_기록/판단대장.md`)에 「재투자 방향」 이 든 줄로 적는다:
   마지막 해 재투자가 가벼우면 「예측기간 끝의 투자가 낮다」 · 「영구 RONIC 이 낮다」 · 「g 가 마지막 해 성장보다 높다」, 무거우면 그 반대 셋.
   도구는 지표가 가리키는 후보를 ● 로 적을 뿐 고르지 않고 **한쪽을 자동으로 고치지 않는다.** 마지막 해 NOPLAT 이 줄어드는 판(마진 정상화)은 해당 없음.
   RONIC 을 예측 끝의 증분 ROIC 로 영구히 두는 것은 초과수익이 오래 이어진다는 범위의 바깥 끝이다(다모다란 1권 p.209 · p.211) — 그렇게 두려면 해자의 근거를 적는다
 - **영구 RONIC 은 예측기간과 같은 투하자본 정의로 정한다(1.1.6 — `안정성장.RONIC정합` · 자체검사 60 · R-174).** 매출자본비율(Sales-to-Capital — 성장규칙
   매출자본비율이면 마지막 예측 열 859, 아니면 마지막 해 매출 증가 ÷ 재투자) × 영구기간 세후 영업이익률(NOPLAT ÷ 매출)이 함축하는 새 투자의 수익률과 RONIC 의
-  차가 ±25%p(설정 `스크립트/안정성장설정.json` 「RONIC정합」)를 넘거나, 기존 자본의 수익률(영구기간 NOPLAT ÷ 최종 예측 연도 말 투하자본 — Terminal Value 절과 같은
-  정의)이 RONIC 의 3배를 넘으면 예측기간과 영구기간이 서로 다른 자본 정의를 쓰는 셈이다 — 레터 Terminal Value 절에 정의 대조 표(매출자본비율 · 세후 영업이익률 ·
+  차가 ±25%p(설정 `스크립트/안정성장설정.json` 「RONIC정합」)를 넘거나, 기존 자본의 수익률(영구기간 NOPLAT ÷ 최종 예측 연도 말 투하자본 — 위 측정 보조 표와 같은
+  정의)이 RONIC 의 3배를 넘으면 예측기간과 영구기간이 서로 다른 자본 정의를 쓰는 셈이다 — `_raw/안정성장.json` 에 정의 대조 표(매출자본비율 · 세후 영업이익률 ·
   새 투자 수익률 · 기존 자본 수익률 · 채택 RONIC · 투하자본의 정의)가 서고, 판단대장(`_기록/판단대장.md`)에 「RONIC 기준」 이 든 줄(어느 투하자본 기준으로
   정했나)이 요건이다. 매출자본비율이 5 이상인 자산 경량 회사(성장 투자가 연구개발비 · 판매비로 이미 비용에서 빠져 회계상 투하자본이 작다)는 연구개발 자본화
   측정 표의 조정 ROIC 를 RONIC 의 기준으로 함께 싣는다. **RONIC 기본값(WACC 와 같음)을 바꾸지 않는다** — 어느 숫자를 기본으로 박는 규칙이 아니라
@@ -3320,7 +2302,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   한쪽은 금액으로, 다른 쪽은 자산 대비 비율로 적어 두면 둘이 어긋나도 아무 경고가 없다.
   **한쪽을 정하고 나머지는 그 칸을 참조하는 수식으로 둔다** — 정상유지투자 판(601 = 영구 상각)이 그 꼴이다. 추세 판(영구상각 = 추세)은 둘이 따로 서므로
   자체검사 ㉘ 가 영구기간 유지 CAPEX ÷ 상각이 0.9 아래면 경보한다(2026-10-17 S5-17 — 상각이 유지 투자보다 크면 이익이 영구히 깎인다).
-  8번 영구기간 열의 CAPEX 는 유지 투자뿐이다 — **영구 재투자는 2번 113(g ÷ ROIC)** 이고 레터 · 워크북이 영구 CAPEX 를 말할 때는 113 을 쓴다(S5-23)
+  8번 영구기간 열의 CAPEX 는 유지 투자뿐이다 — **영구 재투자는 2번 113(g ÷ ROIC)** 이고 워크북과 요약 글이 영구 CAPEX 를 말할 때는 113 을 쓴다(S5-23)
 - **영구성장률의 상한은 셋이다.** 명목 경제성장률, 평가에 쓴 무위험이자율, 예측기간 평균 성장률.
   **앞의 둘은 실제로 계산해 두 값이 맞아떨어지는지 확인한다**
 - **상한 안에서 고르고 근거를 적는다. 기준값을 물가상승률에 맞추지 않는다.**
@@ -3339,7 +2321,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   **g 의 기본 상한은 영구기간 무위험이자율이고, 기본값은 그 아래 근처폭(0.5%p)이다**(`갭해석.영구기본값`). 국내 회사는 설정의 국가 기본값(1.0% — 국내 공시된
   외부평가 다수의 값)을 쓴다: 원화 국고채에는 기간 프리미엄이 크고 성숙시장 ERP 의 끝 성장(달러 무위험이자율)과 원화 g 가 일대일 짝이 아니며, 영구 ROIC = 영구
   WACC 면 g 는 값 중립이다. **영구 ROIC > 영구 WACC 인 회사(g 가 값을 움직인다)는 「g = 무위험 근처」 판을 민감도 절의 표준 줄로 싣는다**(`엔진/민감도.g짝판`).
-  레터 할인율 절은 ERP 출처의 끝 성장과 이 평가의 g · 무위험이자율의 차를 한 문장으로 적는다
+  할인율 근거 칸에 ERP 출처의 끝 성장과 이 평가의 g · 무위험이자율의 차를 한 문장으로 적는다
 - **여기에 판단을 많이 쓰지 않는다. g 는 값을 거의 안 움직인다.**
   영구 재투자율이 `g ÷ ROIC` 로 묶여 있어 g 를 올리면 그 성장을 사는 재투자도 같이 는다.
   실측(가정_예시): 영구 ROIC 를 비워 영구 WACC(9.31%)로 채운 기본 설정에서
@@ -3348,7 +2330,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   같은 g 변화가 **30.61%** 를 움직인다. 아래 「성장은 그 자체로 가치를 만들지 않는다」가 그 뜻이다
 - **할인율에서 이미 반영한 위험을 영구성장률에서 또 깎지 않는다**
 - **영구가치는 기말 시점 값이므로 예측기간 전체 연수로 할인한다.**
-  예측기간 현금흐름의 기중 할인 연수를 그대로 쓰지 않는다(`스위치.영구가치할인시점 = 기말` — 기중이면 ④ 경보 · 레터에 다른 시점 ±x%)
+  예측기간 현금흐름의 기중 할인 연수를 그대로 쓰지 않는다(`스위치.영구가치할인시점 = 기말` — 기중이면 ④ 경보 · 엔진 요약에 다른 시점 ±x%)
 - **영구 NOPLAT 의 세율은 영구기간 칸이다**(S8-10) — 2번 44 = 3번 13 의 영구기간 칸(영구 WACC 와 같은 칸). 예측기간과 다르면 근거(3번 13)에
   까닭을 적는다(⑲-⑪ — 주세 · 해외 순효과 · 감면 끝)
 - **예측 끝에 남은 이월결손금은 영구에서 쓴다**(S8-08) — `구조.법인세.결손금처리 = 세율수렴_예측결손이월` 이면 최종 예측 연도 말 잔액(10번 36)을
@@ -3360,13 +2342,13 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   가깝고 부채비율이 업종 · 성숙 기업 평균에 가깝다(다모다란 렉쳐노트 1권 p.211). **기본 규칙은 「업종 성숙 평균」** — 영구기간 Unlevered Beta = 사전값과
   같은 업종 줄(βU 재료의 축소 블록 「업종」 · 산업대조 줄)의 현금보정 βU, 영구기간 D/E = 그 줄의 D/E, 영구 βL = βU × (1 + (1 − t) × D/E)(부채베타를
   적었으면 일반형). 대안 둘을 나란히 엔진으로 셈한다 — 「Levered Beta 1.0」(영구 D/E = 업종 D/E 에서 βL 이 1.0 이 되게 βU 를 푼다) · 「수렴 없음」
-  (영구 = 예측). 레터 할인율 절에 세 판의 βU · D/E · βL · 영구 WACC · 주당가치 표가 선다.
+  (영구 = 예측). `_raw/안정성장.json` 에 세 판의 βU · D/E · βL · 영구 WACC · 주당가치가 선다.
   **대칭이다** — 베타가 업종보다 낮은 회사는 영구 베타가 올라가 값이 내려간다. 값을 올리는 회사에만 수렴을 걸거나 「종가와 가까워지는가」 로 판을 고르지
   않는다(옳은 규칙은 양쪽으로 다 움직인다). **부채비율을 함께 수렴시킨다** — 베타만 1 에 맞추고 높은 D/E 를 그대로 두면 βU 가 그만큼 내려가 값이
   왜곡된다. 적는 길은 `python 스크립트/안정성장.py <가정> --쓰기 업종성숙`(구조.할인.영구WACC = 따로 · WACC.영구기간 의 베타u · DE · 현금비중 0 ·
   근거 10 · 14 머리 「[영구 수렴] …」 — 예측기간 근거는 「 / 예측기간 — 」 뒤에 남는다. `--쓰기 βL1` · `--쓰기 수렴없음` 도 같다). 연도별 WACC 는
   건드리지 않는다 — 예측기간은 예측기간 WACC 로 할인하고 영구가치만 영구기간 WACC 로 셈한다. Rf · MRP · 신용스프레드 · 한계세율은 영구기간 칸 그대로다
-  (D/E 를 바꾼 레버리지의 등급 Kd 를 보려면 근거 21 에 적는다). 업종 줄이 없으면 원고 `관측.업종성숙{βU, DE, 출처}`, 그것도 없으면 기본판은 「Levered
+  (D/E 를 바꾼 레버리지의 등급 Kd 를 보려면 근거 21 에 적는다). 업종 줄이 없으면 가정 `관측.업종성숙{βU, DE, 출처}`, 그것도 없으면 기본판은 「Levered
   Beta 1.0」(D/E 는 예측기간 값)이다. 채택이 기본 규칙과 다르고 기본 규칙 판의 주당가치가 2%(설정 `스크립트/안정성장설정.json`) 넘게 갈리면 자체검사 54 가
   경보한다 — 목표 자본구조 공시 · 업종 줄이 그 회사의 성숙 모습이 아닌 까닭을 검토의견.R-169 에 적는다
 - **안정 성장 단계의 자본구조 · 베타를 따로 둘 수 있다**(2026-10-17 S7-09 — 다모다란 안정 성장 점검).
@@ -3508,8 +2490,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   **단계와 시점에 곱하는 확률(임상 단계 · 허가 — 방법론 P5 의 셋째 조건)은 아직 이 도구 밖이다** — 지금은 회사 전체의 실패확률 한 값이다. 단계별은 구분마다 `단계` ·
   `성공확률표` 칸이 정해진 뒤의 일이다.
   **연결(2026-10-25 본선)** — 신호 실행기 「끝」 단계 397(도착점가드 뒤 · 변수카드 앞)이 재료 「가정:도착점.켜기」 로 돌린다. `신호파일.엔진값파일` 에 든다.
-  레터에 성공 판 · 실패 판 · 가중 값을 싣는 일(레터 SKILL 「DCF 적합성 고지」 뒤 문단 · `레터3분.py` 블록 — Y3 가드 조문 6절 제안)은 **다음 묶음**이다.
-  그때까지 `_raw/확률가중.json` 은 레터에 실리지 않는다
+  성공 판 · 실패 판 · 가중 값은 `_raw/확률가중.json` 에 남는다. 워크북에 싣는 일(Y3 가드 조문 6절 제안)은 **다음 묶음**이다
 - **음수가 나왔다고 다이얼을 더 돌려 양수를 만들지 않는다.**
   먼저 검사 ⑱(마진이 관측 밖인가) · ⑲(자본비용 서열) · ㉑(운전자본 이음매)을 본다.
   셋이 다 통과하는데도 음수면 **그것이 이 회사에 대한 답이다** — 순부채가 영업가치의
@@ -3522,15 +2503,15 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   평가기준일로 이월한다 — 66 = 161 × (1 + 자기자본비용)^τ + 사이 자본거래 현금(13번 131 증자 · 전환 · 행사 · 자기주식 처분 유입 − 132 자기주식 취득 −
   133 배당 지급), 152 = 67 + 151 + 사이 주식수 변동(13번 134 증가 − 135 감소), 68 = 66 ÷ 152. τ = (T − F) 일수 ÷ 365 · 자기자본비용은 3번 16 예측기간.
   **재무기준일 주주가치가 음수면 계수를 걸지 않고 자본거래 현금은 더한다**(66 = IF(161 < 0, 161, 161 × 164) + 165 — 증자로 들어온 현금은 주주 몫이 음수여도
-  들어온 돈이다. 「음수는 0 으로 읽는다」가 평가기준일 값에 선다). 자본거래는 거래일에서 평가기준일까지 이월하지 않는다(2차 근사 — 레터에 적는다).
+  들어온 돈이다. 「음수는 0 으로 읽는다」가 평가기준일 값에 선다). 자본거래는 거래일에서 평가기준일까지 이월하지 않는다(2차 근사).
   **이미 자기주식인 주식의 소각은 135 에 넣지 않는다**(유통주식수가 그대로다). **배당**은 지급일이 T 이하면 넣고, 지급일이 비면 배당기준일 ≤ T 로 가른다
   (배당락 — T 의 주가에 이미 반영됐다). 결정일 ≤ F 인 배당은 재무기준일 재무상태표의 미지급배당금으로 브리지에서 이미 뺐으니 133 에 다시 넣지 않는다.
   결정만 있고 T 까지 실행 결과가 없는 사건은 다리에 넣지 않고 「확인 불가」로 이름과 결정 금액을 적는다(0 으로 메우지 않는다).
   사건은 `관측.사이자본거래[]`(날짜 · 종류 · 현금 · 주식수 · 출처 접수번호)에 적고 13번에는 종류별 합을 기준일 열 한 칸에 적는다(자체검사 ⑳-⑥ 이 견준다).
-  **평가기준일 뒤의 주식수 변동은 계산에 넣지 않되 별도로 기록한다**(지금 규칙 그대로 — 경계가 T 다 · 레터 「평가기준일 후 사건」)
+  **평가기준일 뒤의 주식수 변동은 계산에 넣지 않되 별도로 기록한다**(지금 규칙 그대로 — 경계가 T 다 · 「평가기준일 후 사건」)
 - **주식보상이 큰 회사는 분모를 둘로 적는다 (2026-09-08 신설, TSLA 실측).** 기준일 발행주식수
   하나로 끝내지 않는다 — ① **기준일 밖 잠재 주식**(미행사 옵션·미발행 RSU)은 `관측.희석.잠재희석주식수`
-  에 적어 레터가 완전희석 주당가치를 병기하고, ② **이미 발행돼 분모에 든 미확정 주식**(몰수 가능한
+  에 적어 두고(완전희석 주당가치를 병기할 재료다), ② **이미 발행돼 분모에 든 미확정 주식**(몰수 가능한
   성과보상 제한주식)은 나눠 담지 말고 그 사실을 적는다 — 몰수되면 주당가치가 올라가는 방향이다.
   실측: 테슬라 2026-06-30 발행 3,949백만 주에는 2025년 CEO 성과보상 제한주식 423.7백만 주(미확정)와
   2018년 성과보상 행사분이 **이미 들어 있었다** — 「미래 희석을 분모에 안 태웠다」는 지적이
@@ -3579,7 +2560,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
 - **축은 회사 유형으로 고른다(S9-03).** 엔진 `역산축목록` 이 표 Ⅳ 의 줄을 정한다 — 선언한 `역산.축` → **유형 기본 축**(수렴 판가 구분이 있으면
   정상 수준 · 고점 구간, 생애주기 단계가 창업기 · 초기 성장기 · 고성장기면 **매출성장**(매출 줄마다 같은 폭 — 증가율 경로 · 판매량 · 라인 능력)과
   **목표마진**(원가 비율 줄을 걸음으로 — 예측 끝 영업이익률), 그 밖은 영구기간 영업이익률 · WACC) → 세 방향의 나머지. 다모다란식 질문
-  「이 가격이면 매출이 얼마나 자라고 마진이 어디까지 가야 하나」를 사이클 회사 밖에서도 같은 엔진 · 같은 영구 계산으로 푼다(레터의 엔진 밖
+  「이 가격이면 매출이 얼마나 자라고 마진이 어디까지 가야 하나」를 사이클 회사 밖에서도 같은 엔진 · 같은 영구 계산으로 푼다(엔진 밖
   「전사 단순 역산」 은 걷었다). 날짜 궤적 · 목표주가 역산은 정상 수준 줄이 없으면 유형 기본 축의 첫 풀이를 읽는다.
   **비영업 몫(지분 성격 장부 ÷ (영업가치 + 비영업) — ⑳ 과 같은 자 · S10R1-N5)이 20% 이상이면 「비영업할인」 축을 더한다**(2026-10-18 S10-14) — 평가조정 214 · 215 · 216 줄을 장부 대비 같은 할인율로
   밀어(뜻 범위 0~100%) 시장가가 비영업 몫을 얼마나 깎았다고 읽히는지 푼다. 이 축이 없으면 시장의 교차 보유 할인을 영업 쪽 축(영구 이익률 · WACC)이
@@ -3603,32 +2584,31 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   (주당 몫 · 기준 + 사례 · 차이를 메우려면 도착 매출의 몇 배). 하나라도 비면 짓지 않고 빠진 것을 적는다. **회사가 제시한 목표 매출 · 시장 규모는 걸러 낸다** —
   사례의 도착 매출은 출처별로 나란히 둔 시장 규모와 그 점유율의 근거로 선다.
   셈은 엔진의 할인 · 세율 · 영구 셈을 그대로 쓰는 옵션 층이다. 공시 없는 사업의 원가 구조를 지어내지 않고 비용을 목표 영업이익률 한 줄로 둔다(엔진의 원가 줄은
-  구분마다 마진을 따로 두지 않아 같은 엔진 안에 넣으면 회사 원가율이 그 사업에 덮인다). 레터는 역산 절에 「공시 밖 사업이 메워야 할 값」 · 부록 J 에
-  「공시 밖 사업」(한 칸을 열마다 펼친 셈 · 사례 근거) · 3분 레터에 한 줄을 싣고, 숫자는 장부 키 「가:밖:…」 로 게이트가 다시 셈한다. 발동했는데 그 소절이
-  편집본에 없으면 게이트 ⑭ 가 막는다. **그 표는 그 사업이 그만큼 벌 것인지 판정하지 않는다 — 가격이 평가 밖 사업에 전제하는 크기를 매출로 옮길 뿐이다**
+  구분마다 마진을 따로 두지 않아 같은 엔진 안에 넣으면 회사 원가율이 그 사업에 덮인다). 산출은 `_raw/모델밖가치.json` 에 남고 숫자는 장부 키 「가:밖:…」 로 다시 셈할 수 있다.
+  워크북에 싣는 시트는 없다. **그 표는 그 사업이 그만큼 벌 것인지 판정하지 않는다 — 가격이 평가 밖 사업에 전제하는 크기를 매출로 옮길 뿐이다**
 - **모델 밖 가치는 양방향이다(1.1.3).** 종가가 비관 시나리오 주당가치보다 **낮으면** 같은 도구가 「방향 아래」 로 발동해 **모델 밖 할인**을 셈한다 —
   ① 지주 · 지배구조 할인(지분성 비영업 순평가 · 그만으로 종가까지 내리려면 몇 %를 깎아야 하나 — 100% 를 넘으면 「다 깎아도 종가보다 높다」)
   ② 역산 축 「비영업할인」(평가조정 대상 비영업을 모두 깎은 주당가치 포함) ③ 시장 급락(날짜 둘이면 재무 자료 기준일 → 평가기준일 대표 지수 · 주가 변동)
-  ④ 유동성(대상 자체의 거래대금 · 원고 `관측.유동성`). 역산 절에 「모델 밖 할인」 이 서고, 발동했는데 없으면 게이트 ⑭ 가 막는다. 값을 바꾸지 않는다
+  ④ 유동성(대상 자체의 거래대금 · 가정 `관측.유동성`). 산출은 `_raw/모델밖가치.json` 에 남는다. 값을 바꾸지 않는다
 - **공시된 적자 부문의 손실을 영구 적자로 굳히지 않는다(1.1.5 — `안정성장.적자부문` · 자체검사 58 · R-173).** 원가 줄은 연결 한 벌이라 보고부문의
   영업손실(초기 사업 · 기타 부문)이 연결 마진 경로에 섞여 영구기간까지 간다. 부문 재료(`_raw/부문매출.json` 「부문매출/1」 · 국내는 원고
   `관측.적자부문[]{이름, 영업손익{FY: 값}, 매출, 출처}`)의 최근 회계연도 손실 ÷ 연결 매출이 1%(설정) 이상이면 **묶인 몫** = min(손실 비율, (그 해 연결
   마진 + 손실 비율) − 영구기간 영업이익률)을 잰다(다른 부문 마진을 그 해 그대로 둔 근사 — 영구 마진이 손실을 걷은 마진보다 높으면 0). 묶인 몫이 문턱
-  이상이고 원고에 처리를 적지 않았으면 경보하고, 역산 절 「공시된 적자 부문」 에 (가) **포기 판**(영구기간에 그 손실이 멈춘 판 — 엔진 손잡이 영구이익률가감 =
-  묶인 몫)과 (나) 원고 `관측.적자부문[].가격표지{금액, 회사몫, 날짜, 종류, 출처}`(외부 거래 · 투자 유치 가격)가 있으면 **외부 가격 판**(포기 판 + 금액 ×
+  이상이고 가정에 처리를 적지 않았으면 경보하고, `_raw/안정성장.json` 의 적자 부문 몫에 (가) **포기 판**(영구기간에 그 손실이 멈춘 판 — 엔진 손잡이 영구이익률가감 =
+  묶인 몫)과 (나) 가정 `관측.적자부문[].가격표지{금액, 회사몫, 날짜, 종류, 출처}`(외부 거래 · 투자 유치 가격)가 있으면 **외부 가격 판**(포기 판 + 금액 ×
   회사 몫 × 주당계수)을 별도 줄로 싣는다. **기준값에는 넣지 않는다. 성공 확률을 곱한 기댓값을 매출 줄에 넣지 않는다** — 근거 4칸이 확률 뒤로 숨는다.
-  닫는 길은 원고 `관측.적자부문[].처리`(포기 · 축소 경로 · 가격 표지) + 근거, 또는 검토의견
+  닫는 길은 가정 `관측.적자부문[].처리`(포기 · 축소 경로 · 가격 표지) + 근거, 또는 검토의견
 - **갭 해석(1.1.3 — `스크립트/갭해석.py` · 신호 「끝」 399 · 설정 `스크립트/갭해석설정.json`).** 값을 바꾸지 않고 종가와 평가값의 거리를 가른다.
-  · **범위 밖 신호** — 종가가 비관 ~ 낙관 밖이면 결론 다섯 줄(3분 레터 · 본편 1절)과 시나리오 절에 「세 시나리오 범위 밖」 한 문장(엔진 값으로 — 재료가 없어도 선다).
-    역산 절 「종가와 평가값의 거리」 에 모델 값 · 종가가 뜻하는 EV/EBIT(내년 · 실적) · PER(내년 근사)와 동종(유사기업 βU 재료의 회사) 실적 배수 분포를 싣고,
+  · **범위 밖 신호** — 종가가 비관 ~ 낙관 밖이면 「세 시나리오 범위 밖」 을 알린다(엔진 값으로 — 재료가 없어도 선다. 0번 요약 결론의 「가격」 줄도 종가의 자리를 적는다).
+    `_raw/갭해석.json` 에 모델 값 · 종가가 뜻하는 EV/EBIT(내년 · 실적) · PER(내년 근사)와 동종(유사기업 βU 재료의 회사) 실적 배수 분포를 싣고,
     모델 값의 실적 EV/EBIT 가 동종 사분위 밖이면 「압축」 으로 적는다(동종 셋 미만이면 적지 않는다 · 동종 내년 배수는 컨센서스 없이 비운다)
   · **재무 자료 기준일 → 평가기준일 시장 변동(날짜 둘)** — F 종가 기준 갭 · T 종가 기준 갭 · 같은 기간 대표 지수(표시통화 시장 — 국내 KOSPI · 미국 S&P 500 ·
-    `레터_지수.csv` — 회차실행 「지수」 단계 · `갭해석.py 지수받기`)를 사이 기간 소절에 나란히 싣는다(사건 표 · Q27 과 한 절). 지수가 로그 ±15%(설정) 넘게 움직였으면
+    `레터_지수.csv` — 회차실행 「지수」 단계 · `갭해석.py 지수받기`)를 나란히 싣는다. 지수가 로그 ±15%(설정) 넘게 움직였으면
     **할인율의 시장 자료(내재 ERP · CRP · 국채)를 평가기준일 판으로 다시 받았는지** 경보한다(신호 경보 → 자체검사 51 · 검토의견.R-167)
-  · **지주 관문(Q13 · Q28)** — 지분성 비영업 ÷ 주주가치가 20%(설정) 이상이거나 상장 종속 · 관계기업이 있으면 「지주 할인 보조 시나리오」 절(30% · 50% 할인 판 ·
+  · **지주 관문(Q13 · Q28)** — 지분성 비영업 ÷ 주주가치가 20%(설정) 이상이거나 상장 종속 · 관계기업이 있으면 「지주 할인 보조 시나리오」(30% · 50% 할인 판 ·
     상장 지분 시가 대조 한 줄 · 비지배를 그 부문을 더한 배수와 같은 배수로 뺀 대칭 판)이 선다. 비지배 ÷ 주주가치가 5% 이상이거나 지분성 몫이 문턱을 넘으면
-    원고 `관측.종속기업`(이름 · 종류 · 지분율 · 상장 · 시가총액 · 장부 · 비지배장부 · 배수 · 출처) 표가 요건이다. **「차이는 지주 · 비영업 몫이 아니다」 같은
-    배제 결론은 그 셈 뒤에만 쓴다** — 지주 절 없이 그런 문장이 서면 게이트가 막는다. 기준 값은 그대로다
+    가정 `관측.종속기업`(이름 · 종류 · 지분율 · 상장 · 시가총액 · 장부 · 비지배장부 · 배수 · 출처) 표가 요건이다. **「차이는 지주 · 비영업 몫이 아니다」 같은
+    배제 결론은 그 셈 뒤에만 쓴다**. 기준 값은 그대로다
 - **내재성장률이 영구성장률 상한을 넘으면 그대로 읽지 않는다.**
   「지금 현금흐름이 평상시가 아니다」로 읽는다 — 엔진 `역산비고` 가 풀이가 무위험이자율보다 높으면 그 비고를 단다(S9-05)
 - 역산에 쓰는 시가총액은 **평가기준일(T · 분석일) 종가 × 평가기준일 주식 수**로 하고 날짜를 적는다 — 견주는 주당가치도 T 값(2번 68 · 이월 판은
@@ -3638,18 +2618,20 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
 - **독자가 고른 가격(결정 9 · S9-06)** — 7단계 끝에 「역산해 볼 가격이 있으십니까」를 묻고(매수 단가 · 오늘 종가 · 증권사 목표주가),
   `python 스크립트/역산.py 가정.json --주가 … [--날짜 …] --근거 "매수 단가" --답 "원문"` 이 같은 엔진으로 풀어 `_raw/역산_독자.json` 에 쌓고 답을
   `_raw/멈춤기록.json` 에 남긴다. **그 역산은 그 가격이 무엇을 전제하는지 보이는 것이지 싸다 · 비싸다는 판정이 아니다**(판정 규칙 「평단은 판정의 근거가 아니다」)
-- **범위 밖 단일 역산값은 첫 장에 올리지 않는다(1.1.2).** 가정 하나로 푼 값이 실적 · Normalization 범위 · 세 시나리오 범위 어디에도 들지 않으면 그 값은
-  「그 가정 하나로는 이 가격이 설명되지 않는다」 는 뜻이다. 3분 레터 · 본편 1절의 가격 줄은 범위 안에서 풀린 다른 축을 쓰고, 없으면 「가정 하나만 풀어서는
-  … 성립하지 않는다」 와 범위 안의 두 변수 조합 · 비영업자산 몫을 싣는다(`레터이야기.결론가격` — 게이트 정합 「3분 범위 밖 역산값」 이 막는다)
-- **종가가 세 시나리오 범위 밖이면 첫 장 결론을 「이 가격은 무엇에 대한 판단인가」 로 짓는다(1.1.6 — `레터이야기.결론판단틀`).** 3분 레터 · 본편 1절의
-  [가격] 줄이 「{종가}는 {조건}에 대한 판단이다. {역산이 함축하는 조건 — 다른 가정을 그대로 두고 그 축을 풀면 … · 그때 {끝 해} 매출이 이 평가의 몇 배가 되고
-  영구기간 영업이익률은 얼마에 선다} {반대 논거가 함께 맞을 때의 주당가치(반:합)} 그 조건이 깨지면 값은 기준 시나리오 …, 비관(종가가 아래면 낙관) 시나리오 ….」
-  꼴로 선다. 조건의 차례 — 범위 안에서 풀린 단일 축 → 범위 안의 두 변수 조합(`레터1부.두변수안`) → 매출성장 축의 풀이(범위 밖 판정 · 성립 조건 밖 비고가 아닐 때) ·
-  수준 경로는 정상 수준. 함축하는 세계(끝 해 매출 · 기준 대비 배수 · 영구기간 영업이익률)는 장부 키 「역세:i:칸」 · 「역세:i:j:v:칸」 이 그 가정으로 엔진을
-  다시 돌린 값이다(게이트가 같은 셈을 한다 · 지어내지 않는다). 조건이 없으면 종전 글. 종가가 범위 안이면 종전 틀이다. 결론이 매출성장 축을 말하면 DCF 적합성 고지의
-  같은 역산(종가를 맞추는 매출 증가율)은 싣지 않는다(같은 사실을 두 번 싣지 않는다)
-- **선택 표 「레짐 기대값」(1.1.6 — `스크립트/레짐.py` · 신호 「끝」 393 · `_raw/레짐.json` 「레짐/1」 · `레터레짐.py` · 자체검사 61 · R-175).** 원고 `관측.레짐` 을
-  선언했을 때만 역산 절에 선다. 레짐마다 이름 붙은 가정 묶음(시나리오 · 바꿈(반대 논거와 같은 꼴) · 반대 논거 번호 · βU 대안 사양)을 **엔진으로만 셈한다**(장부 키
+- **범위 밖 단일 역산값을 가격의 전제로 단정하지 않는다(1.1.2).** 가정 하나로 푼 값이 실적 · Normalization 범위 · 세 시나리오 범위 어디에도 들지 않으면 그 값은
+  「그 가정 하나로는 이 가격이 설명되지 않는다」 는 뜻이다. 0번 요약 결론의 「가격」 줄은 도구가 엔진 민감도 표 4 의 풀이마다 근거 범위를 판정해 싣는다(`요약글._역산판정`. 줄 수는 `요약글설정.json` 「역산줄」).
+  판정의 재료는 이미 있는 것뿐이다. 엔진의 역산 비고(무위험이자율보다 낮은 WACC 등), 그 손잡이의 세 시나리오 값, 영업이익률은 연간 실적과 Normalization 범위,
+  WACC 는 세 시나리오가 한 값일 때 저자가 반대 논거에 값으로 놓은 WACC 와 자본비용 대안 사양. 범위 가운데 하나라도 품으면 안, 범위가 있는데 모두 벗어나면 밖, 범위가 없으면 판정하지 않는다.
+  안과 판정하지 못한 값은 「…만 바꿔 맞추면 그 값은 X」 로, 밖은 「…하나만으로는 닿지 않습니다. 닿으려면 X 까지 … 하는데 이는 (견준 끝)보다 높습니다 · 낮습니다」 로 싣는다.
+  풀린 값이 모두 밖이면 「가정 하나만 근거 범위 안에서 바꿔서는 닿지 않는다」 를 먼저 적는다. 새 문턱을 두지 않는다.
+  저자는 `Narrative.가격` 에 범위 밖 값을 가격의 전제로 적지 않고, 두 변수를 함께 푼 값이나 비영업자산 몫을 본다
+- **종가가 세 시나리오 범위 밖이면 그 사실을 먼저 적는다(1.1.6).** 0번 요약 결론의 「가격」 줄이 종가의 자리(범위 위 · 아래 · 안)를 엔진 값으로 적는다.
+  저자는 `Narrative.가격` 에 그 가격이 전제하는 세계를 명사구로 적는다. 엔진으로 셈하지 않은 조건을 지어내지 않는다.
+  「가격의 전제」 줄은 그 글 뒤에 도구가 금액으로 푼 세계를 잇는다. 매출 증가율만 바꿔 종가에 맞춘 경우의 예측 마지막 해 매출(장부 키 「역세:i:끝매출」), 기준 시나리오 대비, 최근 연간 실적 대비 배수,
+  그때의 영구기간 영업이익률, 반대 논거를 모두 받아들인 주당가치(「반:합」)다. 재료가 없는 문장은 뺀다.
+  `관측.생산능력.매출환산상한` 에 예측 마지막 해의 값이 있으면 그 매출이 조사가 찾은 능력(매출 환산)의 몇 배인지 한 문장을 잇는다(문장 틀 「전제.능력」). 없으면 싣지 않는다
+- **선택 표 「레짐 기대값」(1.1.6 — `스크립트/레짐.py` · 신호 「끝」 393 · `_raw/레짐.json` 「레짐/1」 · 자체검사 61 · R-175).** 가정 `관측.레짐` 을
+  선언했을 때만 돈다. 레짐마다 이름 붙은 가정 묶음(시나리오 · 바꿈(반대 논거와 같은 꼴) · 반대 논거 번호 · βU 대안 사양)을 **엔진으로만 셈한다**(장부 키
   「레:i」 — 손으로 적은 값은 받지 않는다). 확률은 기저율 패널에서 세우는 규칙이 기본이다 — 대상과 같은 규모 · 같은 산업 집단(창이 30개 미만이면 다음 집단)의
   회사-5년 창마다 그 창이 넘은 가장 높은 레짐(5년 매출 CAGR · 5년 평균 영업이익률이 그 레짐 경로 이상)에 세고, 어느 레짐도 못 넘은 창은 가장 낮은 레짐(그 경로
   아래 전부)이다. 판단으로 바꾸면(`확률.규칙 = 판단`) 값(합 1)과 근거가 함께 있어야 표가 서고 기저율 확률을 나란히 싣는다. 표는 레짐 · 가정 묶음 · 주당가치 ·
@@ -3660,17 +2642,50 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   가장 가까운 창의 CAGR · 이익률 · 레짐마다 그 경로를 넘은 창 수만 싣고 기대값 줄을 내지 않는다. **작은 집단**: 레짐 확률마다 윌슨 점수 구간(「구간.신뢰수준」 90%),
   고른 집단의 창이 「작은집단문턱」(100) 아래이거나 기저율 밖이면 「넓힘차례」(같은 규모 → 전체)로 넓혀 다시 센 판을 나란히 싣는다(기대값은 고른 집단의 확률)
 - **두 변수를 함께 푼다(1.1.2).** 범위 밖에 선 축을 그 범위 끝(종가 쪽)에 두고 같은 가격이 되는 둘째 축을 다시 푼다(엔진 `역산둘` · 장부 키 「역둘:i:j:v」 ·
-  역산 절 「두 가정을 함께 풀기」). 비영업자산(평가조정 원천 장부 21 · 20 · 31)이 주주가치의 문턱(`정합설정.json` 「브리지역산.문턱」 — 기본 25%)을 넘으면
+  워크북에 싣는 시트는 없다). 비영업자산(평가조정 원천 장부 21 · 20 · 31)이 주주가치의 문턱(`정합설정.json` 「브리지역산.문턱」 — 기본 25%)을 넘으면
   브리지 축(비영업할인)을 반드시 싣고 그 축을 먼저 범위 끝에 둔다. 선언한 시나리오 축(민감도 손잡이)도 한 줄씩 푼다 — 「시나리오 축 전부와 브리지 항목으로」
-- **평가값과 종가의 차이가 문턱을 넘으면 반대쪽을 셈한다(1.1.2).** 차이(종가 대비)가 `정합설정.json` 「반대논거.문턱」(기본 30%)을 넘으면 역산 절에
-  보수성 점검표(민감도 표의 가정마다 폭의 종가 쪽 끝 주당가치)와 반대 논거 소절(원고 `Narrative.반대논거` — 시장 쪽 논거 셋 이상 × 이 평가 밖의 근거 ×
-  바꾸는 가정과 값, 주당가치는 레터가 엔진으로 셈한다 · 장부 키 「반:i」)이 선다. 원고 요건(요건판 4)이 셋 미만이면 멈춘다. 「매출에 넣지 않은 사업」 몫으로
+- **평가값과 종가의 차이가 문턱을 넘으면 반대쪽을 셈한다(1.1.2).** 차이(종가 대비)가 `정합설정.json` 「반대논거.문턱」(기본 30%)을 넘으면
+  보수성 점검표(민감도 표의 가정마다 폭의 종가 쪽 끝 주당가치)와 반대 논거(가정 `Narrative.반대논거` — 시장 쪽 논거 셋 이상 × 이 평가 밖의 근거 ×
+  바꾸는 가정과 값, 주당가치는 엔진으로 셈한다 · 장부 키 「반:i」)를 본다. 워크북에 싣는 시트는 없고 셋 미만이어도 막는 관문은 없다. 「매출에 넣지 않은 사업」 몫으로
   차이를 통째로 돌리지 않는다 — 가정의 보수성부터 보인다
 - **역산 결과는 값이 아니라 문장으로 적는다.**
   「시장은 이 회사가 ~라고 보고 있다」
 - **역산으로 나온 값을 가정 시트에 되돌려 넣지 않는다.**
   넣는 순간 그것이 역산값인지 내 판단인지 아무도 구별할 수 없게 된다.
   **역산 결과는 별도 시트에, 「이것은 역산값이다」를 적어서 남긴다**
+
+### 한 방향 규칙 — 가정 하나를 고치면 짝을 함께 본다
+
+가정 줄 하나하나가 실적 범위 안이어도 줄과 줄이 서로 다른 세계를 말할 수 있다. 매출은 해마다 느는데 인원은 그대로이거나, 성장하는데 설비투자가 상각보다 작거나, 낙관 시나리오에서 매출만 오르는 꼴이다. 다모다란은 이것을 어긋난 DCF 라 부르고 원인을 변수를 하나씩 고치는 습관에서 찾는다. 성장을 바꾸면 재투자와 위험도 바뀐다.
+
+**도구.** `python 스크립트/정합경로.py 가정.json` 이 회계연도별 정합 경로표와 짝 판정을 낸다. 자체검사 69 가 같은 함수를 쓴다. 가정을 다 채운 뒤와 가정 하나를 고친 뒤마다 돌린다. 값을 정하지 않는다.
+
+**경로표를 읽는 차례.** 수요(매출 · 판매량 · 판매단가), 사람(인원 · 1인당 매출 · 1인당 인건비 · 인건비율), 비용(원가율 · 판관비율 · 영업이익률 · 증분 영업이익률), 자본(CAPEX ÷ 매출 · CAPEX ÷ 상각 · 매출 ÷ 유무형자산 · 순운전자본), 수익(재투자율 · ROIC). 위에서 아래로 인과가 흐른다. 줄마다 실적 범위가 곁에 선다.
+
+**가정 하나를 고쳤을 때 함께 다시 볼 줄.**
+
+| 고친 가정 | 함께 다시 볼 줄 | 묻는 것 |
+|---|---|---|
+| 매출 성장(판매량) | 능력 · 가동률, 인원, 성장 CAPEX, 운전자본, 물량에 묶인 원가 줄 | 늘어난 물량을 누가 어디서 만드나 |
+| 매출 성장(판매단가) | 투입단가, 물가(106), 임금(504), 판매량 | 값을 올릴 힘이 있나. 원가도 같은 물가를 쓰나 |
+| 인원 · 임금 | 1인당 매출, 인건비율, 물가, 자동화 투자 | 1인당 매출이 실적에 없던 속도로 오르지 않나 |
+| 원가율 · 판관비율 | 증분 영업이익률, 고정 성격 줄, 동종의 비율 | 늘어난 매출이 매출총이익률보다 많이 남지 않나 |
+| CAPEX · 상각률 | CAPEX ÷ 상각, 매출 ÷ 유무형자산, 능력, ROIC | 성장하는데 설비 순장부가 줄지 않나 |
+| 회전일수 | Δ순운전자본 ÷ Δ매출, 거래 조건의 근거 | 성장하는데 운전자본이 현금을 내지 않나 |
+| 원가 · 판관비 줄 하나, 회전일 하나, 상각률, 무형 취득 | 그 줄의 실적 범위와 실적에서 한 해에 움직여 본 폭 | 합계 비율은 띠 안인데 이 줄만 이음매에서 꺾이지 않나 |
+| 투입단가(원재료 · 공공요금 지수, 단위원가) | 판매단가 변동률 | 판가와 투입단가의 차가 해마다 마진으로 쌓이지 않나 |
+| 환율 | 순외화노출(외화 매출 − 외화 원가), 기준 환율 | 환율 수준만으로 마진이 움직이지 않나 |
+| 물가(106) | 판매단가, 임금, 영구기간 열의 임금 | 물가만 고치고 단가와 임금은 그대로 두지 않았나 |
+| 영구기간 열 | 마지막 예측 해의 같은 줄, 영구 ROIC, g | 영구기간 열에서만 비율이 움직이지 않나 |
+| 비관 · 낙관의 매출 | 그 시나리오의 인원, 설비투자, 원가 구조, 회전일 | 매출만 움직이지 않았나. 마진이 물량과 무관하지 않나. 비관인데 줄 하나가 기준보다 유리하지 않나 |
+
+**어긋남이 서면 셋 가운데 하나를 한다.** ① 짝이 되는 가정을 함께 움직인다(성장을 올렸으면 인원 · 투자도). ② 고친 가정을 되돌린다. ③ 어긋나도 되는 까닭을 근거와 함께 적는다. 정당한 예외는 도구가 짝마다 적는다(남는 능력, 자동화, 선수금 사업, 규모의 경제, 가격이 이끄는 성장). 근거는 `검토의견.<키> = {"의견", "근거", "닫을": ["매출과 인원"], "검사": "69"}` 로 짝 하나씩 닫는다. 근거 없이 `검토의견.R-182` 로 한꺼번에 닫지 않는다.
+
+**한계.** 문턱은 모두 판단값이다(`정합경로.문턱`, `관측.정합경로문턱` 으로 덮는다). 인건비를 인원으로 추정하지 않는 구조는 사람 묶음이 서지 않는다. 판매단가는 매출 ÷ 불변가격 매출액이라 제품 구성 변화가 섞인다. 증분 영업이익률의 위쪽 끝은 공헌이익률이 맞지만 변동비를 따로 알 수 없어 실적 매출총이익률을 대신 쓴다. 줄 계단은 실적 해가 둘 이상이어야 서고, 실적이 세 해뿐이면 실적 변동 폭이 좁아 계약으로 정해진 변화도 걸린다(그 계약을 근거로 닫는다). 투입단가는 단가가 따로 서는 줄(가격지수를 단 매출액비율 줄, 물량단위원가 줄)만 잰다. 매출액에 연동하는 줄은 판가를 그대로 따르므로 재지 않는다. 환율 경로는 엔진에 하나뿐이라 매출과 원가가 다른 환율을 쓰는 일은 없다. 보는 것은 순노출과 환율 수준이다. 상대 통화의 물가 가정은 엔진에 없다. 산업 대표값 대조는 가정 곁에 `_raw/산업분포_*.json` 이 있을 때만 서고, 그 값은 큰 회사 쪽으로 쏠린 집계값이라 실적에도 산업에도 없는 수준일 때만 어긋남으로 낸다. 세액공제율, 인원의 물량 탄력, 매출자본비율의 작은 변화는 이 도구가 잡지 못한다.
+
+**독자에게 닿는 자리.** 가정 곁의 `_raw/정합경로.json` 은 자체검사 69 가 읽고, 어긋난 짝의 수와 이름은 독자에게 주는 요약의 한계에 싣는다. 경로표 자체는 `_raw/정합경로.json` 과 도구의 화면 출력에 있다.
+
+**실증 기준(`짝기저율.py`).** 문턱이 판단값이라는 한계를 줄이려고 국내 상장사 표본에서 짝이 실제로 어떻게 움직였나를 쟀다. 정합 경로표는 그 표(키트에 실린 `스크립트/짝기저율_KR.json` 표본판, 또는 사용자가 공용 캐시에 지은 것)를 읽어 둘을 덧붙인다. ① 매출과 비용 구조 · 판관비 · 설비투자 · 운전자본의 값이 **같은 성장대 실제 회사 분포의 어디인가**(아래에서 몇 %). 판정이 같은 방향이어도 드문 쪽 끝(기본 10%)이면 어긋남으로 올린다. ② 이 회사의 실적 범위로 선 어긋남이 **실제 회사에서 얼마나 자주 있었나**. 잰 결과는 이렇다(5해 창 · 표본 410곳 · 2019~2025). 방향은 문헌과 같다 — CAPEX ÷ 상각(추정)의 가운데 값이 축소 0.74 · 정체 0.81 · 성장 1.40 · 고성장 2.18 로 성장대를 따라 오른다. 흩어짐은 크다 — 성장 회사의 32% 가 CAPEX 가 상각에 못 미쳤고, 26% 는 증분 영업이익률이 매출총이익률을 넘었고, 53% 는 순운전자본율이 직전 세 해 범위를 15% 넘게 벗어났다. 그래서 실적 범위를 벗어났다는 것만으로는 드문 일이 아니다. 어긋남마다 그 빈도를 함께 읽고, 흔한 조합이면 근거를 짧게, 드문 조합이면 길게 적는다. 표시통화가 원화이고 예측기간이 둘에서 여섯 해일 때만 붙는다. 표본은 작고(업종을 가르지 못했다) 살아남은 회사만 잡혔고 창이 겹친다. 감가상각비는 현금흐름표에 따로 적은 회사가 드물어 유형자산 잔액의 변화로 되짚은 추정이다. 표를 다시 지으려면 `python 스크립트/짝기저율.py --받기표본 600 --짓기`(OpenDART 인증키 · 수십 분).
 
 ### 판정 규칙
 
@@ -3680,17 +2695,17 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
 - **배수는 검산용이다.** 기준 이익을 바꾸면 배수가 몇 배로 달라지므로 배수만으로 판정하지 않는다.
   배수를 쓸 때는 **분모가 어느 해인지 반드시 적는다**
 - **판정은 문장으로 쓴다.** 「나는 ~를 가정했고 시장은 ~를 본다. 갈리는 지점은 ~다」
-- **검사를 피하려고 판단을 바꾸지 않는다(1.1.2).** 문구 검사(용어 · 문체 · 게이트)에 걸리면 문구를 고친다. 그 검사를 통과하려고 평가 판단(현금흐름 시점 · 할인
-  관례 · 계정의 자리 따위)을 바꾸지 않는다. 바꿨다면 원래 근거로 되돌리고 그 근거를 판단대장에 적는다 — 게이트(정합 「판단대장 — 검사 회피 판단」)가
-  `_기록/판단대장.md` 의 「검사에 걸려 · 검사를 피하」 류 기록을 막는다. 근거가 있는 판단이면 그 경보를 검토의견으로 닫는다(영구 FCFF 절벽 ㉝ 도
+- **검사를 피하려고 판단을 바꾸지 않는다(1.1.2).** 문구 검사(용어 · 문체 · 요약 글 관문)에 걸리면 문구를 고친다. 그 검사를 통과하려고 평가 판단(현금흐름 시점 · 할인
+  관례 · 계정의 자리 따위)을 바꾸지 않는다. 바꿨다면 원래 근거로 되돌리고 그 근거를 판단대장에 적는다.
+  `_기록/판단대장.md` 의 「검사에 걸려 · 검사를 피하」 류 기록은 판단을 되돌릴 자리다(기계 관문은 없다. 사람이 본다). 근거가 있는 판단이면 그 경보를 검토의견으로 닫는다(영구 FCFF 절벽 ㉝ 도
   `검토의견.R-67` 로 닫힌다). 판단을 바꿨으면 판단대장에 검사 전 값과 뒤 값(세 시나리오 주당가치)을 둘 다 적고, 바꾸기 전 판단을 대안 사양으로
-  레터에 싣는다(위험 · 반대 논거와 같은 `바꿈` 꼴 — 엔진이 셈한다)
+  가정에 남긴다(위험 · 반대 논거와 같은 `바꿈` 꼴 — 엔진이 셈한다)
 - **근거 있는 판단이면 경보 하나를 겨눠 닫는다(1.1.3 — 두 검사가 부딪히거나 검토 번호가 「*」 라 닫을 길이 없던 자리).** `검토의견.<키>` =
   `{"의견", "근거"(판단의 근거 — 10자 이상), "닫을": [경보 글 일부 …], "검사": 기호(선택), "구조지문"(선택)}` 이면 그 글이 든 경보만 목록으로 내린다
-  (오류 · 선언과 값의 어긋남은 닫지 않는다). 검사 때문에 판단을 바꿨다면 바꾸기 전 · 뒤 세 시나리오 주당가치를 판단대장과 레터 대안 표에 함께 싣는다
-- **판단대장의 값 영향은 레터로 옮긴다(1.1.2).** 대안 베타 · 대안 사양은 `자본비용.대안[]`(WACC 값 또는 `βU` — βU 로 대면 엔진이 WACC · 주당가치를 다시 셈한다)으로,
-  위험의 값 영향은 `관측.위험[].바꿈`(그 위험만 켰을 때 — 엔진 셈) 또는 `영향없음`(셈하지 않은 까닭)으로 옮긴다. 본문이 대안의 이름을 대면 부록에 그 값이 있어야
-  한다 — 빈 부록을 가리키는 문장은 게이트가 막는다(정합 「빈 부록 참조」)
+  (오류 · 선언과 값의 어긋남은 닫지 않는다). 검사 때문에 판단을 바꿨다면 바꾸기 전 · 뒤 세 시나리오 주당가치를 판단대장에 함께 싣는다
+- **판단대장의 값 영향은 가정으로 옮긴다(1.1.2).** 대안 베타 · 대안 사양은 `자본비용.대안[]`(WACC 값 또는 `βU` — βU 로 대면 엔진이 WACC · 주당가치를 다시 셈한다)으로,
+  위험의 값 영향은 `관측.위험[].바꿈`(그 위험만 켰을 때 — 엔진 셈) 또는 `영향없음`(셈하지 않은 까닭)으로 옮긴다. 글이 대안의 이름을 대면 가정에 그 값이 있어야
+  한다
 - **판정 전에 내 입력이 한쪽으로 몰렸는지 먼저 본다.** 입력마다 근거가 허용하는 범위를 적고
   내 값이 그 범위의 어디에 있는지 표시한다. **전부 같은 쪽 끝에 있으면 판정이 아니라 습관이다**
   근거 범위 옆에 **같은 집단에서의 자리(기저율 백분위 — `기저율.py`)**를 함께 적는다(2026-10-21). 근거 범위 안이어도 같은 집단의 꼬리에 몰렸으면 그것도 쏠림이다
@@ -3746,9 +2761,9 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
     · **이것은 조용히 틀리는 종류다.** 대조(엔진↔워크북)는 **같은 옛 엔진끼리** 재므로
       0곳이 나오고, 자체검사도 옛 검사가 제 기준으로 도니 멀쩡하다 — **아무도 안 운다**
     · 그 회차는 엔진 변경이 검사 측정 기준뿐이라 값이 안 갈렸다. **운이 좋았던 것이고
-      규약이 막은 것이 아니다** — 계산부가 바뀐 판이었으면 워크북·레터·완주 기록이
+      규약이 막은 것이 아니다** — 계산부가 바뀐 판이었으면 워크북·완주 기록이
       통째로 옛 값으로 굳은 채 나갔다
-    · **본체가 새것이면** 다시 복사하고 실행→붓기→재계산→대조→자체검사→레터를 **통째로**
+    · **본체가 새것이면** 다시 복사하고 실행, 붓기, 재계산, 대조, 자체검사를 **통째로**
       다시 돌린다. 값이 안 변한 것을 확인하는 것까지가 이 절차다
     · **회차가 새것이면** 회차에서만 고친 것이다 — 「고치는 곳은 본체다」로 되돌린다.
       본체에 옮기고 회귀 넷을 통과시킨 뒤 다시 복사한다
@@ -3881,7 +2896,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   **도구가 먼저 잡는다**(2026-10-16) — `dart_원천.py` · `sec_원천.py` 의 소계 대조에 「법인세차감전 − 법인세비용 = 순이익(중단영업이
   있으면 계속영업이익)」 줄이 있고, 어긋나면서 「71 + 72」가 맞으면 「법인세 부호 반전 의심」 주의(모순 장부 M-06 critical)를 낸다.
   실측(오이솔루션 FY2024 · FY2025): 두 해 모두 반전 의심으로 잡혔다
-- 평가기준일 · 재무기준일과 자료 기준일이 다르면 반드시 명시한다(두 날짜는 레터 머리에 나란히 적는다)
+- 평가기준일 · 재무기준일과 자료 기준일이 다르면 반드시 명시한다(두 날짜를 나란히 적는다)
 - **A2(`dart_원천.py`)는 실적 회계연도 수를 `--해수` 로 받는다**(2026-10-18 S10-16 — 기본 2, 템플릿 `실적연도수 3` 이면 `--해수 3`). 앞의 해는
   앵커 사업보고서의 전기 · 전전기 열에서 채운다. 회계연도가 둘이면 엔진 4번 실적의 연 증가율이 하나라 거친 바퀴 매출 근거가 서지 않는다.
   **영업이익(13번 66)은 워크북과 같은 항등식으로 낸다**(S10-13) — 66 = 62 − 63 − 65. 기능별 표시 회사는 API 영업이익이 이 항등식과 다를 수 있는데,
@@ -3985,6 +3000,9 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   **사용권자산 ↔ 리스부채 짝**(2026-10-16 — 19 사용권자산이 있는데 39 · 47 리스부채가 비면 리스부채를 기타금융부채 · 기타채무에 묶어
   공시한 회사다. 리스 비중이 큰 유통 · 외식 · 항공 · 숙박에서 이자부부채가 통째로 작아지고, EBITDA 에서 빠진 리스비와 겹쳐 가치가
   이중으로 부푼다. `dart_원천.py` 가 「리스부채 짝 끊김」 주의(M-06 critical)와 후보 금액을 낸다 — 주석으로 39 · 47 로 옮긴다).
+  2026-12-03(2차 회차 결함 8): `_raw/사업YYYY` · `_raw/반기` 원문이 있으면 `dart_원천.py` 가 주석 표를 먼저 읽는다. 기타금융부채 명세의 리스부채를
+  구성 합이 같은 13번 줄(35 · 52 등)에서 갈라 39 · 47 로 옮기고, 77 · 78 은 현금흐름표 주석 조정 내역, 75 는 금융원가 명세 「이자비용」 에서 채운다.
+  출처는 산출의 `원천근거`(출처, 기준일, 확인상태)에 적는다. 묶인 줄을 못 가리면 옮기지 않고 「묶임: 어느 줄에 들어 있음」 을 남긴다
   **워크북 검증 블록은 두 번째 그물이지 처음 잡는 자리가 아니다**
 - **한 번 연 보고서에서 필요한 것을 다 뽑는다.** 요약 재무제표에 없는 것이 뒤 단계마다 하나씩 필요해지는데,
   그때 가서 받으러 가면 같은 보고서를 다시 열고 파서를 다시 짠다. **주석과 본문을 처음에 같이 훑는다.**
@@ -4136,6 +3154,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   ⑤ 소각은 유통주식수를 바꾸지 않는다 ⑥ 전환 · 교환은 주식수만(사채 금액은 재무기준일 이자부부채에 들었는지 사람이 보고 131 에 더한다)
   ⑦ 못 읽은 사건은 0 으로 메우지 않는다. 미국은 10-Q 가 T 뒤라 8-K 배당(주당 × 표지 주식수 — 참고)과 「사람이 적는다」 줄(자기주식 매입 · 행사 · 공모)이다.
   그다음 `공시채움.py 가정.json --적기` ⑦ 이 13번 131 ~ 135(기준일 열)와 `관측.사이자본거래` 를 채운다(이월 판에서만 — 02_줄번호 3절).
+  기본 사슬 `회차실행.py 돌기` 는 F ≠ T 면 원천 뒤에 이 둘(「사이」 · 「사이채움」 단계)을 돌린다. 파일이 없거나 날짜가 가정과 다르면 자체검사 경보 · 넘긴몫 `사이미실행` · 납품관문이 막는다(미국시험 4회차).
   실측(2026-10-25 · F 2026-06-30 · T 2026-10-23 · 국내 메모리 대형사): 사건 8 · 반영 3(ADR 원주 제3자배정 증자 · 보상 처분 82주 · 분기 배당) ·
   진행 중 자기주식 취득 결정 하나가 확인 불가(취득 기간이 T 뒤에 끝나 결과보고서가 T 뒤) · F 앞 배당 결정 하나는 미지급 표지 · 두 번째 돌기 OpenDART 0 콜
 
@@ -4172,7 +3191,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   스스로 대조한다. 옮기면 없어지는 줄(증가율 경로 · 합친 구분)을 가리키는 자리(driver · 신호 · 서사연결 · 반대 논거 바꿈 …)가 있으면 멈춘다(`--걷기`).
   **원가 · 인건비 · 투자가 판매량에 연동하면 고객 수가 그 물량이 된다** — 멈추고 `--원가 매출`(연동기준 판매량 → 매출액 · 원가를 공시 단위에) 또는 `--원가 고객`
   (고객 수를 따르게) 가운데 하나를 고른다. 매출 구분과 부문이 갈리므로 **실적 열마다 「구분 매출 합 = 부문 매출 합」 검증행(차이 0 이어야 함 · 허용 0.5%)**을
-  점검(자체검사 62)과 레터 매출 절 표가 싣는다. 코호트 단위(가입 연도별 고객의 매출 확장)는 넣지 않는다 — 공시 자료가 없다
+  점검(자체검사 62)이 싣는다. 코호트 단위(가입 연도별 고객의 매출 확장)는 넣지 않는다 — 공시 자료가 없다
 - **젊은 회사 경로는 `도착점` 블록에 적고 `도착점짓기.py` 로 엔진 칸에 옮긴다(2026-10-25 Y3 — 엔진에 새 경로를 박지 않는다).**
   위 줄의 「시장 규모 × 점유율은 대조로」 를 지우지 않고 보완한다 — 이력이 짧거나 매출이 몇 배로 크는 회사는 도착점(시장 규모 × 점유율)이 매출의 출발점이다.
   이력판정 경로가 「젊은 회사」(감사 연간 1 ~ 2해)이거나 DCF 적합성 ⑥ 이 걸린 회사, 매출이 몇 배로 크는 회사는 `가정_템플릿_도착점형.json` 에서 출발해
@@ -4262,7 +3281,8 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
 - **합류의 판정은 파일로 남긴다 — `_raw/매출구분판정.json`**(2026-10-16, S2-07). `python 스크립트/매출구분초안.py` 가 A3(부문 이름 ·
   판매량공시 · 사업지표 · 판가공시 · 가동률공시)와 B1(경제 갈래)을 모아 초안을 쓰고 Q 후보를 거른다(단위 빈칸 · 금액 기준 능력 · 세 해 미만은
   「Q 로 못 씀 — 까닭」). 본선이 구분마다 `판정` · `방법` · `매출구분`(모델 구분 번호)을 채우고 `상태` 를 「확정」으로 바꾼다.
-  자체검사 ⑮ 가 그 `방법` 과 구조의 선언(경로 · 판매량산정)을 대 보고, 관측에 안 옮긴 공시갈래수 · 경제갈래수를 이 파일에서 읽는다
+  자체검사 ⑮ 가 그 `방법` 과 구조의 선언(경로 · 판매량산정)을 대 보고, 관측에 안 옮긴 공시갈래수 · 경제갈래수를 이 파일에서 읽는다.
+  파일이 있는데 `상태` 가 「확정」 이 아니거나 `구분` 이 비면 ⑮ 가 경보한다(2026-12-03 · 검토 R-58). 초안인 채로는 방법 대조가 돌지 않는다
   (`--관측이관` 이 관측.매출스트림 으로 옮긴다 — 사람이 적은 값은 안 덮는다). `--대응 "매장수:1"` 이면 13번 원천 초안을 낸다(가정에는 본선이 붓는다)
 - **원가 줄(`구조.원가줄[]` 1~7)은 성격별 비용 주석에서 실측한다 — `스크립트/성격별비용.py`.** (2026-09-09 조문화)
   원가를 「재료비 한 줄 100%」로 뭉개면 고정비가 사라져 **영업레버리지가 없어지고**, 비관에서 매출이 줄 때
@@ -4284,7 +3304,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
     ② 생산능력        → `판매량산정 = 능력` + `라인[]` : 라인 생산능력(A-668+2j) × 가동률 × 수율(A-273 · 277 꼴) = 판매량
     ③ 시장×점유율     → **대조 줄로만** 선다(`점유율대조 = 예` — 시장 규모 · 점유율 A-281 · 285 꼴, 4번 069 · 070 꼴). 값에 쓰지 않는다 —
                         시장 규모가 출처 · 분모 문제(`제약.산업상한`)를 안고 있어서다. 시장으로 판매량을 세우려면 그 수량을 `직접` 판매량에 적고 근거를 남긴다
-    ④ 목표 역산       → v13 에서 걷었다 — 목표 매출에서 판매량을 거꾸로 푸는 길이 없다. 목표는 대조(점유율 · 역산 절)로 본다
+    ④ 목표 역산       → v13 에서 걷었다 — 목표 매출에서 판매량을 거꾸로 푸는 길이 없다. 목표는 대조(점유율 · 역산)로 본다
     ⑤ 점유율+생산능력 → ②로 세우고 ③을 대조로 붙인다(`점유율대조 = 예`)
     ⑥ 매출성장률      → `경로 = 증가율`(기본)
     ⑦ 잔고 소진 · 저량 → `판매량산정 = 저량`(굴림: 유입 A-57s · 유출률 A-57(5+s) · 전환율 A-58s — 아래 ⑦ 절). 판매량이 서 있는 양이면 `판매량꼴 = 저량`
@@ -4538,7 +3558,8 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   `구조.법인세.공제구분 = 가름` 이면 공제대상이 아닌 자산군 — 건물 — 의 몫은 뺀다).
   (v12 판 기록: 옛 엔진과 워크북은 전략 투자를 빼고 곱했고 같은 날 고쳤다)
   **⑰ 은 이제 처분이 없는 자리를 오류로 멈춘다** — 살아 있는 법령이 값에도 `미반영사유` 에도
-  안 닿았을 때, 조사가 「상」으로 매긴 축이 비었고 `안담은사유` 도 없을 때. 경보는 지나칠 수
+  안 닿았을 때, 조사가 「상」으로 매긴 축이 비었고 `안담은사유` 도 없을 때(축의 `priority` 가 순위 정수면 1 부터
+  `자체검사문턱.json` 축상순위까지가 「상」 이다. 판단값, 기본 3. 축배선으로 가정 줄에 이은 축은 담은 것으로 센다 · 2026-12-03). 경보는 지나칠 수
   있어서다(위 한화오션 — 한 줄이라 지나쳤다). 법령은 `_raw/외부제약.json` 과 가정 `제약.법령` 을
   **둘 다** 본다 — 가정에 옮겨 적지 않은 법령이 바로 새는 자리다.
 
@@ -4614,7 +3635,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   값을 먼저 쌓고 이름을 나중에 붙이면 「비관」이 실제 최악보다 온건해진다.
   **가정 시트에 이름·세계 서술·관측 근거를 적을 자리를 만들고, 첫 시트에 세 줄을, 시트마다의 띠에 이름을 수식으로 올린다**
   **이름은 세계를 말한다**(2026-10-25 R1) — 근거 범위 안의 자리 말(하단 · 상단 · 가운데 · 중앙 · 중간값 · 하한 · 상한 · 분위 · 범위 · 아래 끝 · 위 끝 · 끝값 —
-  `레터원고.위치말`)이 이름에 들면 레터 원고 요건 「시나리오 이름 꼴」 이 누락으로 센다. 시나리오 이름은 매개의 위치가 아니라 세계를 말한다
+  이런 자리 말)이 이름에 들면 시나리오 이름이 아니다(기계 검사는 없다. W 갈래와 사람이 본다). 시나리오 이름은 매개의 위치가 아니라 세계를 말한다
 - **비관은 「하나의 이야기」다. 「모든 다이얼을 최악으로」가 아니다.**
   다이얼을 전부 나쁜 쪽으로 한 칸씩 미는 것이 흔한 방법이다. **각 칸은 다 그럴듯한데
   동시에 다 일어날 확률은 아무도 세지 않는다.** 그렇게 지으면 비관은 시나리오가 아니라
@@ -4681,7 +3702,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   시트에는 축인지 딸린 것인지를 표시한다
 - **무엇을 축으로 삼을지는 감이 아니라 민감도가 정한다.**
   기준을 고정하고 한 묶음씩 뒤집어 주당가치가 몇 % 움직이는지 먼저 잰다 — `python 스크립트/거친바퀴.py 가정.json --시나리오값` 이 묶음마다 그 줄의
-  비관 · 낙관 값으로 뒤집은 주당가치 변동과 ±5% 판정을 낸다(S9-14 — 엔진 `민감도.시나리오값덮기` · 레터의 시나리오 폭포와 같은 덮기).
+  비관 · 낙관 값으로 뒤집은 주당가치 변동과 ±5% 판정을 낸다(S9-14 — 엔진 `민감도.시나리오값덮기`).
   **그 민감도는 배선된 모형으로 잰다** — 동인 지도 v0 의 `구조`(원가 줄 산식 · 인건비 · 유지규칙 · 운전자본)를 건 엔진의
   거친 민감도다. 매출비율 한 칸짜리 잠정 원가로 잰 순위는 판가 · 물량 축의 순위를 뒤집을 수 있다(「모델링 요청을 받으면」 · 2026-10-16).
   **±5% 안에 드는 묶음은 시나리오로 가르지 않는다.** 결과 폭만 넓히고 설명을 더하지 않는다.
@@ -4697,7 +3718,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   선언과 실제를 견준다). **상수로 두고 매출만 올리면 낙관 마진이 관측 최고를 넘는다**
 - **안 움직이는 줄도 갈라 적는다.** (2026-10-25 M1 — 레터 재구성 계약 0절 8)
   축(driver)과 딸린 것(`딸린행`)을 적었으면, 그 이야기에서 **움직이지 않는 줄과 그 까닭**을 `시나리오이야기.<쪽>.그대로[]`(`{"줄": 번호, "까닭": 글}`)에 적는다.
-  「매출은 미는데 판관비 · 인건비는 왜 그대로인가」가 레터 시나리오 절에 한 문장으로 서야 한다 — 고정비라서 그대로인 것은 판단일 수 있고, 판단이면 말한다.
+  「매출은 미는데 판관비 · 인건비는 왜 그대로인가」가 한 문장으로 서야 한다 — 고정비라서 그대로인 것은 판단일 수 있고, 판단이면 말한다.
   `줄` 은 12번 가정 행 번호(딸린행과 같은 번호) · 시트 이름(매출 · 원가 · 판관 · 인건비 · CAPEX · 운전자본 · 세금) · 「시트:줄」 가운데 하나다. 갈린 칸을 그대로라 적거나
   움직인 시트를 그대로라 적으면 선언과 값이 어긋난 것이다(경보). 값은 고치지 않는다 — 따라가야 하면 배선(원가 줄 연동기준 · 인원경로 · 유지규칙 · 회전일수)이나
   딸린행으로 잇고, 아니면 까닭을 적는다. **이 조문의 집행기는 자체검사 52 와 `시나리오전파.py` 다.** driver 의 종류마다 따라가야 할 시트(범용 표 — `시나리오전파.규칙표`):
@@ -4794,7 +3815,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   사이클 회사는 최근 실적을 그대로 잇는 **현재 마진 외삽 판**(영구기간 영업이익률 = 최근 실적 열)을 함께 셈한다. 종가가 범위 밖이면 **시장 판** 하나 —
   종가 쪽 시나리오의 영구기간 영업이익률을 실측 분위 끝 · 현재 마진 가운데 그 쪽 끝으로 옮긴 판 — 을 보조로 셈한다(기준 · 비관 · 낙관 값은 그대로)
 - **이름표가 값과 어긋나지 않게 한다.** 「○○년 수준」 이름표는 그 해 실적 영업이익률과 0.2%p(설정) 안이어야 하고, 이름표의 방향 말(「원가 개선」 · 「물량 회복」)과
-  가정 값의 방향(기준 대비)이 같아야 한다(부정 「늘지 않고」 는 뒤집어 읽는다). 어긋나면 경보 · 역산 절에 그 사실을 싣는다 — 이름표를 고치거나 값을 고친다
+  가정 값의 방향(기준 대비)이 같아야 한다(부정 「늘지 않고」 는 뒤집어 읽는다). 어긋나면 경보한다 — 이름표를 고치거나 값을 고친다
 
 ### 관측 밖으로 미는 근거는 외부 제약뿐이다 (2026-09-11 신설, 기아 회차)
 
@@ -4878,6 +3899,8 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
 | `기저율.py` | 0 · 3-1 · 4 · 7 | 전 상장사 11년 패널(공용 캐시 — 원화면 KR · 달러면 US · 2026-10-22)의 3 · 5년 매출 CAGR 분위(규모 · 산업) · 영업이익률 평균 회귀(분위 추적 · 계수) · 시나리오 경로의 자리(두 창) · 5년 평균 · 영구 이익률의 드묾 | `기저율.json` |
 | `sec_fsds_패널.py` | 0 | 미국 패널 짓기 — SEC FSDS 분기 ZIP → 연차 양식(10-K · 20-F · 40-F) · 비차원 · 연결 실체 · ddate = period · filed 최신 → `주요계정_{회계연도}.csv` · `산업분류.csv`(SIC). `기저율.py --받기 --국가 US` 가 부른다 | 공용 캐시 `기저율/US/` |
 | `조합이례도.py` | 3-1 · 4 | (5년 CAGR · 평균 이익률 · 이익률 폭) 조합의 D²(MCD) · 경험 백분위 · 자기 과거 최근접 해 | `조합이례도.json` |
+| `짝기저율.py` | 4 · 7 | 변수 짝의 실증 기준 — 국내 상장사 표본에서 성장대별로 CAPEX ÷ 상각 · 자산 회전 · 증분 영업이익률 · 판관비율 · 운전자본이 실제로 어디에 있었나(분위)와 정합 규칙이 실제로 선 빈도. 정합 경로표가 읽는다. 값을 정하지 않는다 | `{공용}/기저율/짝기저율_KR.json` |
+| `정합경로.py` | 4 · 7 | 회계연도별 정합 경로표(매출 · 판매량 · 인원 · 1인당 매출 · 비용률 · 증분 영업이익률 · CAPEX ÷ 상각 · 순운전자본 · ROIC)와 짝 판정(같은 방향 · 어긋남 · 재료 없음 — 투입단가 전가 · 환율 노출 · 줄 계단 · 산업 대표값 대조 포함) · 시나리오 대조. 자체검사 69 가 같은 함수를 쓰고 레터 부록(`레터경로.py`)이 산출을 읽는다 | `정합경로.json` |
 | `이례표시.py` | 2(A3 뒤) · C2 뒤 | 앵커 · A3 회전일수 · 성격별 비용 비율 · 유사기업 βU · PER · PBR 의 Modified Z 표시 · 「반복되면 일회성 아님」 | `이례표시.json` |
 | `문장비교.py` | 2 · 분기 점검 | 연도별 사업보고서 「사업의 내용」의 새 · 빠짐 · 바뀐 문장 · 숫자 바뀜 · 구조 변화 낱말 | `문장비교.json` |
 | `표현실현.py` | 2-1(B2 CP3) | 공시가 말로 준 물량 · 단가 변동과 품목별 수익 주석이 허용하는 실현의 짝 · 넓은 표현 · 공시와 구두가 갈린 분기 | `표현실현.json` |
@@ -4927,7 +3950,7 @@ v18 「권장 표현」 목록(템플릿 문장을 만든다) · 8단계 점검 
   **패널의 생존 편향을 적는다** — 창의 양 끝 해가 다 있는 회사만 담기므로 성장 분위는 실제보다 덜 드물게 나온다(경보 글에 함께 싣는다).
   **연결(2026-10-25 본선)** — 신호 실행기 「끝」 단계 396(DCF 적합성 395 뒤 · 변수카드 앞)이 재료 「가정:도착점.켜기」 로 돌린다(블록이 켜진 가정에서만 · 아니면
   「해당 없음」 으로 건너뛰고 실패로 세지 않는다). 종료 1 은 실행기가 「돎(경보)」 으로 읽는다. `신호파일.엔진값파일` 에 들어 가정보다 오래되면 51 이 「다시 돌리지 않았다」
-  경보를 낸다. 레터에 가드 고지를 싣는 일(레터 SKILL · `레터3분.py` — Y3 가드 조문 6절 제안)은 **다음 묶음**이다.
+  경보를 낸다. 가드 고지를 워크북에 싣는 일(Y3 가드 조문 6절 제안)은 **다음 묶음**이다.
   남긴 것(Y3 가드 조문 7절) — 성숙 동종(C2 운영 동종) 분위 · 매출총이익률 근거 범위 · 상장사 생존 기저율 표 · 단계별 확률(rNPV) · 비관 · 낙관 판의 한계 ROIC.
   실측(2026-10-25 · 공용 KR 패널 2,681곳 · 2015 ~ 2025 · 키트 예시 가상 회사에 시험 블록): 기준 134,800 → 도착 300,000 백만원(10년 8.3%) 같은 규모(1천억 ~ 1조) 79백분위 ·
   기준 58,600 → 600,000(26.2%) 전체 99 · 같은 규모 97백분위 경보 · 목표 마진 25% 이상인 5년 창 1.4% 경보 · 한 번 도는 데 약 5초
@@ -5024,6 +4047,10 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
 - **기법은 후보 · 확률 · 근거범위만 낸다. 고르는 것은 사람이다.**
   구조 블록 시작연도 · 정점 영구화 금지 · 잔여 기간 길 · 판단 칸 값은 도구가 정하지 않는다. 도구의 `제안[]` 은 그 자리에 옮길 후보이고,
   옮겼으면 근거 칸에 도구 이름 · 딱지 · 확률을 적는다. **제안을 가정에 붓는 도구는 없다** — 붓는 순간 블랙박스다
+- **기법 산출을 읽고 쓸지 적는 눈은 S 갈래다.**
+  `기법검토.py` 가 기법마다 상태, 까닭, 제안이 닿는 가정 칸, 주의 표지를 `_raw/기법검토_재료.json` 에 묶는다. S 갈래(`.claude/갈래/S_기법검토.md`)가 그것을 읽어
+  기법마다 「쓴다, 참고만, 해당 없음, 재료 부족(되돌림)」, 제안마다 「반영 권고, 미반영 권고, 사람이 정함」 을 `_raw/기법검토.json` 에 적는다.
+  `기법검토.py --대조` 가 지어낸 숫자와 빠진 판정을 막는다. S 도 값을 정하지 않는다. 반영 권고가 가정에 닿았는지, 되돌린 재료가 채워졌는지는 자체검사 72(R-185)가 본다
 - **기존 규칙은 그대로 돈다. 기법은 그 옆에 선다.**
   고정 배수 단절(⑱ `_현구조`) · 사분위 국면 · 글자 일치 짝(㊷) · 반올림 충돌(M-09) · 단일 유출률이 그대로 판정하고, 기법은 「둘 다 · 통계만 · 휴리스틱만」을
   적는다. 기법 산출이 없으면 키트는 2026-10-20 판과 똑같이 돈다 — 회귀 기준선이 움직이지 않는 까닭이다
@@ -5031,11 +4058,17 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
   도구마다 최소 표본(변화점 5해 · 국면 2국면 6점 · 수축 동종 3 · 상태공간 최소 기간 · 계절추세 최소 분기 · 코호트 13번 실적 해)을 설정에 두고, 밑이면
   `폴백` 칸에 「기존 규칙 그대로」를 적고 신호는 「표본 부족」(참고) 하나다. **모자란 표본으로 낸 확률은 확률이 아니다**
 - **확률이라고 부르는 것의 뜻을 적는다.**
-  변화점의 「확률」은 블록 부트스트랩 안정도(잡음을 다시 뽑아도 그 자리에 서는 비율)이고 베이즈 사후확률이 아니다 · 국면 확률은 HMM 평활 사후확률이다 ·
-  수축 · 코호트의 구간은 근사 신용구간이다. 근거 칸 · 레터에 옮길 때 그 뜻을 바꿔 쓰지 않는다
+  변화점의 「확률」은 블록 부트스트랩 안정도(잡음을 다시 뽑아도 그 자리에 서는 비율)이고 베이즈 사후확률이 아니다(거짓 양성을 거르지 못한다. 산출 `확률뜻` 과 화면이 이를 밝힌다) · 국면 확률은 HMM 평활 사후확률이다 ·
+  수축 · 코호트의 구간은 근사 신용구간이다. 근거 칸 · 요약 글에 옮길 때 그 뜻을 바꿔 쓰지 않는다
 - **사이클 회사의 국면 전환은 구조 단절이 아니다.**
   변화점이 이익률 · 증가율 지배이고 사이클 판정(`정상화.사이클판정`)이 섰으면 「국면 전환 — 사이클의 일부」로 달고 구조 블록 후보에서 뺀다. 저점은 다른 회사가 아니다.
-  거친 바퀴 `_구조해` ⑥ 이 빼는 것도 「구조 변화 후보」 앞 구간뿐이다
+  거친 바퀴 `_구조해` ⑥ 이 보는 것도 「구조 변화 후보」 뿐이다
+- **거친 바퀴는 변화점만으로 과거 해를 빼지 않는다(2026-12-01).**
+  변화점 후보(「구조 변화 후보」, 확률이 문턱 이상)가 서도 매출 증가율 근거 범위, 순위, 멈춤 문항은 종전 규칙(`관측.구조블록시작연도`, 사업결합, A2 구조 단절 후보,
+  모름 배수)대로 선다. 고정 배수 자(한해배수, 누적배수)가 같은 해를 짚은 후보만 종전처럼 앞 구간을 뺀다. 변화점만 짚은 후보는 한 표 그 줄의 비고에
+  「변화점 후보 … 자르면 근거 범위는 지금 A, 자른 뒤 B」 로 나란히 싣는다. 과거 창을 자르는 자리는 `관측.구조블록시작연도` 하나이고 사람이 적는다.
+  까닭: 연 6~15점의 합성 자료에서 변화가 없는 독립 잡음의 3~6할, 완만한 추세의 대부분에 거짓 변화점이 서고, 부트스트랩 확률은 이를 거르지 못한다
+  (이미 맞춘 구간 평균 둘레에서 잔차를 다시 뽑아 자기 확인이 된다). 관측이 10해 미만이면 변화점 산출과 화면이 「짧은 자료」 표지를 싣는다(문턱 10 은 판단값이다)
 - **동종 사전은 정의가 다른 지표의 분포다 — 근거강도는 「유추」다.**
   수축은 동종의 기능별 탄력성(매출원가 · 판관비 · 연구개발비)을 노드 탄력성의 사전으로 쓴다. 정의가 같지 않으므로 사후 평균을 [계산]으로 올리지 않는다.
   동인진단은 수축 결과를 읽지 않는다(사전이 자기 자신을 다시 먹는 순환)
@@ -5050,15 +4083,15 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
   시장 관측(가격 · 지수 — 계절추세의 선행지표)은 **T 까지 끝난 분기**의 실제 값을 예측 경로에 쓴다(T 뒤 값은 쓰지 않는다 · 적합은 기준 분기까지).
   산출의 `입력.평가기준일` · `입력.재무기준일`(없으면 평가기준일) 가운데 하나라도 가정과 다르면 그 산출은 낡은 것이다
   (잔여기간 길 ④ 는 금액을 내지 않고 「다시 돌린다」를 적는다 · A2 원천_조립의 `기준일` 도 F 와 대 본다 — 잔여기간 · 거친바퀴)
-- **레터에는 기법 이름을 쓰지 않는다.**
-  「PELT」 「HMM」 「칼만」 「sBG」 「스파이크-앤-슬랩」은 근거 칸 · 장부 · 멈춤 문항까지만이다. 레터에는 그 기법이 본 사실을 쓴다 —
-  「같은 처지의 회사들이 실제로 간 범위」 「분기 계절과 추세로 본 하반기 매출 범위」 「신규 가입자의 초기 이탈을 가른 유출률」. 레터 1부의 내부 기호 금지 조문과 같다
+- **독자가 읽는 글에는 기법 이름을 쓰지 않는다.**
+  「PELT」 「HMM」 「칼만」 「sBG」 「스파이크-앤-슬랩」은 근거 칸 · 장부 · 멈춤 문항까지만이다. 요약 글에는 그 기법이 본 사실을 쓴다 —
+  「같은 처지의 회사들이 실제로 간 범위」 「분기 계절과 추세로 본 하반기 매출 범위」 「신규 가입자의 초기 이탈을 가른 유출률」. 내부 기호 금지 조문과 같다
 
 **도구와 자리** — 단계 번호는 집대성이다. 설정은 도구 곁 `스크립트/*설정.json` 이고 결과를 보기 전에 정한 값이다(바꾸면 개정 이력에 날짜와 까닭).
 
 | 기법 | 도구 | 단계 | 무엇을 바꾸나 | 기존 규칙(폴백) | 읽는 곳 |
 |---|---|---|---|---|---|
-| 1 PELT 변화점 | `변화점.py` | 2(A3 뒤) | 구조 블록 시작연도 후보 · 단절 후보 | 고정 배수 · 부호 전환 | 정상화 표 ⑦ · 거친 바퀴 `_구조해` ⑥ |
+| 1 PELT 변화점 | `변화점.py` | 2(A3 뒤) | 구조 블록 시작연도 후보 · 단절 후보 | 고정 배수 · 부호 전환 | 정상화 표 ⑦ · 거친 바퀴 `_구조해` ⑥(변화점만으로는 빼지 않고 한 표 비고에 나란히 싣는다) |
 | 2 HMM 국면 | `국면.py` | 2(A3 뒤) | 평가기준일 국면 확률 · 정점 영구화 금지 후보 · 저점 국면 불리한 끝 | 사이클 신호 · 이익률 사분위 | 정상화 표 ⑦ · 통계범위(A-178 · 182 · 186) |
 | 3 경험적 베이즈 수축 | `수축.py` | E 뒤 | 탄력성 · 회전일수 · 비율의 사후 구간 | E 의 성격 사전 · 실적 범위 | 통계범위(A-7k4 · 판단칸) |
 | 4 진실 발견 | `진실발견.py` | 2-1(B1 · B2 뒤) | 충돌의 단봉 · 양봉 판정 · 병합 후보 | 충돌 전부 사람이 읽음 | 모순 장부 M-09 |
@@ -5068,7 +4101,7 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
 | 8 구조 시계열 | `계절추세.py` | 예측기간 규칙의 잔여 기간 | 잔여 기간 금액 후보 · 다음 두 해 증가율 구간 | 길 ①~③ | 잔여기간 길 ④ · 통계범위 |
 | 10 정보가치(2026-10-22) | `정보가치.py` | 3-1(거친 바퀴 뒤 · 멈춤 앞) | 한 표의 칸마다 `범위출처`(판단 칸은 동인 지도의 칸 범위출처)를 `축소가능사전.json` 에 대 보아 좁힐 갈래 · 예상 축소율 · 종류(줄어듦 · 줄어들지 않음 · 섞임)를 붙이고, 정보가치 = 최대변화 × (1 − 축소율)로 **조사 배분표**(갈래 예산을 먼저 쓸 칸)와 **축 후보**(조사해도 폭이 남는 무거운 칸)를 가른다 | 결정 3(상위 3 ∩ ±5% — 기울기만) | 멈춤 통지(조사 배분표를 문항 옆에) · 워밍 창 갈래의 `우선` · 자체검사 51 |
 | 11 계수 사전(2026-10-23) | `계수사전.py` · `계수사전설정.json` | 3-1 앞(패널만 있으면 언제든) · 수축.py 의 폴백 | 두 패널(KR · US)의 본표 열만으로 **산업 2자리 × 연동 계수 사전**을 낸다 — 비용 반응 β1 · 하방 경직성 β2(판관비 · 매출원가 — Anderson · Banker · Janakiraman 2003 Model I: Δln 비용 = β0 + β1 Δln 매출 + β2 · D · Δln 매출, D = 매출 감소) · 증분 Sales-to-Capital(3해 창 Δ매출 ÷ Δ유형자산 — ㊹ 과 같은 자) · Net CapEx/매출 · CapEx/상각 · 잔존연수(순액 ÷ 상각) · 회전일수 반응 δ · 수익성 평균 회귀 λ(Huber). 회사 추정(점추정 · 표준오차)을 **Vasicek 수축 w = τ² ÷ (τ² + se²)** 로 당겨 적용값 · 구간 · w(회사 자료가 말한 몫)를 제안하고, 가정 칸 859 · 156(역수)을 산업 분포에 대 본다(꼬리 밖 경보 · 사분위 밖 참고). 산업 β2 가 유의하게 음수면 「하방 경직성」 참고 — 키트 E 식(대칭)은 하락 시나리오에서 비용을 실제보다 많이 깎는다(동인진단.탄력성이 `비대칭` 을 덧붙인다 — b · 구간은 종전 그대로). 회전일수가 한 값인데 산업의 호황 · 불황 중앙값이 다르면 「국면값」 참고. 회사가 5곳 미만인 산업은 전체(국가)로 올라간다 | 값을 정하지 않는다 · 파일이 없으면 종전 그대로(수축.py 는 동종 사전 → 패널 사전 → 기존 규칙 차례) | 근거 칸 · 거친 바퀴 범위 후보 · 자체검사 51. 실측(2026-10-23): US 풀 β1 0.28 · β2 −0.08(유의 · 판관비 — 미국 1979~98 문헌 0.55 · −0.19 보다 낮다 — 전 제출인 · 근사 판관비) · KR β2 +0.04(경직성 없음) · 잔존연수 중앙값 KR 12.5해 · US 4.0해(US 감가상각 태그가 상각 포함 — 근사) · λ KR −0.25 · US −0.22(반감 2.4 · 2.8해) |
-| 12 결합 민감도(2026-10-23) | `결합민감도.py` | 3-1 거친 바퀴 뒤 · 7 민감도와 나란히 | 거친 바퀴 한 표의 **근거 범위 안에서 손잡이 전부를 라틴 하이퍼큐브로 함께** 흔들어 엔진을 수백 판 돌린다(대리 함수 대신 엔진 자체 — 무디스 「Deep-learning the cash flow model」 2020 의 질문을 우리 식으로). 주당가치 분위(5 · 25 · 50 · 75 · 95) · 기준 위치 · 비대칭, 표준화 회귀로 주효과 R² 와 **상호작용 · 비선형 몫(1 − R²)**, 손잡이별 몫, 상위 손잡이끼리의 곱항으로 **쌍 상호작용** 순위, 「하나씩 잰 폭의 합 ↔ 함께 흔든 폭」 비. 균등 추출은 확률 주장이 아니다(범위 안 어디든 같은 무게라는 가정) — 레터에 확률로 쓰지 않는다. `--참고폭` 은 근거 범위 없는 손잡이를 ±10% 참고 폭으로 더한다(참고 표시) | 값을 정하지 않는다 · 토네이도(하나씩)는 그대로 | 상호작용 몫 ≥ 20% · 쌍 상호작용 ≥ 주효과의 20%(둘을 같이 선언 — 시나리오 규칙의 driver 묶음) · 결합 하단 0 이하(참고) · 엔진 실패 비율 > 10%(경보) · 자체검사 51. 실측(설비동인형 예시 · 참고폭 39 손잡이 · 300판 · 49초): 주효과 R² 0.98 · 상호작용 2% · 가동률 × 수율 곱항이 주효과의 19% |
+| 12 결합 민감도(2026-10-23) | `결합민감도.py` | 3-1 거친 바퀴 뒤 · 7 민감도와 나란히 | 거친 바퀴 한 표의 **근거 범위 안에서 손잡이 전부를 라틴 하이퍼큐브로 함께** 흔들어 엔진을 수백 판 돌린다(대리 함수 대신 엔진 자체 — 무디스 「Deep-learning the cash flow model」 2020 의 질문을 우리 식으로). 주당가치 분위(5 · 25 · 50 · 75 · 95) · 기준 위치 · 비대칭, 표준화 회귀로 주효과 R² 와 **상호작용 · 비선형 몫(1 − R²)**, 손잡이별 몫, 상위 손잡이끼리의 곱항으로 **쌍 상호작용** 순위, 「하나씩 잰 폭의 합 ↔ 함께 흔든 폭」 비. 균등 추출은 확률 주장이 아니다(범위 안 어디든 같은 무게라는 가정) — 독자 글에 확률로 쓰지 않는다. `--참고폭` 은 근거 범위 없는 손잡이를 ±10% 참고 폭으로 더한다(참고 표시) | 값을 정하지 않는다 · 토네이도(하나씩)는 그대로 | 상호작용 몫 ≥ 20% · 쌍 상호작용 ≥ 주효과의 20%(둘을 같이 선언 — 시나리오 규칙의 driver 묶음) · 결합 하단 0 이하(참고) · 엔진 실패 비율 > 10%(경보) · 자체검사 51. 실측(설비동인형 예시 · 참고폭 39 손잡이 · 300판 · 49초): 주효과 R² 0.98 · 상호작용 2% · 가동률 × 수율 곱항이 주효과의 19% |
 | 9 지속성(2026-10-22) | `지속성.py` | 3-1 앞(패널만 있으면 언제든) | 변수마다 되돌아가는 속도 — 같은 집단(KR · US 패널)의 연도 간 순위상관(1 · 3 · 5년) · AR(1) 반감 햇수 · 중앙값 아래 · 위 비대칭 · 10분위 수렴 · 연속 중위 초과 → 경로 형태(수렴형 · 느린수렴형 · 지속형)와 가정 칸 대조(수렴형 변수를 다섯 열에 한 값으로 · 수준 변수를 크게 옮김) | 곧은 선(놓치기 쉬운 다섯 둘째) | 자체검사 51 · 근거 칸(거친 바퀴 한 표에는 안 실린다 — 범위가 아니라 형태) |
 
 - **민감도는 기울기고 정보가치는 기울기 × 줄어드는 몫이다(2026-10-22).** 같은 ±8% 라도 주석을 안 읽어 넓은 유지율은 A3 를 더 돌리면 좁아지고(조사로 줄어드는
@@ -5128,9 +4161,9 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
   k = 10 은 기준 해 2015 한 해로 띠만 선다. 주석 변수(2023~)도 같은 까닭으로 아직 서지 않는다.
 - 근거 표 문장: 정직 평가가 서지 않은 띠는 「보정 없음 — 패널 짧음」 으로 적는다(「보정 없음」 의 까닭을 이름으로).
 
-레터 · 워크북(W9) — 근거 표 · 17번 시트가 「보정 뒤」 띠를 실을 때, 꼬리별을 켜면 위 · 아래 끝의 배수가 다를 수 있다 — 표시는 `사후대조.q글`(「q 아래 a · 위 b」). 지금 채택(대칭)에서는 하나다. / 레터 본문에는 방식 이름을 쓰지 않는다 — 「지난 11년 백테스트로 넓고 좁음을 맞춘 띠」. 부록 A 한 줄에 「분할 등각 보정 · 최근 5해 · 시점을 지켜 평가(rolling origin)」.
+워크북(W9) — 17번 시트가 「보정 뒤」 띠를 실을 때, 꼬리별을 켜면 위 · 아래 끝의 배수가 다를 수 있다 — 표시는 `사후대조.q글`(「q 아래 a · 위 b」). 지금 채택(대칭)에서는 하나다. / 독자 글에는 방식 이름을 쓰지 않는다 — 「지난 11년 백테스트로 넓고 좁음을 맞춘 띠」.
 
-레터 · 워크북이 읽을 키(W8):
+워크북이 읽을 키(W8):
 
 | 자리 | 키 | 뜻 |
 |---|---|---|
@@ -5138,9 +4171,9 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
 | 같은 파일 | `제안[자리 「A-n(같은 집단 80% 띠 …)」].근거범위` · `근거범위_보정전` | 1 · 2년 뒤 범위(보정 뒤 · 없으면 보정 전) |
 | `_raw/기저율.json` | `비율자리[번호].집단별[].보정["1년 뒤"]` · `자리[].백분위` · `백분위_보정전` · `보정q` | 비율 칸의 같은 집단 자리(보정 전 → 뒤) |
 | `_raw/거친바퀴.json` | `표[].같은집단띠` | 한 표 줄의 참고 띠 |
-| 공통 | `보정.상태` | 있음 · 없음 · 낡음 — 레터는 「보정 없음」 이면 보정 전 띠만 쓰고 그 사실을 적는다 |
+| 공통 | `보정.상태` | 있음 · 없음 · 낡음 — 「보정 없음」 이면 보정 전 띠만 쓰고 그 사실을 적는다 |
 
-레터 본문에는 기법 이름을 쓰지 않는다 — 「같은 업종 상장사 가운데 자리 · 지난 11년 백테스트로 넓고 좁음을 맞춘 띠」. 방법 이름(분할 등각 · split conformal)은 부록 A 한 줄.
+독자 글에는 기법 이름을 쓰지 않는다 — 「같은 업종 상장사 가운데 자리 · 지난 11년 백테스트로 넓고 좁음을 맞춘 띠」.
 
 **회차 결함 범용 수정(2026-10-24 W10).**
 - **변화점 회전율 단위 맞춤** — 매출(관측 시계열)과 유형자산 순장부(A3)의 금액 단위가 다르면 회전율이 10^3 · 10^6 배로 찍혔다. 해들의 가운데 값이 [0.01, 100] 에 들도록
@@ -5155,10 +4188,10 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
 **실행기 — 단계 표 한 곳(2026-10-23 밤).** 신호 · 통계 도구의 목록과 실행 차례는 `스크립트/신호단계.json` 한 파일이다.
 `신호파일.목록`(자체검사 51 · 모순장부 M-10 · 거친바퀴 기저율 자리 · 닫힘검사)도 이 파일에서 나온다 — 새 도구는 이 파일에 한 줄(산출 · 도구글 · 명령 ·
 단계 · 차례 · 재료)을 넣으면 목록과 실행기에 함께 든다. 돌리는 것은 `python 스크립트/신호돌리기.py 가정.json [--거친바퀴] [--받기]` 하나다 —
-앞(관측 · 시계열 · 구조 · 패널) → [거친 바퀴] → 뒤(정보가치 · 결합민감도 · 민감도격자 · 닫힘검사) → 끝(변수카드). 재료(공용 패널 · `_raw` 파일)가
+앞(관측 · 시계열 · 구조 · 패널) → [거친 바퀴] → 뒤(정보가치 · 결합민감도 · 닫힘검사) → 끝(변수카드). 재료(공용 패널 · `_raw` 파일)가
 없으면 건너뛰고 까닭을 `_raw/신호돌리기.json` 에 적는다. 네트워크 도구(주석태그 · kam추출 · 관세청수출입)는 `--받기` 일 때만이고, 가정 밖 인자가
 필요한 도구(관세청수출입 `--hs`)는 실행기가 인자를 짓지 않는다. **거친 바퀴는 앞 단계 산출이 있어야 통계범위 · 기저율 자리를 싣는다** — 회차 구동은
-2-2(동인 지도 v0) 뒤 · 3-1(거친 바퀴) 앞에서 `--단계 앞`, 3-1 뒤에서 `--단계 뒤`, 7-1(레터) 앞에서 `--단계 끝` 을 부른다(또는 한 번에 `--거친바퀴`).
+2-2(동인 지도 v0) 뒤 · 3-1(거친 바퀴) 앞에서 `--단계 앞`, 3-1 뒤에서 `--단계 뒤`, 7-1(워크북 요약) 앞에서 `--단계 끝` 을 부른다(또는 한 번에 `--거친바퀴`).
 「끝」 단계에는 변수카드 앞에 **DCF 적합성**(`DCF적합성.py` · 차례 395 — 2026-10-25)이 돈다. 규칙은 「대안 평가 규칙」 절의 DCF 적합성 조문이다.
 그 뒤 차례 396 · 397 에 **도착점가드** · **확률가중**(2026-10-25 Y3)이 돈다. 재료 꼴 「가정:<점 경로>」 가 이때 생겼다 — 가정 파일의 그 칸이 참일 때만 돌고(지금은 `도착점.켜기`),
 아니면 「해당 없음」 으로 건너뛴다. 규칙은 「기저율 · 이례 신호 규칙」 절의 도착점가드 불릿과 주당가치 규칙의 확률 가중 불릿이다.
@@ -5207,7 +4240,9 @@ QCEW 전국 연간 `oty_annual_avg_emplvl_pct_chg`(민간 · NAICS 4자리 · �
 - **원화 · 달러가 아닌 표시통화도 같은 도구로 간다(S7-12).** `market_data.py --country {ISO 두 글자 또는 다모다란 국가 이름}` —
   ERP · 부도 스프레드 · CRP 는 같은 ctryprem 국가 행에서 읽고, 국채는 ① `--국채수익률`(+ `--국채출처` — 그 나라 공표 값을 사람이
   출처와 함께 준다) 또는 ② `--기대물가 현지,미국`(다모다란 대체식: 미 국채 10년 × (1 + 현지 기대물가) ÷ (1 + 미국 기대물가) − 1 —
-  확인상태 「참고」)로 낸다. 둘 다 없으면 「확인 불가」 — 비슷한 나라의 값으로 메우지 않는다. 대체식 값에서도 부도 스프레드를 뺀다
+  확인상태 「참고」)로 낸다. 둘 다 없으면 「확인 불가」 — 비슷한 나라의 값으로 메우지 않는다. **대체식 값에서는 현지 부도 스프레드를 빼지 않는다** — 달러 무위험이자율을
+  물가 차로 옮긴 값이라 그 자체가 현지 통화의 무위험이자율이다(현지 국채를 거치지 않아 현지 부도 위험이 들어 있지 않다. 빼면 두 번 뺀다).
+  도구는 이때 Rf 차감 칸(부도스프레드)을 0 으로 제안하고, 국가 행의 부도 스프레드는 타인자본비용의 스프레드 칸에만 얹는다
 - 네이버페이 증권 시장지표를 무위험이자율에 쓰지 않는다 —
   미국 국채 일별 시세표가 비어 있어 값이 안 온다.
   `/무위험이자율` 명령어와 이 절은 같은 출처를 가리켜야 한다
@@ -5464,7 +4499,7 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
   다음 결정 시점이 언제인지가 판매단가 가정(34 꼴 · 6s3)과 영구기간 열을 정하는 원가 줄 가정의 근거 칸에 들어간다.
 - **재무 약정·한도는 비관 시나리오의 재료다.** 사채 한도 일몰(한국전력 2027 말 5배→2배),
   총차입금/EBITDA covenant(LGES EIB waiver 진행 중)는 값에 직접 실리지 않아도 **비관 서사와
-  Kd 근거 칸에 적고 레터 Limitations 에 남긴다.**
+  Kd 근거 칸에 적는다.**
 - **원가 쪽 울타리가 다섯째 범주다 — `제약.원가[]`.** (2026-10-16 신설) 법령 · 고시가 원가의 경로를 정하는 자리다 —
   전기요금(제조 동력비) · 배출권 · 최저임금 · 근로시간 · 환경 설비 의무 투자 · 세법상 상각 한도. 항목마다 이름 · 조문 · 규칙 ·
   `경로`(연도 → 비율 또는 금액) · `닿는_원가줄`(원가 줄 k · 인건비 · 투자 · 법인세) · `영구화금지` · 출처 · 기준일 · 확인상태 · 태그를 적고,
@@ -5501,7 +4536,31 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
   「확인완료」로 올리지 않는다 — **검증이 잘 되지 않는다는 한계가 값과 함께 다녀야 한다**
 - **추정기간 내내 같은 값이 유지된다고 가정한다.** 연도별로 다르게 만들지 않고 단일 값으로 낸다.
   그 가정을 비고 칸에 적는다. EIU 같은 유료 전망 자료가 없는 상황에서 할 수 있는 최선이다
+- **직전 실적 한 값으로 끝내지 않는다. 공개 전망과 맞댄다(`python 스크립트/거시전망.py --가정 <가정> --country <KR · US>`).** 키 없이 열리는 전망
+  (IMF 세계경제전망의 물가 · 실질 성장 다섯 해, OECD Economic Outlook 의 물가 · 1인당 보상 · 노동생산성 · 잠재성장률 두 해, 미 재무부의 명목 · 물가연동 10년)을
+  `_raw/거시전망_{국가}_{평가기준일}.json` 에 담고 대조표를 낸다. 값을 가정에 넣는 도구가 아니다. 묶인 가정이 같은 세계를 말하는지 보는 재료다
+  - **물가(106)** — 예측 열은 직전 실적 값을 두되 전망 경로와 다르면 까닭을 근거에 적는다. 영구 열은 그 통화의 장기 기대 물가다.
+    무위험이자율에 담긴 기대 물가(명목 − 물가연동)와 견준다. 현금흐름의 물가와 할인율의 물가는 같은 값이다(명목 대 명목)
+  - **임금(504)** — 물가 + 실질임금으로 갈라 근거에 적는다. 실질임금 몫은 노동생산성 증가율과 견준다. 영구 열에서 임금이 물가보다 빨리 오르면
+    그만큼의 인당 생산성 향상(인원 증가 < 물량 증가)이 가정에 있어야 한다. 없으면 인건비율이 한 방향으로만 간다
+  - **영구성장률(212)** — 물가(106 영구 열) + 실질 성장으로 갈라 근거에 적는다. 내재 실질 성장을 경제의 장기 실질 성장 · 잠재성장률과 견준다.
+    음수면 영구히 줄어드는 회사라는 뜻이다 — Narrative 가 그렇게 말하고 있어야 한다
+  - **판매단가 · 원재료 단가의 영구 열** — 일반 물가와 다르게 두면 그 상대가격이 영구히 벌어진다는 뜻이다. 산업의 장기 가격 하락 같은 근거가 있을 때만 둔다
+  - **전망을 못 구했을 때 — 과거 평균이 유지된다고 본다.** 전망을 받지 못했거나 판이 평가기준일 뒤면 평가기준일 앞 해까지의 5년 평균을 쓰고
+    10년 평균을 곁에 둔다(도구의 `대체` 칸 — 확인상태 「참고(과거 평균 유지 가정)」). 근거에 「과거 n년 평균 유지」 라고 적는다. 5년과 10년이 크게
+    벌어지면 급등락한 해가 평균을 끈 것이다(2021~2023년 물가) — 그 해를 넣을지 뺄지와 까닭을 적고 고른다. 물가 · 임금 · 생산성에 쓰고,
+    회사 고유의 값(성장률 · 마진)에는 쓰지 않는다 — 그 값은 기저율과 동종에 견준다
+  - **판** — 판의 갱신일이 평가기준일 뒤면 「기준일 뒤 판」 이다. 근거로 쓰지 않고 방향만 본다(기준일뒤 규칙). 정의를 섞지 않는다
+    (소비자물가와 GDP 디플레이터 · PCE, 1인당 보상과 시간당 임금은 다른 자다)
 - **못 받으면 「확인 불가」로 적고 지어내지 않는다.** 네트워크가 막혀도 죽지 않고 확인 불가로 떨어진다
+- **산업 전체의 대표값은 따로 받는다(`python 스크립트/산업분포.py --대상 <거래소:티커> --가정 <가정>` · 줄을 아는 경우 `--산업 <줄> --지역 <US · EM · JAPAN · GLOBAL>`).**
+  다모다란 누리집의 산업별 파일에서 영업이익률 · 투하자본수익률 · 매출 ÷ 투하자본 · 재투자율 · 운전자본 · 유효세율 · 자본비용을 대상 지역과 세계 두 줄로 받아
+  `_raw/산업분포_{지역}_{자료의 해}.json` 에 담고, 영구 영업이익률 · 영구 ROIC · 영구 WACC · 영구 열 세율과 나란히 놓는다. **값이 아니라 자리다 — 가정에 넣지 않는다**
+  - 견주는 차례의 넷째다: 회사 실적 → 좁힌 동종(C2 운영 동종) → 같은 집단의 분포(기저율) → 산업 대표값 → 과거 평균. 앞의 셋이 서면 이 표는 곁에 두는 대조다.
+    동종이 셋에 못 미치고 기저율 패널도 없을 때는 이 표가 유일한 닻이다 — 그때도 값을 옮겨 적지 않고 「산업 대표값의 어느 쪽에 왜 두었는지」 를 근거에 적는다
+  - 집계값(합 ÷ 합)이라 큰 회사 쪽으로 쏠린다. 산업 줄은 매핑표의 넓은 업종이라 **운영 동종의 자가 아니다**(산업 βU 의 대용표지와 같은 까닭).
+    리스 · 연구개발을 조정한 열은 읽지 않는다. 자본비용은 달러 기준이고 그 판의 무위험이자율 위다 — 통화 · 시점이 다른 WACC 와 그대로 견주지 않는다
+  - 판은 평가기준일까지 닫힌 자료의 해로 고른다(12월 31일이면 그 해, 아니면 앞 해). 보관판이 없으면 「확인 불가」 — 다른 해 판으로 내려가지 않는다
 - 웹 검색 기록은 `market_data.py` 의 `웹검색_거시` 표에 출처 주소·기준일·적은 날과 함께 손으로 적는다.
   **적어 둔 기준일이 평가기준일에서 2년 넘게 떨어지면 쓰지 않는다** — 그 시점 값을 새로 찾는다
 - 회원가입·로그인·결제가 필요한 자료는 받지 않는다(ECOS·KOSIS 인증키가 그래서 빠져 있다)
@@ -5589,8 +4648,8 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
   현금보정 · 대상 지역 줄, 없으면 GLOBAL — 사전값)를 회귀의 정밀도로 가중한다: **w = τ² ÷ (τ² + SE²) · 사후 = w × 회귀 + (1 − w) × 업종**
   (τ = 업종 안 회사 βU 의 흩어짐 — 설정 `갭해석설정.json` 「베타축소.사전표준편차」 0.25). 결정계수가 낮은 대상 자체는 빼지 않고 표준오차가 커서 가볍게 들어간다.
   지주형 · 연결 지주 · 캡티브 · 차입 미확정 같은 **구조 사유**는 그대로 뺀다. `βU본값.축소규칙` 이 국내 · 미국 · 병합 조립기와 다시 셈의 기본값(`--기본값규칙 축소` —
-  옛 규칙은 `본값` · `세겹`)이고, 회귀와 업종이 30%(설정) 넘게 갈리면 ★ — **되묻는 자리는 그대로이되 판단 칸에 가중 결과를 기본값으로 보인다**. 레터 할인율 절에
-  회귀 βU(구성) · 업종 βU · 가중 몫 · 사후 · 채택값 표가 선다(재료 `유사기업βU` 의 「본값.축소」)
+  옛 규칙은 `본값` · `세겹`)이고, 회귀와 업종이 30%(설정) 넘게 갈리면 ★ — **되묻는 자리는 그대로이되 판단 칸에 가중 결과를 기본값으로 보인다**. βU 재료에
+  회귀 βU(구성) · 업종 βU · 가중 몫 · 사후 · 채택값이 남는다(재료 `유사기업βU` 의 「본값.축소」)
 - **회귀 βU · 산업 βU 를 대하는 순서는 하나다**(S7-07 — 종전 세 자리가 갈렸다: 대상회사 회귀 R² < 0.10 이면 매핑표 · C2 열화 경로는
   「매핑표로 때우지 않는다」 · 유사기업 표는 R² 무관 중앙값). **값을 보기 전에 정한 순서:** 본값 표본 ≥ 5곳이고 그 결정계수 중앙값
   ≥ 0.15 면 회귀 βU(개별 중앙값)가 기본값이다. 아니면 **산업 βU 를 선택지로 올린다** — 바꾸는 것은 「다른 방식」 이라
@@ -5608,8 +4667,8 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
   주식은 후순위다. **Ke ≤ 세전 Kd 는 재무론적으로 성립하지 않고, 스프레드가 1%p 를
   밑돌면 경기민감 산업에서는 거의 언제나 표본 문제다.** 실측(한화오션 2차):
   Ke 7.13% · 세전 Kd 7.10% 로 스프레드가 **0.03%p** 였다.
-    · **가장 흔한 원인은 회귀 창이 짧은 것이다.** 확정 출처(네이버 주봉)가 캔들 110개
-      상한이라 회귀가 2.1년에 그치는데, 그 구간이 해당 업종의 **저변동 상승 국면**이면
+    · **가장 흔한 원인은 회귀 창이 짧은 것이다.** 옛 출처(네이버 주봉, 2026-11-29 에 뺐다)는 캔들 110개
+      상한이라 회귀가 2.1년에 그쳤다. 상장 이력이 짧은 회사는 지금도 그렇다. 그 구간이 해당 업종의 **저변동 상승 국면**이면
       사이클 위험이 통째로 빠진다. 표본 수가 적으면 더 심하다
     · **처방은 셋이다** — ① 다모다란 산업 무차입베타(`스크립트/산업베타.py`, 지역 EM/GLOBAL)로
       바꾼다. 표본이 크고 창이 길어 사이클을 담는다 ② 부채베타를 반영해 리레버한다
@@ -5625,7 +4684,7 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
 - 회귀 사양: 평가기준일 T(창 끝) 기준 **과거 5년, 주간 로그수익률(약 260주)**. (2026-10-16 결정 8 — 종전 3년)
   상장 뒤 5년이 안 되는 유사기업은 **있는 기간 전부**를 쓰되 최소 156주(3년)이고, 그보다 짧으면 표본에서 뺀 사실을 적는다.
   유사기업 수집 규칙의 잔차상관 창도 같은 5년이다.
-  3년 창으로 잰 값은 **대안 사양으로 병기한다**(레터 부록 자본비용 — 기준을 바꾸면 바꿨다고 적고 두 값을 다 낸다).
+  3년 창으로 잰 값은 **대안 사양으로 병기한다**(가정 `자본비용.대안[]` — 기준을 바꾸면 바꿨다고 적고 두 값을 다 낸다).
   근거: `모델링/0_총괄결정.md` 「최종 확정 2 (2026-10-02 아침)」 — 사례에서 창을 3년에서 5년으로 바꾸고 두 창의 값을 함께 적었다.
   창을 못 채운 유사기업이 있으면(상장 기간 · 도구 상한) **실제 표본 주 수를 근거 칸에 적는다.**
   **시장지수는 그 나라의 넓은 시장 지수다**(2026-10-17 S7-05 — 종전 「상장 시장을 따른다」). 베타는 ERP 를 곱하는 시장 포트폴리오
@@ -5636,25 +4695,25 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
   수익률은 **로그 · 가격 수익률**로 통일한다(주가 · 지수 모두 배당 미포함 — 2026-10-17 S9 이월: `sec_주봉.py` 도 종목을 가격(`close`)으로 받는다.
   총수익으로 맞추려면 `--총수익` 과 총수익 지수를 함께 쓰고 근거에 적는다 · 그 전 캐시는 adjclose 라 `--새로` 로 다시 받는다, S7-16)
   결정계수와 관측치 수를 반드시 함께 출력한다
-- **주가의 출처와 창은 도구마다 다르다 — 실제로 받은 주 수를 적는다.**
-  · 네이버 차트 API(`api.stock.naver.com`) 주봉은 캔들 110개가 상한이라 최대 약 110주(2.1년)다. 시작일·종료일 파라미터는
-    무시된다 — 확정 출처의 알려진 한계다
-  · **국내 종목 · 지수는 `naver_price.py --부터/--까지`**(`api.finance.naver.com/siseJson.naver`, 기간 지정 · 상한 없음)로
+- **주가의 출처와 창은 도구마다 다르다. 실제로 받은 주 수를 적는다.**
+  · 시세는 모두 공식 창구(`시세창구.py`)에서 받는다. 종전 창구(네이버 차트 API 110개 상한 · 네이버 siseJson · Yahoo chart API)는
+    robots.txt 가 자동 접근을 금지해 2026-11-29 에 뺐고 남은 폴백도 2026-12-05 에 끊었다(이력)
+  · **국내 종목 · 지수는 `naver_price.py --domestic --부터/--까지`**(이름은 옛 것. 공공데이터포털 주식시세 · 한국은행 KOSPI · KOSDAQ, 기간 지정 · 상한 없음)로
     **5년 창을 그대로 받는다**
-  · 미국 · 해외 종목은 `sec_주봉.py`(Yahoo chart API — 실패하면 naver 110개 폴백)가 받고 **기본 창은 5년 주간**이다(`--창년`,
-    2026-10-16 코드 반영). 상장 5년 미만이면 있는 기간 전부를 받고 **실제 표본 주 수를 근거 칸에 적는다**
-  다른 출처로 창을 채우려면 전 종목을 같은 출처로 바꾸고 어느 출처인지 적는다 — 한 회차 안에서 두 창구를 섞지 않는다
-- **네이버가 커버하지 않는 시장이 있다**(일본 등 — reutersCode 해석 실패).
-  그 회사는 시세 확인 불가로 적고 표본에서 뺀 사실을 기록한다.
+  · 미국 종목은 `sec_주봉.py`(Alpha Vantage 주봉 · 분할 조정. 지수 ^GSPC 는 SPY 로 대신)가 받고 **기본 창은 5년 주간**이다(`--창년`,
+    2026-10-16 코드 반영). 상장 5년 미만이면 있는 기간 전부를 받고 **실제 표본 주 수를 근거 칸에 적는다**. 실패해도 다른 출처로 물러서지 않는다
+  다른 출처로 창을 채우려면 전 종목을 같은 출처로 바꾸고 어느 출처인지 적는다. 한 회차 안에서 두 창구를 섞지 않는다
+- **공식 창구가 커버하지 않는 시장이 있다**(일본 · 대만 · 유럽 같은 미국 밖 상장 종목과 해외 지수. 무료 공식 창구가 없다).
+  그 회사는 시세 확인 불가로 적고 표본에서 뺀 사실을 기록한다. 사람이 시세 파일을 넣으면 출처를 근거 칸에 적는다.
   일부만 다른 출처로 받아 섞지 않는다
 - **국내 종목은 창구가 다르다 — `스크립트/peer_기준일종가_국내.py` 를 쓴다.**
-  `peer_기준일종가.py` 는 해외 창구(`chart/foreign`)만 쓰기 때문에 **국내 6자리 코드가
-  전부 「reutersCode 확인 불가」로 떨어진다**(실측 CJ프레시웨이 회차: 21곳 중 21곳).
-  국내는 `api.finance.naver.com/siseJson.naver` 의 기간 지정 창구를 쓴다.
+  `peer_기준일종가.py` 는 미국 종목 창구(Alpha Vantage)만 쓰기 때문에 **국내 6자리 코드가
+  전부 실패로 떨어진다**(옛 판 실측 CJ프레시웨이 회차: 21곳 중 21곳).
+  국내는 공식 창구(공공데이터포털 주식시세)의 기간 지정 시세를 쓴다.
   **국내 회차에서 종가가 통째로 안 잡히면 이 파일을 안 쓴 것이다** — 시가총액이 비고,
   그러면 D/E 가 0 이 되어 **할인율이 조용히 무너진다**(검사 ⑲ 의 ⑤ 가 그 자리를 본다).
-- **해외 종목도 일봉 창구가 열려 있다** — `api.stock.naver.com` 의 `periodType=dayCandle` 이
-  해외에도 110거래일(약 5개월)을 준다. `스크립트/peer_기준일종가.py` 가 그 창구다.
+- **미국 종목도 일봉 창구가 열려 있다.** 공식 창구(Alpha Vantage `TIME_SERIES_DAILY`)가 무료 키로
+  최근 100거래일(약 다섯 달)을 준다. `스크립트/peer_기준일종가.py` 가 그 창구다. 평가기준일이 그보다 앞이면 「못 닿음」 으로 적는다.
   **「해외는 주봉이 최소 단위」가 아니다** — 이 오해가 실측으로 비용을 냈다(IREN 회차):
   **CP1(시가총액 규모대 재판정)** 에 종가 1점이면 되는데 **주봉을 33곳에 먼저 받아**
   CP2 상한(핵심+예비 7~12곳)을 세 배 넘겼다. **싼 대안을 확인하기 전에 비싼 것을 돌리지 않는다** —
@@ -5667,8 +4726,8 @@ JSON 의 `제약` 블록(가정_스키마 참조)으로 붓는다.
 - **평가기준일 종가는 일봉으로, 회귀 수익률은 주봉으로 받는다.** 주봉만 쓰면 주중
   평가기준일(T — 분석일)의 종가가 없다. 출처 입도를 근거 칸에 갈라 적는다
 - **해외 종목코드의 접미사를 추측하지 않는다.** `.O`·`.K`·무접미사는 거래소별 규칙이 아니다.
-  종목 기본 정보에서 reutersCode 를 먼저 해석하고 `_raw/peers/reuters_codes.json` 에
-  캐시한다. 있으면 재조회하지 않는다
+  미국 종목은 티커 그대로 공식 창구에 넣는다. 종전 reutersCode 해석(네이버 종목 기본 정보 · `_raw/peers/reuters_codes.json`)은
+  2026-12-05 에 뺐다
 - 베타를 기억으로 적지 않는다. 주가를 받아 직접 계산한 값만 쓴다
 - E는 시가총액. 장부가 자기자본을 쓰지 않는다
 
@@ -5772,6 +4831,10 @@ D는 부채총계가 아니라 이자부부채다. 아래 기준으로 계정을
   더블유게임즈 80% 0.32 → 1.65 · 파이오링크 74% → 2.79 가 종전 문턱 90% 아래라 그대로 들었다).
   현금은 위험이 없는 자산이라 그만큼 사업위험이 희석돼 있다.
   현금 비중을 못 구한 회사는 보정에서 빼고 그 사실을 적는다
+- **보정을 마친 βU 를 가정에 옮길 때는 `현금비중` 을 0 으로 둔다(자체검사 71 · R-184).** βU 도구의 기본값(`본값.핵심.기본값.값`)은
+  회사마다 현금 보정을 마친 값이다. 가정 `WACC.<구간>.현금비중` 은 보정 전 βU 에만 쓰는 칸이고 엔진이 `베타u ÷ (1 − 현금비중)` 을 한다.
+  둘을 함께 채우면 같은 보정이 두 번 걸린다. `WACC근거.10` 비고에 「현금 보정 마침」 또는 「현금 보정 전」 을 적는다.
+  어느 값을 어느 칸에 넣는지는 `가정_스키마.md` 의 「`WACC` 명명 키」 절 표가 정한다
 - 금융자회사를 둔 회사는 부채에 할부금융이 섞이므로 표에 표시한다
 - **표시로는 모자란다 — 캡티브 금융을 둔 동종은 βU 가 통째로 오염된다.**
   *(2026-09-11 신설. 현대자동차 회차 실측.)*
@@ -5872,7 +4935,7 @@ D는 부채총계가 아니라 이자부부채다. 아래 기준으로 계정을
     5. **해외 상장 동종**(2026-10-17 S7-02) — **국내 컷 통과가 핵심 목표의 절반 미만이거나 대상회사 매출의 절반 이상이 수출이면 연다.**
        **완화를 두 단 이상 했거나 핵심 표본의 사업 접점 미확인이 과반이어도 연다**(S7R1-N3 — S9 이월: 「규모는 맞고 사업은 다른」 국내 회사로 핵심이 채워지는
        유형 — 예: 플랫폼 · 게임 · 유통 · 소비재). **도구의 해외 경로는 미국 SEC 신고인(10-K · companyfacts)뿐이다** — 20-F 신고인(시가총액이 안 서는 외국 상장사)과
-       미국 밖 상장 동종(일본 · 대만 · 유럽)은 도구 길이 없다. 그 동종이 대표 동종이면 Yahoo 주봉 + 그 나라 넓은 지수 + 다모다란 매핑표의 재무로
+       미국 밖 상장 동종(일본 · 대만 · 유럽)은 도구 길이 없다. 그 동종이 대표 동종이면 사람이 구해 넣은 주봉(출처를 적는다) + 그 나라 넓은 지수 + 다모다란 매핑표의 재무로
        사람이 재고, 근거에 「도구 밖 — 손 측정」을 적는다
        후보는 다모다란 매핑표에서 대상회사와 **같은 산업 줄**의 미국 상장 회사(`산업베타.py --대상 … --해외후보` · 국내 C1 도구가
        `해외경로` 에 싣는다) · B1 `mentioned_peers` 의 해외 회사 · SEC SIC 스크린이다. 규모대 · 사업 접점 · 슬롯 순서는 같은 규칙으로
@@ -6265,8 +5328,8 @@ DeferredRevenue 를 읽는다. 값이 없으면 종전 판정 그대로다.
   「하나를 고르고 나머지를 버리지 않는다 — 가운데를 기준, 양끝을 민감도로」를 보인다. 이 규칙은 그 정신을 결정계수가 0.10 밑으로 떨어지고 추정량이 크게 갈리는 자리에
   미리 적용한 것이다. 산업 βU 가 혼자 기본값이 되지 않고 세 값 가운데 하나로 들어와 가운데를 고른다. 베타 입력 규칙의 「산업 βU 는 선택지 — 바꾸는 것은 사람의 지시」(표본 < 5 ·
   결정계수 중앙값 < 0.15)는 0.10 ~ 0.15 구간에서 그대로이고, 0.10 미만 · 갈림 > 0.30 의 「사람의 지시」를 총괄 결정(저자가 βU 판단을 총괄에 맡김 — 2026-10-25)으로
-  미리 정해 둔 것이다. 서열 검사 · 1단 · 2단 물러서기는 바뀌지 않는다. **레터**에는 세 값 · 결정계수 · 가운데를 고른 까닭 · 민감도 폭을 사실로 적는다(「세 겹」 ·
-  「잡음 규칙」 같은 기법 이름은 본문에 쓰지 않는다)
+  미리 정해 둔 것이다. 서열 검사 · 1단 · 2단 물러서기는 바뀌지 않는다. **근거 칸**에는 세 값 · 결정계수 · 가운데를 고른 까닭 · 민감도 폭을 사실로 적는다(「세 겹」 ·
+  「잡음 규칙」 같은 기법 이름은 독자 글에 쓰지 않는다)
 - **회귀 βU 가 못 쓸 물건인지 먼저 본다 — 서열이 판정한다.**
   회귀로 조립한 자기자본비용이 **세전 타인자본비용보다 낮으면 그 베타는 틀린 것이다**
   (검사 ⑲ — 주식은 후순위라 채권보다 쌀 수 없다. 판단이 아니라 산술이다).
@@ -6439,9 +5502,9 @@ DeferredRevenue 를 읽는다. 값이 없으면 종전 판정 그대로다.
   「젊은 회사 경로」 불릿 · 「기저율 · 이례 신호 규칙」 절의 도착점가드 불릿 · 주당가치 규칙의 확률 가중 불릿이다.
   **경보 = 둘 이상, 또는 ① 이 강함 · ⑥ 이 강함**(매출배수 20배 이상이면서 적자이거나 이익배수 80배 이상). 경보면 ⑴ `연장.py` 로 10년 대조 판을 낸다(기준 주당 · 전후 차 · 영구 몫 —
   값에 쓰지 않는다 · 연수를 회차에 옮길지는 예측기간 규칙 「길이 결정」) ⑵ 역산 · 배수 대조(`대안평가.py` EV/매출)를 본다 ⑶ 파이프라인 확률 가중처럼 키트에 없는 방법은
-  「사람 확인」으로 남긴다 ⑷ **레터 결론 절 · 3분 레터(답 앞 「먼저 읽을 것」) · 인터랙티브 판 머리에 고지 문단**을 세운다. 고지는 「이 회사는 현금흐름할인으로 값을
-  매기기 어려운 회사다」로 시작하는 사실이고, 권유어 없이 주당가치를 「이 가정들에서 계산한 주당가치」로 적는다(레터 스킬 「DCF 적합성 고지」). 신호 실행기 「끝」 단계
-  (395 — 변수카드 앞)가 돌리고 신호파일 꼴 `신호[]` 를 낸다(경보 = 자체검사 51 의 R-167 경보). 게이트 ⑭ 는 경보면 편집본에 고지 문단이 두 곳 남았는지 센다.
+  「사람 확인」으로 남긴다 ⑷ **고지 글**(`_raw/DCF적합성.json` 의 `고지글[]`)을 낸다. 고지는 「이 회사는 현금흐름할인으로 값을
+  매기기 어려운 회사다」로 시작하는 사실이고, 권유어 없이 주당가치를 「이 가정들에서 계산한 주당가치」로 적는다. 신호 실행기 「끝」 단계
+  (395 — 변수카드 앞)가 돌리고 신호파일 꼴 `신호[]` 를 낸다(경보 = 자체검사 51 의 R-167 경보). 고지 글을 워크북에 싣는 시트는 아직 없다.
   값 · 엔진은 바꾸지 않는다. 회사 · 업종 이름은 도구에 없다
 
 ## 은행·금융회사 형태 규칙 (대안 평가 보칙 — 2026-09-10 신설, SOFI 실측)
@@ -6583,7 +5646,7 @@ DeferredRevenue 를 읽는다. 값이 없으면 종전 판정 그대로다.
 - **모순 장부를 대조 목록에 넣는다.** 검증 에이전트는 `_raw/모순장부.json` 을 받아
   ① critical 미해결마다 닿는 행의 확인상태가 「확인완료」가 아닌지 ② 승격(시나리오·확인불가·
   모니터링)이 실제로 그 자리에 있는지(시나리오 승격이면 비관·낙관 근거 칸에 X-ID, 모니터링이면
-  레터 「다음 확인」에 지표) ③ 「해소」로 표시된 것의 해소 근거(원문·주석 페이지)가 있는지를 본다.
+  가정의 `신호`(볼 신호)에 지표) ③ 「해소」로 표시된 것의 해소 근거(원문·주석 페이지)가 있는지를 본다.
   **장부에 없는 모순을 새로 찾으면 고치지 않고 X-계열 후보로 목록에 낸다.**
 - **커버리지를 함께 센다 — 오류 0 과 완료는 다르다.** 검사 오류 0 은 「적힌 것이 서로 어긋나지
   않는다」이고, 완료는 「값을 정하는 자리가 다 채워졌다」다. 12번 시점가정·4번 물량·단가 행 중
@@ -6608,16 +5671,16 @@ DeferredRevenue 를 읽는다. 값이 없으면 종전 판정 그대로다.
   ㊾ ㊿ · 거친 바퀴 · 멈춤대조 · 넘긴 몫 V3 · 검증행 1 · 3 · 11 · 14 · 15 · 16 V1 · 2 · 4~10 · 12 · 13 V2 — `_검사시험` · `_S10시험` 이 표와 검사 목록을 맞댄다)
 - **넘긴 몫은 한 장부에 모은다**(2026-10-18 S10-02) — `python 스크립트/넘긴몫.py 가정.json` → `_raw/넘긴몫.json`: 자체검사가 15번으로 넘긴 줄(워크북
   마감 기록이 「마감」이면 닫힘) · 닫히지 않은 검토 경보 · 마지막 멈춤의 문항 · 범위 문항(답이 왔나) · 동인 지도의 성격 확정 대기 · 근거 칸의
-  「[기본값]」 · 「[판단] 기본값」 딱지(사람 답 대신 둔 기본값) · V1~V4 「사람이 볼 것」 · 승격 없는 critical. 레터 게이트 ⑤ 와 8단계가 미결 0(또는
+  「[기본값]」 · 「[판단] 기본값」 딱지(사람 답 대신 둔 기본값) · V1~V4 「사람이 볼 것」 · 승격 없는 critical · 가정 줄에 잇지 않은 조사 축(「미배선 축」 · 2026-12-03). 납품관문과 8단계가 미결 0(또는
   `--사유` 로 적은 까닭)을 요구한다. **값 전체를 무의미하게 하는 빈칸**(예측 매출 0 · 인건비 0 · 법정세율 빈칸 · 유통주식수 0 · 상각 배분 빈칸)은 넘기지 않고
   자체검사가 오류로 막는다 — 워크북을 짓기 전에도.
   **15번으로 넘긴 자체검사 경보는 그 번호의 검토 의견으로 닫힌다**(2026-10-22) — 줄 끝의 「→ 15번 R-n(…) 가 판정」을 읽어 `검토의견.R-n` 이 있으면 자체검사에서도
   목록으로 내린다(15번 의견 칸과 같은 의견 하나 · 구조지문 규칙 같음 — `_넘김의견닫기`). 검토번호 표에 그 검사의 번호가 없어 닫힐 길이 없던 넘김 경보가
-  레터 게이트 ⑤ 를 막았다(실측: ㉔ ②-4 의 R-46 — 넘김 번호가 표에 빠진 검사가 열 곳이었다)
+  옛 배포 관문을 막았다(실측: ㉔ ②-4 의 R-46 — 넘김 번호가 표에 빠진 검사가 열 곳이었다)
   **선언 밖 갈림은 검토 의견으로 닫지 않는다**(2026-10-22 · `자체검사.의견으로못닫음`) — ㉕ 의 「driver · 딸린행 밖에서 갈린 묶음」 · 「driver 가 비었는데」 ·
   「선언한 이야기와 실제로 민 칸이 다릅니다」는 검토번호 표에 R-62 가 있어도 닫히지 않는다. 축을 따라 같이 움직인 칸은 `딸린행` 으로 선언하고, 선언할 수
-  없으면 기준으로 되돌린다(둘 중 하나이지 고백하고 넘어갈 자리가 아니다). 의견이 닫으면 레터 13절의 「그 변수와 이에 연동되는 항목만
-  변경했다」가 사실이 아닌 채로 게이트를 지난다(실측: 운전자본 회전일수가 비관 · 낙관에서 갈렸는데 R-62 가 닫았다)
+  없으면 기준으로 되돌린다(둘 중 하나이지 고백하고 넘어갈 자리가 아니다). 의견이 닫으면 「그 변수와 이에 연동되는 항목만
+  변경했다」가 사실이 아닌 채로 관문을 지난다(실측: 운전자본 회전일수가 비관 · 낙관에서 갈렸는데 R-62 가 닫았다)
 
 ---
 
@@ -6675,8 +5738,8 @@ DeferredRevenue 를 읽는다. 값이 없으면 종전 판정 그대로다.
                                 17. 동인 지도와 근거    결과(붓기 기입 — 모델 설계를 셀로)
 ```
 
-**17. 동인 지도와 근거**(W4 · 2026-10-23). 레터 3 · 5절이 글로 쓰는 모델 설계를 워크북에도 셀로 남긴다. 줄은 동인 지도(`_raw/동인지도.json`)의
-노드마다, 노드의 판단 칸마다 한 줄이다 — 노드 · 무엇에 연동 · 성격(변동비 · 준고정비 · 인건비 · 이익 연동 비용 · 고정비 · 조정 — 레터 5절과 같은 판정 · 2026-10-27 옛 계단비 · 준고정비(인건비) · 이익 연동비)
+**17. 동인 지도와 근거**(W4 · 2026-10-23). 모델 설계를 워크북에 셀로 남긴다. 줄은 동인 지도(`_raw/동인지도.json`)의
+노드마다, 노드의 판단 칸마다 한 줄이다 — 노드 · 무엇에 연동 · 성격(변동비 · 준고정비 · 인건비 · 이익 연동 비용 · 고정비 · 조정 · 2026-10-27 옛 계단비 · 준고정비(인건비) · 이익 연동비)
 · 산식(엔진 자리) · 가정 번호(12번 그 가정으로 가는 하이퍼링크) · 단위 · 근거 강도 · 근거 · 적용 값 · 근거 범위 하 · 상 · 범위 출처 · 같은 집단
 자리(기저율) · 지속성 · 연동 계수와 수축 w(계수사전) · 민감도(변수 카드) · 결합 몫(결합민감도) · 읽는 상위 노드. 붓기(`_설계붓기` →
 `설계시트.내용`)가 적고, 재료가 없으면 그 열을 비우고 재료 줄에 「없음(도구 이름)」 을 적는다. 동인 지도가 없으면 변수 카드의 가정 칸으로 대신
@@ -6689,10 +5752,10 @@ DeferredRevenue 를 읽는다. 값이 없으면 종전 판정 그대로다.
 1번 「주요 민감도」 의 가정 · 근거 칸 끝에 그 손잡이의 결합 몫을 붙인다.
 
 **줄 이름**(W4) — 12번 원가 비율 줄 일곱(80 · 84 · 88 · 92 · 112 · 116 · 120)이 모두 이름 칸이다. 구조.원가줄[k].이름이 「경비 k (매출액 대비)」 의
-「경비 k」 자리에 들어간다(판관 원가 줄 5 · 6 · 7 도 — 예전에는 레터만 읽었다). 판매량명칭 · 판매단가명칭을 준 매출 구분은 4 · 12 · 1번
+「경비 k」 자리에 들어간다(판관 원가 줄 5 · 6 · 7 도). 판매량명칭 · 판매단가명칭을 준 매출 구분은 4 · 12 · 1번
 「판매량 증가율」 · 「판매단가 변동률」 줄 이름을 그 낱말로 쓴다(판매량명칭이 구분 이름에 든 말이면 「<구분> 증가율」, 매출이면 「<구분> 매출
-증가율」 — 레터1부.매출명칭인가 와 같은 규칙). 명칭이 이미 「<구분 이름> 」 으로 시작하면 앞의 구분 이름을 떼고 잇는다(「<구분> <구분> 매출 증가율」
-겹침 없음 · 워크북 이름 칸 · 레터 가정 이름 모두 — `레터.구분뗀말` · 2026-11-01).
+증가율」). 명칭이 이미 「<구분 이름> 」 으로 시작하면 앞의 구분 이름을 떼고 잇는다(「<구분> <구분> 매출 증가율」
+겹침 없음 · 워크북 이름 칸 — `장부.구분뗀말` · 2026-11-01).
 
 **연구개발비 자본화 구획**(2026-10-25 Y3-2 — `구조.투자.연구개발자본화 = 예` 일 때만 선다). 8번 「연구자산」(700) — 705 기초 · 701 (+) 연구개발비(실적 13번 536 ·
 예측 · 영구 4번 54 × 12번 804 또는 원가 줄 k) · 702 (−) 상각비(마지막 FY 실적 · 누계 · 예측 · 영구 — 12번 434 회계연도로 그 앞 L 해를 SUMPRODUCT 로 모으고
@@ -6725,11 +5788,11 @@ C-110 「17번 동인 지도 연동 빈칸 수」(값 = 17번 194 수식). **구
 | 자리 | 무엇을 막나 | 닫는 길 |
 |---|---|---|
 | 15번 C-109(이번) | **워크북 마감**(엑셀 납품물) | 가정의 딱지를 바꾼다(의견으로 못 닫음) |
-| 넘긴 몫 장부 「기본값 확인 대기」(`넘긴몫.py`) | **레터 게이트 ⑤**(레터) | 사람 답 · 닫는 사유 |
+| 넘긴 몫 장부 「기본값 확인 대기」(`넘긴몫.py`) | **납품관문**(워크북 납품) | 사람 답 · 닫는 사유 |
 | 자체검사 ⑯ 출처 종류(R-154) | 막지 않는다 — 「기본값으로 둔 값 n개」 를 알린다 | — |
 
-그래서 [기본값] 이 남은 회차는 워크북이 먼저 「미완」 으로 멈추고, 레터는 넘긴 몫이 닫혀도 워크북 마감 기록(게이트 ⑥)에서 다시 걸린다.
-**레터만 먼저 내는 길은 없다** — 2026-10-24 결정의 뜻은 「사람 확인 전 값이 남은 워크북을 마감이라 부르지 않는다」 이다.
+그래서 [기본값] 이 남은 회차는 워크북이 먼저 「미완」 으로 멈추고, 넘긴 몫이 닫혀도 납품관문이 워크북 마감 판정에서 다시 막는다.
+**미완인 워크북을 내보내는 길은 없다** — 2026-10-24 결정의 뜻은 「사람 확인 전 값이 남은 워크북을 마감이라 부르지 않는다」 이다.
 
 **워크북 1번 「이 주당가치가 나오려면」 되살림(2026-10-24 결정 ④ · W11).**
 **결정 ④ — 되살린다.** 본선 질문의 (가) 「워크북 1번에 되살린다」 = `레터워크북_최적화_20261023/조문_W4.md` 3절의 (나) 「S01 에 되살린다」.
@@ -6748,7 +5811,7 @@ C-110 「17번 동인 지도 연동 빈칸 수」(값 = 17번 194 수식). **구
 - 주의 — 12번 18 · 19(주요 전제 · 설정 근거)에 장부 자리표시(`{A:30:기준:FY2027E}`)를 적은 회차(MO 실측)는 1번에도 펴지지 않은 채 보인다. 12번에서도 같다(옛 공백 —
   붓기가 시나리오 서술을 펴서 적거나 원고에서 자리표시를 쓰지 않는 쪽으로. 이번에는 고치지 않았다).
 
-**워크북 17번 「같은 집단 자리」 열의 80% 띠(2026-10-24 PM).** 17번 「같은 집단 자리」 열 끝에 ` / 80% 띠 …` 를 잇는다(`설계시트._띠글` — 레터와 같은 카드 · 같은 세 갈래 · 띠 없음은 까닭).
+**워크북 17번 「같은 집단 자리」 열의 80% 띠(2026-10-24 PM).** 17번 「같은 집단 자리」 열 끝에 ` / 80% 띠 …` 를 잇는다(`설계시트._띠글` — 변수 카드의 같은 세 갈래 · 띠 없음은 까닭).
 판단 칸이 없는 노드는 엔진 자리(산식)에 적힌 가정 번호(`A-80 · A-711~718` 꼴)에서 띠가 있는 카드만 모아 `A-711 80% 띠 …` 로 적는다(`_노드띠글`).
 
 **읽는 법과 띠** — 숫자 위에 문장을 한 겹 더 둔다. 주주가 이 파일을 열어 「이 값이 나오려면 회사가 무엇을 해야 하는가」를 시나리오 시트를 안 열고도 알 수 있어야 한다.

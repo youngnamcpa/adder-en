@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://opendart.fss.or.kr/api/company.json"
-# 2026-10-25 FX4-P — DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
+# DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
 ROOT = os.environ.get("DCF_RUN_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHEDIR = os.path.join(ROOT, "_raw", "peers", "company")
 PAUSE = 0.6          # 스레드마다 호출 사이 간격

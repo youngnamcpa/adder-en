@@ -12,7 +12,7 @@ TM·HMC·STLA·RACE·XPEV 가 「자료 없음」으로 위장됐다(실측). �
 
 결과: _raw/peers/fx_{티커}.json
 
-로컬 먼저(2026-10-24 W17) — 공용 캐시 companyfacts(`cf로컬.py`)에서 먼저 읽고 그 회사가 로컬에 없을 때만 companyconcept 를 부른다
+로컬 먼저 — 공용 캐시 companyfacts(`cf로컬.py`)에서 먼저 읽고 그 회사가 로컬에 없을 때만 companyconcept 를 부른다
 (`--네트워크만` 이면 종전대로). 곳당 개념 스물 안팎을 직렬로 불러 곳당 1분 — 외국 소형 신고인 여덟 곳 509초(META 조사 실측)였다.
 """
 from __future__ import annotations
@@ -128,7 +128,7 @@ def main():
             continue
         값, 태그 = {}, {}
         for 이름, ug, ifr, 시점형 in 개념:
-            # 2026-10-24 W17 — 첫 태그의 값이 기준일보다 1년 넘게 묵었으면 다음 태그도 보고 가장 늦은 값(sec_concept 와 같은 규칙)
+            # 첫 태그의 값이 기준일보다 1년 넘게 묵었으면 다음 태그도 보고 가장 늦은 값(sec_concept 와 같은 규칙)
             hit, 후보 = None, []
             묵음선 = "%04d%s" % (int(a.기준일[:4]) - 1, a.기준일[4:])
             for tax, tags in (("ifrs-full", ifr), ("us-gaap", ug)):

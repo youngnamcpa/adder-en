@@ -1,5 +1,6 @@
 {
  "sheets": {
+  "0. 요약": "0. Summary",
   "1. 주당가치": "1. Value_per_share",
   "2. DCF": "2. DCF",
   "3. WACC_working": "3. WACC_working",
@@ -18,6 +19,54 @@
   "16. Narrative와 숫자": "16. Narrative_and_numbers",
   "17. 동인 지도와 근거": "17. Driver_map_and_evidence"
  },
+ "fonts": {
+  "뜻": "Font names in the English workbook. The generator writes every font as 맑은 고딕 (생성기/서식표준.py 글꼴이름); export_en_workbook.english_styles renames it in the font list so sizes, bold and colours stay. A Korean font name not in map takes default",
+  "map": {
+   "맑은 고딕": "Calibri"
+  },
+  "default": "Calibri"
+ },
+ "named_styles": {
+  "글_제목": "Text_title",
+  "글_부제": "Text_subtitle",
+  "글_구획": "Text_section",
+  "글_소구획": "Text_subsection",
+  "글_행이름": "Text_row_label",
+  "글_곁이름": "Text_side_label",
+  "글_단위": "Text_unit",
+  "글_번호": "Text_number",
+  "글_출처": "Text_source",
+  "글_주석": "Text_note",
+  "머리_띠": "Header_band",
+  "머리_보조": "Header_secondary",
+  "값_입력": "Value_input",
+  "값_입력글": "Value_input_text",
+  "값_입력긴글": "Value_input_long_text",
+  "값_선택": "Value_choice",
+  "값_계산": "Value_calculated",
+  "값_연결": "Value_linked",
+  "값_산출": "Value_output",
+  "값_글": "Value_text",
+  "값_연결글": "Value_linked_text",
+  "점검_결과": "Check_result",
+  "점검_표시": "Check_flag"
+ },
+ "gate_conditions": {
+  "뜻": "English names of the delivery gate conditions (스크립트/납품관문.py 넣기 id) for the Letter. A suffix .ko or .en names the workbook language the condition checked",
+  "자체검사": "self-check",
+  "모순": "contradiction ledger",
+  "넘긴몫": "open items",
+  "사이": "between-dates capital transactions",
+  "마감": "workbook close",
+  "영문점검": "English workbook check",
+  "가정": "workbook built from the current assumptions",
+  "대조": "engine cross-check",
+  "요약글": "summary text check",
+  "붓기": "workbook fill report"
+ },
+ "kept_names": {
+  "_구조지문": "Hidden name on sheet 12 holding the structure fingerprint (a hex string). 좌표.py 워크북구조지문 looks it up by this exact name (좌표.구조이름) when 붓기.py, 대조.py and 워크북마감.py match a workbook to its coordinate map, so the export keeps the name and the self-check lists it instead of failing. Its value has no Korean"
+ },
  "values": {
   "비관": "Bear",
   "기준": "Base",
@@ -27,6 +76,8 @@
   "기말": "Year-end",
   "세율수렴": "Converge",
   "결손금행": "NOL_row",
+  "현금 보정 마침": "Cash adjustment done",
+  "현금 보정 전": "Before cash adjustment",
   "세율수렴_예측결손이월": "Converge_carry_losses",
   "원": "KRW",
   "엔": "JPY",
@@ -93,7 +144,8 @@
   "지속형": "Persistent",
   "발산형": "Diverging",
   "임의보행": "Random walk",
-  "회전일수": "Turnover days"
+  "회전일수": "Turnover days",
+  "영업자산(사용권)": "Operating asset (right-of-use)"
  },
  "wildcards": {
   "*제외*": "*exclud*",
@@ -144,6 +196,7 @@
   "(−) 우선주": "(−) Preferred stock",
   "(−) 비지배지분": "(−) Noncontrolling interests",
   "(−) 순확정급여부채": "(−) Net defined benefit liability",
+  "(−) 순확정급여부채 · 부채성 차감": "(−) Net defined benefit liability and debt-like deductions",
   "(±) 기타 조정항목": "(±) Other adjustments",
   "재무기준일 주주가치": "Equity value at the financial data date",
   "이월 계수 (1 + 자기자본비용)^이월 연수": "Roll-forward factor",
@@ -575,6 +628,13 @@
   "역산 축": "Back-solved assumption",
   "예측기간 매출 증가율 (연 가감)": "Forecast revenue growth (same shift each year)",
   "예측 끝 영업이익률 (원가 비율 걸음)": "Operating margin at the end of the forecast (cost-ratio step)",
+  "비영업자산 할인율 (장부 대비)": "Discount on non-operating assets (vs book value)",
+  "가동률 (감산)": "Utilisation rate (downside only)",
+  "유지율 (유지 CAPEX)": "Maintenance rate (maintenance CAPEX)",
+  "고점 구간 길이 (연)": "Length of the peak period (years)",
+  "정상 수준 판매단가 지수": "Normalized selling price index",
+  "판매단가 유지 종료 연도": "Year the selling price stops holding",
+  "정상 수준 도달 연도": "Year the normal level is reached",
   "변동 (시장 내재 − 적용)": "Change (market-implied − applied)",
   "비고 (뜻 범위 밖이면 그 까닭)": "Notes (reason, if outside the meaningful range)",
   "그 값의 영구기간 영업이익률": "Terminal operating margin at that value",
@@ -588,7 +648,7 @@
   "세로 축 값 4": "Vertical axis value 4",
   "세로 축 값 5": "Vertical axis value 5",
   "RONIC × 영구성장률": "RONIC × perpetual growth rate",
-  "신규 투자수익률 (ROIC)": "Return on new invested capital (ROIC)",
+  "신규 투자수익률 (ROIC)": "Return on new invested capital (RONIC)",
   "격자 1": "Grid 1",
   "선언 없음(민감도.격자)": "Not declared (sensitivity.grid)",
   "격자 2": "Grid 2",
@@ -781,6 +841,8 @@
   "세액공제율 (CAPEX 대비)": "Tax credit rate as a share of CAPEX",
   "[판단] 세액공제율 줄 미사용 — 196 실효세율 안": "[Judgment] Tax credit rate row not used: credits are already inside the effective rate (A-196)",
   "이월결손금 법인세효과": "Tax effect of loss carryforwards",
+  "이월결손금 법인세효과(세액 행, 결손금처리 = 결손금금액일 때)": "Tax effect of loss carryforwards (tax row, when NOL treatment = NOL amount)",
+  "이월결손금 법인세효과(세액 행 — 결손금처리 = 결손금금액일 때)": "Tax effect of loss carryforwards (tax row, when NOL treatment = NOL amount)",
   "[공시] 쓸 이월결손금 없음(10-K 법인세 주석)": "[Filing] No usable loss carryforwards (10-K tax note)",
   "세액공제 한도율 (과세표준 대비)": "Tax credit limit as a share of taxable income",
   "[판단] 세액공제 한도 없음(1) — 공제 줄을 쓰지 않는다": "[Judgment] No tax credit limit (1): the credit row is not used",
@@ -1307,7 +1369,7 @@
   "항목 13": "Item 13",
   "확인 불가 — 종업원급여 총액 미공시 — 10-K Human Capital · 위임장(DEF 14A) CEO 보수 배율의 중위 직원 보수 · 동종 급여 수준에서 근거를 찾아 적는다": "Not verifiable: total employee compensation not disclosed; source from 10-K Human Capital, DEF 14A median employee pay, and peer pay levels",
   "항목 14": "Item 14",
-  "범위 끝 = 거시 3.02%(시장데이터_US_2026-10-23.json · 미국 노동통계국 공개 API 시계열 CES0500000003 (민간 전체 · 참고(공개 통계 API)) · 하한 물가 3.74%(가정 106 기준 2H27E — 실질 임금 0, R-43) — 명목 임금 — 평평하게 두지 않는다. 엔진자 근거(이 회사 1인당 급여 추세 · 거시 명목 임금 · 하한 물가)로 범위를 세우고, 계리 가정(승급 포함 — 1인당 평균의 위 끝) · 본사 범위 1인당은 대조로 둔다(S5-02 · S5-06). 연결 인건비 ÷ 본사 인원의 해마다 증가율은 범위 차 · 성과급이 섞여 쓰지 않는다. 영구기간 열은 g": "Range ends = macro 3.02% (market_data_US_2026-10-23.json, US Bureau of Labor Statistics public API series CES0500000003 (total private, reference (public statistics API))) and floor inflation 3.74% (assumption 106, 2H27E basis: real wage 0, R-43); nominal wages, not held flat. The range is set from the model's own measures (this company's pay-per-employee trend, macro nominal wages, floor inflation), with actuarial assumptions (including promotions, the top end of the per-employee average) and parent-scope pay per employee kept as cross-checks (S5-02, S5-06). Year-to-year growth of consolidated payroll ÷ parent headcount is not used, because scope differences and bonuses are mixed in. The terminal column is g",
+  "범위 끝 = 거시 3.02%(시장데이터_US_2026-10-23.json · 미국 노동통계국 공개 API 시계열 CES0500000003 (민간 전체 · 참고(공개 통계 API)) · 하한 물가 3.74%(가정 106 기준 2H27E — 실질 임금 0, R-43) — 명목 임금 — 평평하게 두지 않는다. 엔진자 근거(이 회사 1인당 급여 추세 · 거시 명목 임금 · 하한 물가)로 범위를 세우고, 계리 가정(승급 포함 — 1인당 평균의 위 끝) · 본사 범위 1인당은 대조로 둔다. 연결 인건비 ÷ 본사 인원의 해마다 증가율은 범위 차 · 성과급이 섞여 쓰지 않는다. 영구기간 열은 g": "Range ends = macro 3.02% (market_data_US_2026-10-23.json, US Bureau of Labor Statistics public API series CES0500000003 (total private, reference (public statistics API))) and floor inflation 3.74% (assumption 106, 2H27E basis: real wage 0, R-43); nominal wages, not held flat. The range is set from the model's own measures (this company's pay-per-employee trend, macro nominal wages, floor inflation), with actuarial assumptions (including promotions, the top end of the per-employee average) and parent-scope pay per employee kept as cross-checks. Year-to-year growth of consolidated payroll ÷ parent headcount is not used, because scope differences and bonuses are mixed in. The terminal column is g",
   "항목 15": "Item 15",
   "유지CAPEX · 유지 CAPEX": "Maintenance CAPEX, maintenance CAPEX",
   "유지규칙 매출연동": "Maintenance rule: revenue-linked",
@@ -1780,7 +1842,11 @@
   "회전일수": "Turnover days",
   "경로 증가율": "Path: growth rate",
   "산정방식 매출액비율 · 인원경로 증가율": "Method: % of revenue; headcount path: growth rate",
-  "산정방식 인원 · 인원경로 증가율": "Method: headcount x pay; headcount path: growth rate"
+  "산정방식 인원 · 인원경로 증가율": "Method: headcount x pay; headcount path: growth rate",
+  "영구기간 영업이익률 아래 끝": "Terminal operating margin, 2 steps down",
+  "영구기간 영업이익률 아래 중간": "Terminal operating margin, 1 step down",
+  "영구기간 영업이익률 위 중간": "Terminal operating margin, 1 step up",
+  "영구기간 영업이익률 위 끝": "Terminal operating margin, 2 steps up"
  },
  "fx_literals": {
   " | 평가기준일 ": " | Valuation date ",
@@ -1803,11 +1869,13 @@
   "가 영구기간 가정에서 나옴": " of operating value comes from terminal-period assumptions",
   "위 경로가 모두 성립할 때의 주당가치 ": "Value per share if every path above holds: ",
   "낙관 주당가치가 비관의 ": "Bull value per share is ",
-  "배": "x the bear value",
   " (주당 ": " (per share ",
   "년)": " years)",
   " (주당": " (per share"
  },
+ "fx_phrases": [
+  ["\"낙관 주당가치가 비관의 \"&(TEXT\\([^()]*\\))&\"배\"", "\"Bull value per share is \"&\\1&\"x the bear value\""]
+ ],
  "fx_cells": {
   "1. 주당가치!G48": {
    "찾기": "&'12. 가정_시나리오'!$G$13",
@@ -1833,18 +1901,6 @@
    "찾기": "&\"~\"&",
    "바꾸기": "&\" to \"&"
   }
- },
- "universal_cell_labels": {
-  "5. COGS_working!B10": "Cost of revenue before its depreciation share",
-  "5. COGS_working!B12": "Depreciation and amortization allocated to cost of revenue",
-  "6. SG&A_working!B12": "Depreciation and amortization allocated to operating expenses",
-  "8. CAPEX_working!B32": "V. Capital expenditure (CAPEX; terminal column is maintenance investment only; terminal reinvestment is in 2. DCF row 24)",
-  "14. 민감도!B16": "Terminal operating margin, 2 steps down (lowest reported margin)",
-  "14. 민감도!B17": "Terminal operating margin, 1 step down",
-  "14. 민감도!B18": "Terminal operating margin (applied)",
-  "14. 민감도!B19": "Terminal operating margin, 1 step up",
-  "14. 민감도!B20": "Terminal operating margin, 2 steps up",
-  "14. 민감도!B53": "Return on new invested capital (RONIC)"
  },
  "section_titles": {
   "건설중인자산": "Construction in progress",
@@ -2053,5 +2109,17 @@
    "14. 민감도!C36",
    "16. Narrative와 숫자!C24:E24"
   ]
+ },
+ "search_literals": {
+  "줄 없음": "line not found",
+  "계정 없음": "account not found",
+  "해당 계정 없음": "matching account not found",
+  "해당 줄 없음": "matching line not found"
+ },
+ "letter_ir": {
+  "뜻": "Letter (build_en_letter.py): the earnings call status line. call_phrases is the pattern (case-insensitive) that marks a conference call in the saved earnings release text of the financial data date's quarter (_raw/IR/<date>/); when the IR bundle records no call (IR묶음.py 해당없음) but the release matches it, the Letter says the record conflicts with the filing. The Letter reads the kit's own IR state first: a record made with --콜있음 (call held, transcript not read) and the kit's call check (IR묶음.콜근거: call sentences stored on the exhibits, the same 8-K body, saved web material and the reason itself, a call word with an event word and no negation). call_phrases is used only when that kit check is not available. reason_max is the longest English reason quoted in the Letter",
+  "근거": "US test 9: McDonald's (EX-99.1 'will broadcast its investor earnings conference call'), Coca-Cola ('hosting a conference call') and P&G closed check 63 with a no-call record while the release named a call; the Letter only said the gate passed",
+  "call_phrases": "\\b(?:conference\\s+call|earnings\\s+call|investor\\s+call|webcast)s?\\b",
+  "reason_max": 200
  }
 }

@@ -5,6 +5,11 @@
 열 ID 는 그대로다.
 
   python 스크립트/가정열맞춤.py <가정.json> [--낼 <새 파일>] [--버림]
+  python 스크립트/가정열맞춤.py <가정.json> --평가기준일 YYYY-MM-DD [--재무기준일 YYYY-MM-DD]
+
+템플릿을 복사한 바로 뒤에 둘째 줄을 돌린다. 날짜를 메타에 적고 열 ID 를 그 날짜로 함께 다시 단다.
+메타.평가기준일만 손으로 고치면 열 ID 는 템플릿의 보기 날짜(`_열맞춤.평가기준일`)에 남는다. 보기 설비동인형 템플릿을 2026-06-30 회차에
+쓰면 열이 1Q26A · 9M26E 로 남고, 이 도구를 돌려야 1H26A · 2H26E 가 된다. `--견본` 은 메타 날짜 축에 없는 열 키가 남았는지도 알린다.
 
 가정 템플릿은 보기 평가기준일로 열 ID 를 달아 두었다(`_열맞춤` 에 그 평가기준일 · 기간이 있다). 메타.평가기준일 과 기간(결산월 ·
 실적연도수 · 상세추정연수 · 수렴연수)을 회사에 맞게 고친 뒤 이 도구를 돌리면, 열별 값의 키(`가정.<번호>.<시나리오 · 공통>` ·
@@ -405,6 +410,174 @@ def _도장알림(가정경로, g, 바뀐, 도구):
               "열 · 엔진에 기대지 않는 재료면 `가정열맞춤.py <가정> --재료확인 <키 …>`")
 
 
+# 템플릿의 근거 · 원천근거 · 방향선언 견본이 남은 채로 붓기에 가면 13번 시트에 「(출처)」 자리표시가 찍히고
+#   쓰지 않는 줄의 근거 · 방향선언이 붓기 잔여로 남는다. 어떤 키가 견본인지 이름으로 알린다(고치지 않는다)
+# WACC근거(3번 시트 근거 칸)도 본다. 그 템플릿 꼴은 「(출처: …)」 · 「(비고: …)」 라 위 머리로 못 잡는다.
+#   머리를 넓히면 사실 글 「(출처: 블룸버그)」 도 걸리므로, 템플릿의 같은 블록 글과 칸 하나가 통째로 같으면 자리표시로 본다(`틀글`)
+견본블록 = ("근거", "원천근거", "방향선언", "WACC근거")
+자리표시머리 = ("(출처)", "(어디서)", "(무엇을)", "(비고)", "(기준일 \u2014", "(기준일:", "(도착점짓기가")   # 「(기준일:」 = 줄표를 걷은 뒤의 템플릿 꼴(옛 꼴도 둔다)
+
+
+def _틀꼴(v):
+    """견본 대조용 꼴. 템플릿 글의 줄표 · 화살표를 「: 」 · 「 다음 」 으로 바꿨다. 옛 템플릿으로 세운 가정도 견본으로 알아보게 양쪽을 같은 꼴로 편다."""
+    if isinstance(v, str):
+        return v.replace(" \u2014 예: ", ", 예: ").replace(" \u2014 ", ": ").replace(" \u2192 ", " 다음 ")
+    if isinstance(v, list):
+        return [_틀꼴(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _틀꼴(x) for k, x in v.items()}
+    return v
+
+
+def _템플릿들(곳):
+    """곳(키트 뿌리 · 회차 폴더)의 `가정_템플릿_*.json` 을 {파일 이름: dict} 로 읽는다. 못 읽은 파일은 건너뛴다."""
+    import glob                                               # noqa: PLC0415
+    out = {}
+    for p in sorted(glob.glob(os.path.join(곳, "가정_템플릿_*.json"))):
+        try:
+            with io.open(p, encoding="utf-8") as f:
+                out[os.path.basename(p)] = json.load(f)
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def _줄값있나(g, 키):
+    """그 줄에 이 가정이 값을 넣었나. 가정.<키> · 원천.<키> · 시점가정.<키> 가운데 null 아닌 값이 하나라도 있으면 참."""
+    def 값(v):
+        if isinstance(v, dict):
+            return any(값(x) for x in v.values())
+        if isinstance(v, list):
+            return any(값(x) for x in v)
+        return v is not None
+    return any(값((g.get(b) or {}).get(키)) for b in ("가정", "원천", "시점가정") if isinstance(g.get(b), dict))
+
+
+def 열어긋남(g):
+    """가정 블록의 열 키 가운데 메타 날짜(재무기준일 · 평가기준일)와 기간으로 선 축에 없는 것. 돌려주는 것: (키 목록, 축 ID 목록).
+    메타만 고치고 열을 옮기지 않은 템플릿을 잡는다. 날짜를 못 풀면 ([], [])."""
+    import 기준일 as _기준일                                  # noqa: PLC0415
+    try:
+        축 = _축(_기준일.평가기준일(g).isoformat(), g.get("기간") or {}, _기준일.재무기준일(g).isoformat())
+    except (_기준일.기준일오류, 기간축오류, KeyError, TypeError, ValueError):
+        return [], []
+    있는 = set(축.ID) | set((getattr(축, "옛ID", None) or {}).keys())
+    밖 = set()
+    for 벌 in (g.get("가정") or {}).values():
+        if isinstance(벌, dict):
+            for 시, d in 벌.items():
+                if 시 in 시나리오들 and isinstance(d, dict):
+                    밖 |= {k for k in d if k not in 있는}
+    return sorted(밖), list(축.ID)
+
+
+def 미사용값(g):
+    """「미사용」 으로 선언했는데 값이 든 줄(A-nnn · H-nnn)의 선언 글 목록. 템플릿의 미사용 목록은 그 템플릿 구조에 묶여 있다.
+    구조를 바꿔 그 줄을 쓰게 되면 목록에서 지워야 한다(예: 상각방식을 상각률로 바꾸고 A-156 을 남김)."""
+    out = []
+    for x in (g.get("미사용") or []) if isinstance(g, dict) else ():
+        m = re.match(r"^([AH])-(\d{1,4})$", ("%s" % x).strip())
+        if not m:
+            continue
+        n = str(int(m.group(2)))
+        블들 = ("가정", "시점가정", "표") if m.group(1) == "A" else ("원천",)
+        if any(_줄값있나({b: g.get(b)}, n) or _줄값있나({"가정": g.get(b)}, n) for b in 블들):
+            out.append(x)
+    return out
+
+
+def 견본남음(g, 곳=None):
+    """가정 dict 를 받아 [{"블록", "키", "까닭"}] 를 낸다. 견본 = ① 글에 템플릿 자리표시 머리(「(출처)」 등)가 남음
+    ② 근거 · 원천근거 · WACC근거가 어느 템플릿의 같은 키와 통째로 같음 ③ 방향선언이 템플릿과 같고 그 줄에 값이 없음(쓰지 않는 줄)."""
+    if not isinstance(g, dict):
+        return []
+    틀들 = _템플릿들(곳 or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    틀글 = {블: {_틀꼴(x.strip()) for t in 틀들.values() for v in ((t.get(블) or {}).values() if isinstance(t.get(블), dict) else ())
+               for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x.strip().startswith("(")} for 블 in 견본블록}
+    out = []
+    밖, 축 = 열어긋남(g)
+    if 밖:
+        out.append({"블록": "열", "키": " · ".join(밖[:8]) + (" …" if len(밖) > 8 else ""),
+                    "까닭": "메타 날짜 축(%s)에 없는 열. `가정열맞춤.py <가정>` 으로 옮긴다" % " · ".join(축)})
+    for x in 미사용값(g):
+        out.append({"블록": "미사용", "키": x, "까닭": "미사용으로 선언했는데 값이 있다. 구조가 그 줄을 쓰면 목록에서 지운다"})
+    for 블 in 견본블록:
+        d = g.get(블)
+        if not isinstance(d, dict):
+            continue
+        for 키, v in d.items():
+            if 키.startswith("_"):
+                continue
+            글들 = [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
+            표 = [x for x in 글들 if x.strip().startswith(자리표시머리) or _틀꼴(x.strip()) in 틀글.get(블, ())]
+            같은틀 = [n for n, t in 틀들.items() if isinstance(t.get(블), dict) and 키 in t[블] and _틀꼴(t[블][키]) == _틀꼴(v)]
+            if 표:
+                out.append({"블록": 블, "키": 키, "까닭": "자리표시 「%s」" % 표[0][:24]})
+            elif 같은틀 and 블 == "근거" and isinstance(v, list) and v[:1] == ["미사용"] and not _줄값있나(
+                    {b: g.get(b) for b in ("가정", "시점가정")}, 키):
+                continue      # 템플릿의 「미사용」 근거이고 12번 그 줄(가정 · 시점가정)에 값이 없다. 쓰지 않는 줄의 맞는 선언이라 견본이 아니다(원천은 13번 번호라 보지 않는다)
+            elif 같은틀 and 블 != "방향선언":
+                out.append({"블록": 블, "키": 키, "까닭": "%s 의 견본과 같음" % 같은틀[0]})
+            elif 같은틀 and not _줄값있나(g, 키):
+                out.append({"블록": 블, "키": 키, "까닭": "%s 의 견본과 같고 그 줄에 값이 없음" % 같은틀[0]})
+    return out
+
+
+def 견본글(남은):
+    """견본남음 결과를 사람에게 보일 줄들(블록마다 키 이름)."""
+    줄 = []
+    for x in 남은:
+        if x["블록"] in ("열", "미사용"):
+            줄.append("%s %s (%s)" % (x["블록"], x["키"], x["까닭"]))
+    for 블 in 견본블록:
+        키 = [x["키"] for x in 남은 if x["블록"] == 블]
+        if 키:
+            까 = sorted({x["까닭"].split(" 「")[0] if x["까닭"].startswith("자리표시") else x["까닭"] for x in 남은 if x["블록"] == 블})
+            줄.append("%s %d개: %s%s (%s)" % (블, len(키), " · ".join(키[:30]), " …" if len(키) > 30 else "", " / ".join(까)))
+    return 줄
+
+
+def 날짜들(g, 평가기준일=None, 재무기준일=None):
+    """--평가기준일 · --재무기준일 을 메타에 적는다(열맞춤 앞). 꼴이 아니거나 재무기준일이 평가기준일보다 늦으면 ValueError."""
+    import 기준일 as _기준일                                  # noqa: PLC0415
+    m = g.setdefault("메타", {})
+    try:
+        if 평가기준일:
+            m["평가기준일"] = _기준일.날짜(평가기준일).isoformat()
+        if 재무기준일:
+            m["재무기준일"] = _기준일.날짜(재무기준일).isoformat()
+        if _기준일.재무기준일(g) > _기준일.평가기준일(g):
+            raise ValueError("재무기준일 %s 이 평가기준일 %s 보다 늦다" % (_기준일.재무기준일(g), _기준일.평가기준일(g)))
+    except _기준일.기준일오류 as e:
+        raise ValueError("%s" % e)
+    return g
+
+
+def 결산월경보(g):
+    """기간.결산월 이 템플릿 값(12) 그대로인 비12월 결산 회사에 쓰면 재무기준일이 결산월 기준 분기말이 아니어도
+    축이 경보 없이 선다(NKE 5월 결산 · 재무기준일 2026-08-31 에 8M26A · 4M26E). `기준일.py` 의 경보(재무기준일이 회사 분기말과 어긋남 ·
+    평가기준일과 재무기준일의 간격)를 같은 함수로 싣고, 분기말이 어긋나면 재무기준일이 분기말이 되는 결산월 후보를 적는다.
+    결산월은 고치지 않는다(회사 회계연도 끝 달은 사람이 공시로 확인한다). 돌려주는 것: 경보 글"""
+    import 기준일 as _기준일                                  # noqa: PLC0415
+    try:
+        d = _기준일.기준일들(g)
+    except Exception:                                       # noqa: BLE001
+        return []
+    낸 = ["[경보] %s" % x for x in (d.get("경보") or [])]
+    try:
+        F = _기준일.재무기준일(g)
+        결 = int(((g.get("기간") or {}).get("결산월")) or 12)
+    except Exception:                                       # noqa: BLE001
+        return 낸
+    if not _기준일.분기말인가(F, 결)[0]:
+        후보 = [m for m in range(1, 13) if _기준일.분기말인가(F, m)[0]]
+        낸.append("[경보] 기간.결산월 %d 기준으로 재무기준일 %s 은 분기말이 아니어서 열 ID 가 회사 분기와 어긋날 수 있습니다(새 열 %s). "
+                 "회사 회계연도 끝 달을 공시(10-K · 사업보고서)로 확인해 기간.결산월 을 고친 뒤 이 도구를 다시 돌립니다%s"
+                 % (결, F.isoformat(), " · ".join(c for c in (g.get(틀키) or {}).get("열") or [] if re.search(r"\d+M\d+[AE]$", c)) or "-",
+                    ("(재무기준일이 분기말이 되는 결산월 후보 %s)" % " · ".join("%d" % m for m in 후보)) if 후보 else ""))
+    return 낸
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(allow_abbrev=False, description="가정 파일의 열 ID 를 평가기준일 · 기간에 다시 단다")
@@ -415,7 +588,29 @@ def main():
                     help="52/53주(1.1.9) — 템플릿 틀 없이 1.1.8 축의 소수 개월 열 키만 월말로 선 새 열로 옮긴다")
     ap.add_argument("--재료확인", nargs="+", default=None, metavar="키",
                     help="1.1.20 — 열을 옮긴 뒤 낡음 표시한 재료(「N:자료:<이름>」 · 「파일:<이름>」 · 「모두」)를 닫는다(열은 옮기지 않는다)")
+    ap.add_argument("--평가기준일", default=None, metavar="YYYY-MM-DD",
+                    help="메타.평가기준일 을 이 날로 적고 열을 다시 단다(템플릿을 복사한 바로 뒤)")
+    ap.add_argument("--재무기준일", default=None, metavar="YYYY-MM-DD",
+                    help="메타.재무기준일 을 이 날로 적는다(평가기준일 전에 제출된 마지막 정기보고서의 기간 끝 · 비우면 평가기준일)")
+    ap.add_argument("--결산월", type=int, default=None, metavar="1~12",
+                    help="기간.결산월 을 이 달로 적고 열을 다시 단다(회사 회계연도 끝 달. 6월 결산이면 6)")
+    ap.add_argument("--견본", action="store_true",
+                    help="열은 옮기지 않고 템플릿 견본이 남은 근거 · 원천근거 · 방향선언 · WACC근거 키를 이름으로 알린다(붓기 앞 점검 · 남으면 종료코드 1)")
     a = ap.parse_args()
+    if a.견본:
+        try:
+            g0 = json.load(io.open(a.가정, encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print("가정열맞춤 --견본: 입력오류 %s" % e)
+            return 입력오류
+        남 = 견본남음(g0, os.path.dirname(os.path.abspath(a.가정)))
+        if not 남:
+            print("가정열맞춤 --견본: 템플릿 견본이 남은 키 없음")
+            return 통과
+        print("가정열맞춤 --견본: 템플릿 견본이 남은 키 %d개. 회사 근거로 바꾸거나 쓰지 않는 줄이면 지운다" % len(남))
+        for x in 견본글(남):
+            print("  " + x)
+        return 발견
     if a.재료확인:
         곳 = os.path.dirname(os.path.abspath(a.가정))
         고른, 모름 = 재료확인(곳, a.재료확인)
@@ -433,6 +628,22 @@ def main():
     try:
         with io.open(a.가정, encoding="utf-8") as f:
             g = json.load(f)
+        if a.평가기준일 or a.재무기준일:
+            날짜들(g, a.평가기준일, a.재무기준일)
+        if a.결산월 is not None:
+            if not 1 <= a.결산월 <= 12:
+                raise ValueError("--결산월 %d 은 1 ~ 12 가 아니다" % a.결산월)
+            g.setdefault("기간", {})["결산월"] = a.결산월
+        elif not a.옛ID:
+            # 첫 사용자 시험(MSFT 6월 결산). 템플릿 기본 결산월 12 그대로 비12월 결산 회사의 열을 세우지 않는다.
+            # sec_fetch 가 받은 `_raw/submissions.json` 의 회계연도 끝이 다르면 쓰지 않고 멈춰 고칠 명령을 알린다
+            import 기준일 as _기준일                          # noqa: PLC0415
+            어 = _기준일.결산월어긋남(g, os.path.join(os.path.dirname(os.path.abspath(a.가정)), "_raw"))
+            if 어:
+                인자 = "".join(" --%s %s" % (k, v) for k, v in (("평가기준일", a.평가기준일), ("재무기준일", a.재무기준일)) if v)
+                print("가정열맞춤: 멈춤. 기간.결산월 %d 인데 회사 회계연도 끝은 %d월이다(%s). 이대로면 열 ID 가 회사 분기와 어긋난다. "
+                      "파일은 고치지 않았다. 고칠 명령: python 스크립트/가정열맞춤.py %s --결산월 %d%s" % (어[0], 어[1], 어[2], a.가정, 어[1], 인자))
+                return 발견
         옛글 = _열밖글(g)
         g, 남은, 대응 = 옛ID옮기기(g) if a.옛ID else 열맞춤(g, a.버림)
     except (OSError, ValueError, KeyError, 기간축오류) as e:
@@ -461,6 +672,8 @@ def main():
         return 통과
     print("가정열맞춤 — 새 열: %s" % " · ".join(g[틀키]["열"]))
     print("  옮긴 열: %s" % (" · ".join("%s → %s" % kv for kv in 바뀐.items()) or "없음(같은 축)"))
+    for x in 결산월경보(g):
+        print("  " + x)
     if 남은:
         print("  옛 축에만 있던 열의 값 %d개%s:" % (len(남은), " — 버렸다" if a.버림 else " — 그대로 두고 멈춘다(--버림 으로 버린다)"))
         for x in 남은[:20]:
@@ -478,4 +691,5 @@ def main():
 
 
 if __name__ == "__main__":
+    import en_screen; en_screen.on()  # English edition: English screen text (scripts/en_messages.py)
     sys.exit(main())
