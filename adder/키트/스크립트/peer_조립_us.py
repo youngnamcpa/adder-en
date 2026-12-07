@@ -35,7 +35,7 @@ import math
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙(2026-10-24 W15)
+import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -118,7 +118,7 @@ def 운영전용(x):
 def 후보펼치기(j):
     """목록 · {"행"} · C1 핵심표본(핵심 · 예비 · 운영 동종 전용 · 컷통과전체) → 목록. 모르는 칸은 버리지 않고 쓰지 않을 뿐이다."""
     if isinstance(j, list):
-        return [({"티커": x} if isinstance(x, str) else x) for x in j]      # S7-19 — 티커 문자열 목록도 읽는다
+        return [({"티커": x} if isinstance(x, str) else x) for x in j]      # 티커 문자열 목록도 읽는다
     if any(k in j for k in ("핵심", "예비") + _전용키):
         out, 본 = [], set()
         for k in ("핵심",) + _전용키 + ("예비",):
@@ -182,7 +182,7 @@ def main():
     ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--최소주", type=int, default=60,
                     help="2차 컷의 자료 기준(주간 관측이 이보다 적으면 자료 부재로 탈락). **본값 최소 표본은 156주** — "
-                         "60~155주 회사는 표에 남고 βU 본값에서만 빠진다(βU본값.py, S7-17)")
+                         "60~155주 회사는 표에 남고 βU 본값에서만 빠진다(βU본값.py)")
     ap.add_argument("--out", default=None, help="기본: 유사기업_재료_{표본}.csv")
     ap.add_argument("--표본", default=None, help="산출 이름 꼬리 — 기본은 명단 파일 이름(확장자 뗌)")
     ap.add_argument("--캐시", default=None, help="_raw/peers 대신 쓸 캐시 폴더(회차 폴더는 그 두 단계 위)")
@@ -253,7 +253,7 @@ def main():
     if os.path.exists(mp):
         for k, v in 읽자(mp).items():
             주식수_대체[k] = tuple(v)
-    # 2026-10-24 W17 — 표지 iXBRL 제안(`sec_표지주식수` 가 적은 `주식수_제안.json` — dei 가 묵었거나 클래스가 둘 이상인 회사)을
+    # 표지 iXBRL 제안(`sec_표지주식수` 가 적은 `주식수_제안.json` — dei 가 묵었거나 클래스가 둘 이상인 회사)을
     # `--표지제안` 을 줄 때만 쓴다(유니버스 일괄 [판단]). 사람이 확정한 `주식수_대체` 가 먼저다
     if getattr(a, "표지제안", False):
         pp = os.path.join(PEER, "주식수_제안.json")
@@ -298,7 +298,7 @@ def main():
     i시수익 = 로그수익([v for _, v in i시])
     ib, ir2, i잔차, in_ = 회귀(i수익, i시수익)
     if a.밴드생략:
-        # 해외 동종 경로 ⑤(S7-02) — 대상회사가 다른 시장(국내 상장)이라 대상 시가총액이 다른 통화다. 규모대는 C1(매출 · 환산)과
+        # 해외 동종 경로 ⑤ — 대상회사가 다른 시장(국내 상장)이라 대상 시가총액이 다른 통화다. 규모대는 C1(매출 · 환산)과
         # CP1 이 이미 걸었다 — 이 조립에서는 밴드를 걸지 않고 대상은 잔차상관의 짝(주봉)으로만 쓴다
         대상종가 = (일종가.get(대상티커) or {}).get("종가") or i대[-1][1]
         대상시총 = None
@@ -400,7 +400,7 @@ def main():
                       % (_비율, format(int(_나눔), ","), format(int(분모), ","), _ads.get("폼", "20-F")))
                 분모 = None
             elif _외국 and (not os.path.exists(ads경로) or not _비율):
-                # S7-03 — ads 파일은 있는데 배율을 못 읽은(null) 외국 신고인도 막는다. 실측(TSM 20-F 2025): 근거문장은 ADS 를 말하는데
+                # ads 파일은 있는데 배율을 못 읽은(null) 외국 신고인도 막는다. 실측(TSM 20-F 2025): 근거문장은 ADS 를 말하는데
                 # 배율이 null 이라 보통주 수 × ADS 종가로 시가총액이 다섯 배(12.4조 달러)로 섰다
                 비고 = ((비고 + " ｜ " if 비고 else "")
                       + ("외국 신고인인데 ADS 배율 미확인(sec_ads비율 미실행)" if not os.path.exists(ads경로) else
@@ -438,7 +438,7 @@ def main():
             s, j, jn = None, None, n          # 대상 짝 없음 — 상관 표본 수는 회귀 표본 수로(2차 컷의 자료 기준)
         r.update({"베타": b, "결정계수": r2, "회귀표본": n,
                   "단순상관": s, "잔차상관": j, "상관표본": jn})
-        # 3년 창 대안 사양(「3년 창으로 잰 값은 대안 사양으로 병기」, S7-06) — 같은 주봉의 뒤 3년만
+        # 3년 창 대안 사양(「3년 창으로 잰 값은 대안 사양으로 병기」) — 같은 주봉의 뒤 3년만
         삼시작 = "%04d%s" % (int(기준일[:4]) - 3, 기준일[4:])
         공3 = [x for x in 공통 if x >= 삼시작]
         b3, r23, _, n3 = 회귀(로그수익([dict(c대)[x] for x in 공3]), 로그수익([dict(c시)[x] for x in 공3]))

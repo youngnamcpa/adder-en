@@ -2018,7 +2018,7 @@ def 짓기(명세, 배치, 낼곳, 지도곳=None, 엄격=True, 서식길=None, 
         [c["id"] for c in 명세["시트"][sid]["열"]] != 지.새열순서[sid] or
         [r["id"] for r in 명세["시트"][sid]["행"]] != [rid for _, rid in 지.새순서[sid]] or
         any(n != i + 1 for i, (n, _) in enumerate(지.새순서[sid])) or
-        # 행 ID 의 번호 ≠ 놓인 행 — 명세에서 줄을 지운 뒤로는 같은 배치로 지어도 글 속의 「30행」이 그 줄이 아니다(W1 검증의 작은 결함 1)
+        # 행 ID 의 번호 ≠ 놓인 행 — 명세에서 줄을 지운 뒤로는 같은 배치로 지어도 글 속의 「30행」이 그 줄이 아니다
         # (옛 xlsx 의 행 번호를 ID 로 물려받은 줄 — 「옛행」 — 만 본다. 명세로 새로 지은 시트의 줄 ID 는 자리와 무관하다)
         any(옛줄all[rid].get("옛행") not in (None, n) for n, rid in 지.새순서[sid] if rid in 옛줄all)
         for sid in 지.새이름)

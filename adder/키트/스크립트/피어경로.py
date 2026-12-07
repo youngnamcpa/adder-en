@@ -127,7 +127,7 @@ def βU재료고르기(회차, 가정=None):
         축 = isinstance((d.get("본값") or {}).get("축소"), dict) and bool(d["본값"]["축소"].get("적용"))
         차 = min((abs(v - 채) for v in _βU재료값들(d)), default=None) if 채 is not None else None
         맞 = bool(차 is not None and 차 <= 0.005)
-        핵 = any(isinstance(z, dict) and z.get("핵심") for z in d["표"])      # 2026-12-03 넥센 5차 18번: C1 핵심 행이 든 판(넓은 표본 판은 없다)
+        핵 = any(isinstance(z, dict) and z.get("핵심") for z in d["표"])      # C1 핵심 행이 든 판(넓은 표본 판은 없다)
         후.append({"p": p, "이름": 이름, "끝": 끝, "축": 축, "핵": 핵, "근": bool(근글 and 이름 in 근글), "때": os.path.getmtime(p), "맞": 맞,
                   "차": round(차, 4) if 맞 else 9.0})
     if not 후:
@@ -138,7 +138,7 @@ def βU재료고르기(회차, 가정=None):
     늦 = max((x["끝"] or "") for x in 안)
     같 = [x for x in 안 if (x["끝"] or "") == 늦]
     # 1.1.10 — 맞는 판이 여럿이면 채택 βU 에 가장 가까운 판(업종 줄 감도판 1.038 이 정본 1.0354 를 이기던 자리 — 다섯째 회사)
-    # 2026-12-03 넥센타이어 5차 18번: 핵심 행이 든 판을 넓은 표본 판보다 앞에(CP3 뒤 재실행이면 가장 늦게 쓴 넓은 판을 집었다)
+    # 핵심 행이 든 판을 넓은 표본 판보다 앞에(CP3 뒤 재실행이면 가장 늦게 쓴 넓은 판을 집었다)
     같.sort(key=lambda x: (x["차"], not x["근"], not x["핵"], not x["축"], -x["때"], len(x["이름"]), x["이름"]))
     고 = 같[0]
     까 = ["창 끝 %s" % (고["끝"] or "모름") + (" ≤ 평가기준일 %s" % T if T and 고["끝"] else "")] + (["채택 βU %.4f 와 같은 값을 내는 판" % 채] if 고.get("맞") else [])

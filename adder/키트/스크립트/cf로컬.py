@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""cf로컬 — SEC companyfacts 를 공용 캐시에서 먼저 읽는다 (2026-10-24 W17 · 유니버스 조사 물결 3차).
+"""cf로컬 — SEC companyfacts 를 공용 캐시에서 먼저 읽는다.
 
 유사기업 사슬의 개념 보충(`sec_concept`) · 외화 개념(`sec_외화개념`) · 주식수(`sec_shares_us`)는 회사마다 개념 하나에 요청 하나
 (companyconcept)를 보내 곳당 20번 안팎을 불렀다 — 외국 소형 신고인 여덟 곳에 509초(META 조사 실측), 해외 후보 60곳에 600초 타임아웃

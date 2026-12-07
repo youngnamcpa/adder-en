@@ -1,5 +1,5 @@
 {
- "뜻": "미국원천읽기.py 가 companyfacts 에서 읽는 태그 목록(2026-10-25 FX-C). 회사 이름 없음 — 표준 태그 · 회사 확장 태그 정규식만. 고칠 때는 이 파일만 고친다.",
+ "뜻": "미국원천읽기.py 가 companyfacts 에서 읽는 태그 목록. 회사 이름 없음 — 표준 태그 · 회사 확장 태그 정규식만. 고칠 때는 이 파일만 고친다.",
  "형식": "미국약정태그 1",
  "약정": [
   {"태그": "UnrecordedUnconditionalPurchaseObligationBalanceSheetAmount", "이름": "무조건 구매의무(장부 밖)", "성격후보": "혼합",

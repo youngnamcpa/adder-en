@@ -29,6 +29,9 @@ import openpyxl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLE_PATH = os.path.join(HERE, "en_workbook_bundle.json")
+# English for the assumption templates' own guidance (a row left as the template wrote it). First-user test (MSFT):
+# 42 cells of untouched template guidance, some naming Korean sources, failed the Korean-text check
+TEMPLATE_GUIDANCE_PATH = os.path.join(HERE, "en_template_guidance.json")
 
 KO_RE = re.compile(r"[가-힣「」『』]")
 # Kit file names and command flags are Korean identifiers in both editions (`스크립트/회차실행.py --종가`): they are
@@ -151,7 +154,7 @@ _WAGE_LEFT_OUT = {
 }
 _WAGE_REASON_EN = ("nominal wages, not held flat. The range is set from the model's own measures (this company's pay-per-employee "
                    "trend, macro nominal wages, floor inflation), with actuarial assumptions (including promotions, the top end of the "
-                   "per-employee average) and parent-scope pay per employee kept as cross-checks (S5-02, S5-06). Year-to-year growth of "
+                   "per-employee average) and parent-scope pay per employee kept as cross-checks. Year-to-year growth of "
                    "consolidated payroll ÷ parent headcount is not used, because scope differences and bonuses are mixed in. The "
                    "terminal column is g")
 
@@ -499,7 +502,7 @@ STRUCTURED_REGEXES += [
     (re.compile(r"잔여 기간 열\(([A-Za-z0-9]+(?:\s*[·,]\s*[A-Za-z0-9]+)*)\)은 관측\.잔여기간\(([^(),:\u2014]+?)(?:,\s*구분 (\d+))?"
                 r"(?:\s*\u2014\s*|,\s*|:\s*|\s+-\s+)잔여기간\.py\)으로 환산한 회계연도 전년 대비 율"),
      lambda m: _repl_remaining_note(m)),
-    # the fixed form the kit writes from integration-42: `(경로 <path>[, 구분 <n>])`, no dash and no tool name. The old form
+    # the fixed form the kit writes now: `(경로 <path>[, 구분 <n>])`, no dash and no tool name. The old form
     # above stays so that assumptions files written by an older kit still read
     (re.compile(r"잔여 기간 열\(([A-Za-z0-9]+(?:\s*[·,]\s*[A-Za-z0-9]+)*)\)은 관측\.잔여기간\(경로 ([^(),:\u2014]+?)(?:,\s*구분 (\d+))?\)"
                 r"으로 환산한 회계연도 전년 대비 율"),
@@ -507,7 +510,7 @@ STRUCTURED_REGEXES += [
     # 잔여기간.원래근거머리: the first evidence cell when 잔여기간.py --적기 starts the evidence of a growth rate line
     (re.compile(r"^\[판단\] 잔여 기간 열(?:\s*\u2014\s*|:\s*|\s+-\s+)관측\.잔여기간$"),
      "[Judgment] Remaining-period column: `관측.잔여기간`"),
-    # 잔여기간.py: the source of the prior-year same-period amount (`관측.잔여기간.출처`). From integration-43 a US A2 is named
+    # 잔여기간.py: the source of the prior-year same-period amount (`관측.잔여기간.출처`). A US A2 is now named
     # in SEC terms; the Korean half-year report field stays for Korean filers
     (re.compile(r"A2 (\S+) 전년동기\.원천\.62\((10-Q 전년 같은 기간 누계 · SEC XBRL companyfacts|반기보고서 frmtrm_add_amount)\) "
                 r"÷ 환산배율 (\S+)"),
@@ -547,7 +550,7 @@ STRUCTURED_REGEXES += [
     (re.compile(r"^\[공시\]\s*손익계산서 매출액\(13번\s*(\d+)\)\s*[·;]\s*(.+)$"),
      r"[Filing] Income statement revenue (sheet 13 line \1); \2"),
     # 회차실행.py 종가채우기: `--종가` without a price file. The date next to it is the valuation date, not a checked trading date
-    # (`[관측]` from an older kit; `[판단]` from integration-42 on, since the value is the one a person entered)
+    # (`[관측]` from an older kit; `[판단]` from newer kits, since the value is the one a person entered)
     (re.compile(r"^\[(관측|판단)\]\s*평가기준일 종가\s*([\d.,]+)\(시세 파일 대조 없음\(조회처\s*[·;]\s*조회일을 근거 첫 칸에 더한다\)\)\s*[·;]\s*(.+)$"),
      lambda m: (f"[{'Observed' if m.group(1) == '관측' else 'Judgment'}] Closing price {m.group(2)} as entered for the valuation "
                 f"date, not matched to a price file, so its trading date is not checked (add the source and the date to the "
@@ -1076,7 +1079,7 @@ def _form_en(x: str) -> str:
 
 
 _BASIS_BUY = [
-    # integration-46 (us11 Coca-Cola): the last row before F of the repurchase table in the financial date's periodic report,
+    # the last row before F of the repurchase table in the financial date's periodic report,
     # put first so that the 300-character cut keeps it
     _O(_V(r"\S+", _form_en), _L(" ", " "), _V(r"\S+"), _L(" 매입 표 F 직전 줄 「", ' repurchase table, last row before F: "'),
        _V(r"[^」]*"), _L("」", '"'),
@@ -1091,7 +1094,7 @@ _BASIS_BUY = [
     _COVER_FROM,
 ]
 _BASIS_ISSUE = [
-    # integration-46 (us11 Alphabet): an at-the-market equity sales program read in the financial date's periodic report,
+    # an at-the-market equity sales program read in the financial date's periodic report,
     # put first as an issue event candidate
     _O(_L("발행 사건 후보 ATM(at-the-market) 지분 판매 프로그램(",
           "issue event candidate: an ATM (at-the-market) equity sales program ("), _V(r"\S+", _form_en), _L(" ", " "),
@@ -1123,7 +1126,7 @@ _F_PAYABLE = [
     _O(_L("F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음)",
           "the dividends payable on the F balance sheet could not be read (no companyfacts)")),
     _O(_L("F 미지급배당 ", "dividends payable at F "), _V(_NUM), _L("(", " ("), _V(_TAG), _L(" · ", ", "), _V(_DATE), _L(")", ")")),
-    # integration-51 (US fix 16): no tag at F but a value in the prior filing
+    # no tag at F but a value in the prior filing
     _O(_L("F 재무상태표에 미지급배당 태그가 없다. 앞 공시 ", "no dividends payable tag on the F balance sheet; the earlier filing "),
        _V(_TAG), _L(" ", " at "), _V(_DATE), _L(" 에 미지급배당 ", " carries dividends payable of "), _V(_NUM),
        _L(" 이 있어 분기에는 기타 유동부채 · 미지급비용 안에 두는 회사로 보인다(F 잔액이 0 이 아니다. 운전자본에 남으면 F 앞 선언 몫의 지급 현금도 (F, T] 에 빠질 몫이다)",
@@ -1274,7 +1277,7 @@ def _tr_div_verdict(s: str) -> str:
             continue
         out.append(p)
     return "; ".join(out)
-# 사이자본거래.매입요약 (integration-48, US fix 13 for Caterpillar): one summary piece put first in the line 132 and 135 reason
+# 사이자본거래.매입요약: one summary piece put first in the line 132 and 135 reason
 # when an (F, T] ASR settlement candidate and an unverifiable regular repurchase stand together
 _SUM_ASR = [_L("ASR 정산 후보 ", "ASR settlement candidate "), _V(r".+?(?= 약 | 약$|\s?$)"), _L(" 약 ", ", about "), _V(_NUM, "{} shares"),
             _L("주(", " received ("), _V(r"\S+", _form_en), _L(" ", " "), _V(r"[^,\s]+"), _L(", 135 후보", ", line 135 candidate"),
@@ -1335,7 +1338,7 @@ CAPTX_REASONS = [
         ". Enter lines 131 and 134 from the cash flow statement and the statement of equity in the next 10-Q (or Form 4) "
         "(RSU vesting without cash goes to line 134 only; the latest quarter's value is a reference for an estimate only, "
         "not entered as a value)")],
-    # integration-46: the same reason when an ATM equity sales program was read (" · ATM 판매" in the list of issues)
+    # the same reason when an ATM equity sales program was read (" · ATM 판매" in the list of issues)
     [_L("확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행 · ATM 판매 같은 주식 발행이 (F, T] 에도 이어졌을 수 있는데 금액 · 주식수를 공시에서 세우지 못했다. 근거: ",
         "Unverifiable: share issues such as stock award exercises, ESPP purchases, treasury share reissues and ATM sales may have "
         "continued in (F, T], but the amount and the share count could not be established from filings. Basis: "),
@@ -1345,7 +1348,7 @@ CAPTX_REASONS = [
         ". Enter lines 131 and 134 from the cash flow statement and the statement of equity in the next 10-Q (or Form 4) "
         "(RSU vesting without cash goes to line 134 only; the latest quarter's value is a reference for an estimate only, "
         "not entered as a value)")],
-    # integration-47 (US fix 12, Caterpillar): an ASR final settlement read in (F, T], put before the regular repurchase reason
+    # an ASR final settlement read in (F, T], put before the regular repurchase reason
     [_L("확인 불가: (F, T] ASR 정산 후보(", "Unverifiable: (F, T] ASR settlement candidate ("), _V(r"\S+", _form_en),
      _L(" ", " "), _V(r"[^,\s]+"), _L(", ", ", "), _V(r"[^)]+"),
      _L("): 약 ", "): about "), _V(_NUM, "{} shares"), _L("주 수령(135 후보), ", " received (line 135 candidate), "),
@@ -1363,7 +1366,7 @@ CAPTX_REASONS = [
      _L(" 꼴 글이 (F, T] 를 가리키는데 금액 · 주식수를 세우지 못했다",
         " points to (F, T] but the amount and the share count could not be established"),
      _O(_L("(후속사건 주석)", " (subsequent-events note)")),
-     # integration-49 (US fix 14, General Motors): an authorization used up after F gives a repurchase candidate as text only
+     # an authorization used up after F gives a repurchase candidate as text only
      _O(_L(". 후보(참고, 값으로 넣지 않음): 한도 총액 ", ". Candidate (reference only, not entered as a value): an authorization of "),
         _V(_NUM), _L(" USD 를 ", " USD was used up in "), _V(r"[A-Za-z]+"), _L(" ", " "), _V(r"\d{4}"),
         _L(" 에 소진했다 · F 까지 누계 매입 ", "; repurchases up to F were "), _V(_NUM), _L(" USD(", " USD ("), _V(_TAG),
@@ -1412,7 +1415,7 @@ CAPTX_REASONS = [
     [_L("확인 불가: ", "Unverifiable: the first page of the "), _V(r"\S+", "{} offering document"),
      _L(" 공모 서류 첫 장에서 지분 · 사채를 가리지 못했다. 사람이 보고 131 · 134 를 적는다",
         " does not show whether it is an equity or a debt offering. Check by hand and enter lines 131 and 134")],
-    # us10 Alphabet: the 424B cover title and offering sentence name the security (equity stays unverifiable)
+    # the 424B cover title and offering sentence name the security (equity stays unverifiable)
     [_L("확인 불가: ", "Unverifiable: the cover of the "), _V(r"\S+", "{} offering document"),
      _L(" 표지가 지분 · 전환 증권(", " offers equity or convertible securities ("),
      _V(r"[^()]*?(?= · 통화 |\)을 판다)|[^()]*$"),
@@ -1522,7 +1525,7 @@ CAPTX_REASONS += [
           _L("F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음). 133 은 사람이 F 재무상태표 · 다음 10-Q 로 정한다",
              "the dividends payable on the F balance sheet were not read (no companyfacts). A person sets line 133 from the "
              "F balance sheet and the next 10-Q")),
-    # integration-51 (US fix 16, Verizon): no dividends payable tag at F, but the prior annual report carried one
+    # no dividends payable tag at F, but the prior annual report carried one
     _head("F 태그 없음", "no tag at F",
           _L("F 재무상태표에 미지급배당 태그가 없으나 앞 공시 ",
              "the F balance sheet has no dividends payable tag, but the earlier filing carries "), _V(_TAG), _L(" ", " at "),
@@ -1530,6 +1533,19 @@ CAPTX_REASONS += [
           _L(" 이 있다(분기에는 기타 유동부채 안에 두는 회사로 보인다). F 잔액은 0 이 아니다. 그 몫을 13번 브리지 차감 행(",
              " (the company appears to keep it in other current liabilities in quarters). The balance at F is not 0. A person "
              "decides whether to move it to a sheet 13 bridge deduction line ("),
+          _V(_ROWS, lambda x: x.replace(" · ", ", ")),
+          _L(")으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다",
+             ") or to leave it in working capital and enter on line 133 the cash paid after F (including dividends declared "
+             "before F)")),
+    # no dividends payable tag at F and no earlier value, but the 10-Q note at F says the declared dividend sits in a
+    # liability line (사이자본거래 `미지급배당원문꼴`)
+    _head("F 태그 없음", "no tag at F",
+          _L("F 재무상태표에 미지급배당 태그가 없으나 ", "the F balance sheet has no dividends payable tag, but the "),
+          _V(r"[\w/-]+"), _L("(기간 끝 ", " note (period ended "), _V(_DATE + r"|None"), _L(", ", ", accession "),
+          _V(r"\d{10}-\d{2}-\d{6}|None"), _L(") 주석이 「", ') says "'), _V(r"[^」가-힣]+"),
+          _L("」 라고 적는다. F 잔액은 0 이 아니다(기타 유동부채 안). 그 금액(같은 주석의 선언 배당 표)을 13번 브리지 차감 행(",
+             '". The balance at F is not 0 (it sits in other current liabilities). A person decides whether to move that '
+             "amount (from the declared dividend table of the same note) to a sheet 13 bridge deduction line ("),
           _V(_ROWS, lambda x: x.replace(" · ", ", ")),
           _L(")으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다",
              ") or to leave it in working capital and enter on line 133 the cash paid after F (including dividends declared "
@@ -1611,7 +1627,7 @@ def _tr_pref_verdict_cut(x: str) -> str:
     return "; ".join(done) + "..."
 
 
-# us10 Alphabet: a preferred dividend XBRL history shorter than the regular threshold (`우선주배당최소분기`) is still
+# a preferred dividend XBRL history shorter than the regular threshold (`우선주배당최소분기`) is still
 # reported, marked as short
 _PREF_SHORT = _O(_L(", 정기 문턱 ", "; fewer than the regular threshold of "), _V(r"\d+", "{} quarters"), _L(" 분기 미만", ""))
 _PREF_SHORT_NOTE = _O(_L(", 정기 문턱 ", "; fewer than the regular threshold of "), _V(r"\d+", "{} quarters"),
@@ -1661,7 +1677,7 @@ CAPTX_REASONS += [
 ]
 
 
-# integration-46 (사이자본거래.이력요약): the preferred dividend XBRL history of an unverifiable dividend, put as its own
+# 사이자본거래.이력요약: the preferred dividend XBRL history of an unverifiable dividend, put as its own
 # piece right after the placement head of the line 133 reason so that the 300-character cut keeps it
 _HIST_ONE = [_V(_TAG), _L(" 직전 분기 ", " latest quarter "), _V(_NUM), _L(" USD(", " USD (quarter ended "), _V(_DATE),
              _L(", 분기 ", ", "), _V(r"\d+", "{} quarters"), _L("번", ""), _O(_L(", 짧은 이력", ", short history")), _L(")", ")")]
@@ -1673,7 +1689,7 @@ CAPTX_REASONS += [
 
 
 def _cut_tail(s: str, pos: int, out: list):
-    """US test 12 (Caterpillar): the 300-character cut can end inside a value (`(끝 20` of a date, `1,048,` of a number,
+    """The 300-character cut can end inside a value (`(끝 20` of a date, `1,048,` of a number,
     an open bracket). When what is left of the text holds no Korean, it is the cut part of the value: it is kept as
     written and the reason ends there (the caller adds "..."). Returns (len(s), True), or None when Korean is left."""
     rest = s[pos:]
@@ -1786,7 +1802,7 @@ def _repl_open_captx(m):
 
 
 def _repl_open_captx_reason_first(m):
-    """us10 KO and GOOGL: the kit now writes the reason before the way to close, so the 300-character cut of the reason
+    """The kit now writes the reason before the way to close, so the 300-character cut of the reason
     no longer hides it behind the long closing text."""
     reasons = _tr_captx_reasons(m.group(1)) if m.group(1).strip() else ""
     if reasons is None:
@@ -1812,7 +1828,7 @@ def _repl_debt_offer_ref(m):
             f'it does not reach sheet 13 lines 131 to 135): "{m.group(4)}"')
 
 
-# 사이자본거래.py 후속인수 (integration-47): a business combination completed in (F, T] with its cash, as a reference event
+# 사이자본거래.py 후속인수: a business combination completed in (F, T] with its cash, as a reference event
 ACQ_REF_RE = re.compile(r"^참고\(사람이 볼 사건: \(F, T\] 사업결합 완료 (.+?), (\S+) (\S+)\. "
                         r"(?:인수 현금 (" + _NUM + r") USD 는 \(F, T\] 순차입 · 비영업 변화 후보다|"
                         r"인수 현금은 읽지 못했다\(순차입 · 비영업 변화 후보\))\. 13번 131~135 에 닿지 않는다\. "
@@ -1906,11 +1922,11 @@ US3_REGEXES = [
      lambda m: f"[Unresolved] {INTERIM_ITEMS.get(m.group(1), _TR(m.group(1)))}: (F, T] events unverifiable, left blank; "
                f"{m.group(2)}; {m.group(3)}"),
     (re.compile(r"^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)\. 닫는 길: (.+?)\. 까닭: (.*)$", re.S), _repl_open_captx),
-    # the same cell with the reason first (integration-45 kit); the closing text holds no "닫는 길:" of its own
+    # the same cell with the reason first (newer kits); the closing text holds no "닫는 길:" of its own
     (re.compile(r"^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)\. 까닭: (.*)\. 닫는 길: (.+)$", re.S), _repl_open_captx_reason_first),
     (re.compile(r"^참고\(사람이 볼 사건: (\S+) 사채 공모(?:\(표지 증권 ([^()]*?)(?: · 통화 ([^()]*))?\))?\. 현금과 부채가 함께 늘어 "
                 r"13번 131~135 에 닿지 않는다\): 「([^」]*)」$", re.S), _repl_debt_offer_ref),
-    # integration-47 (US fix 12, Caterpillar and P&G): a business combination completed in (F, T], kept as a reference event
+    # a business combination completed in (F, T], kept as a reference event
     (ACQ_REF_RE, _repl_acq_ref),
     # 공시채움 ⑦: what a 0 rests on, a search that found no event or a line the US path does not search
     (re.compile(r"^도구 채움\s*·\s*확인한 사건 없음: \(F, T\] 공시 목록에 해당 사건 없음$"),
@@ -1942,14 +1958,14 @@ STRUCTURED_REGEXES = US3_REGEXES + STRUCTURED_REGEXES
 # overwriting (lines 95 and 96). Each piece is one of the share count forms above
 SHARE_JOIN_RE = re.compile(r" / ([A-Za-z][A-Za-z0-9]*): (?=\[(?:공시|기본값)\]|도구 채움 · 사람 확인|기본값 · 사람 확인 대기)")
 SHARE_FORM_RES = [rx for rx, _ in US3_REGEXES[-2:]]
-# US test 12 (Home Depot, Caterpillar): the same cell with the earlier text taken out by hand starts with the column head
+# the same cell with the earlier text taken out by hand starts with the column head
 # (`FY2023A: [공시] 발행주식총수: ...`); it is read as an appended piece with nothing before it
 SHARE_HEAD_RE = re.compile(SHARE_JOIN_RE.pattern.replace(" / ", "^", 1))
 
 
 def _tr_share_joined(s: str, B: dict):
     """A share count evidence cell with appended column pieces in English, or None when it is not that form.
-    The text before the first piece is either a share count form or the author's own earlier evidence (US test 9, P&G:
+    The text before the first piece is either a share count form or the author's own earlier evidence (e.g.
     `[Filing] TEST ONLY: not disclosed / not used / FY2024A: [공시] 발행주식총수: ...`); the latter is translated as a
     text of its own, and then every appended piece must be a share count form."""
     headed = bool(SHARE_HEAD_RE.match(s))
@@ -2430,6 +2446,11 @@ def load_bundle():
         B = json.load(f)
     B["kit_labels"], B["kit_rules"] = _kit_tables(B)
     B["norm_index"] = _norm_index(B["cells"], B["kit_labels"])
+    try:
+        with io.open(TEMPLATE_GUIDANCE_PATH, encoding="utf-8") as f:
+            B["template_guidance"] = json.load(f).get("map") or {}
+    except (OSError, ValueError):
+        B["template_guidance"] = {}
     return B
 
 
@@ -2568,6 +2589,9 @@ def translate_text(s: str, B: dict) -> str:
         return B["cells"][s]
     if s in B.get("kit_labels", {}):
         return B["kit_labels"][s]
+    tg = B.get("template_guidance") or {}
+    if s in tg or s.strip() in tg:
+        return tg.get(s) or tg[s.strip()]
     if s in B["sheets"]:
         return B["sheets"][s]
     if s in B.get("summary_pairs", {}):
@@ -3258,7 +3282,7 @@ def _template_texts() -> set:
 AUTHOR_MIN = 4                # shorter assumptions strings (`기준`, `능력`) are too common to tell the author's words apart
 # `sec_원천.py` A2 tag notes (`… (소계 대조)`, `계산: …`, `보정: …`) are tool text even when the author copied them into
 # the assumptions file: the export translates them, and if it cannot they count as Korean
-# US test 12 (Caterpillar): the open-line note of 공시채움 ⑦ (`확인 불가: 빈칸(…)`) is tool text too; held as the author's words
+# the open-line note of 공시채움 ⑦ (`확인 불가: 빈칸(…)`) is tool text too; held as the author's words
 # it went through the export in Korean and the check let it pass
 TOOL_TEXT_RE = re.compile(r"도구 채움|\.py\b|^\d+번 \d+|^확인 불가: 빈칸\(엔진은 0 으로 읽는다\)|\(소계 대조\)|계산: (?:CommonStock|매출 \u2212|자산총계|주식 클래스별|dei:|"
                           r"\*\*가중평균|67 이자수익)|보정: (?:OperatingExpenses|합산 )|관측\.잔여기간\(경로 |리스판정 --고치기: 금융리스 몫")
@@ -3404,7 +3428,7 @@ def self_check(src_copy: str, dst_path: str, author: "AuthorText", recalc_check:
                B: dict | None = None, coupled=frozenset()) -> dict:
     """What the user receives, checked after the export:
     korean_cells    text or formula cells with a Korean word (Hangul) once kit file names, command flags and setting keys
-                    are taken out (must be 0). Since US test 12 this counts the author's own Korean, template guidance
+                    are taken out (must be 0). This also counts the author's own Korean, template guidance
                     left in place and Korean quoted from a source too: the user receives an English workbook, and a kit
                     tool's note held as the author's words (the open-line note of lines 132 and 135, Caterpillar) went
                     through as "Korean cells left: 0". Each entry names the kind in brackets

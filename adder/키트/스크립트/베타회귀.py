@@ -168,7 +168,7 @@ def 주간화(rows):
 
 
 def 수익률(series):
-    """주간 **로그** 수익률(조립기와 같은 정의. S7-16. 옛 판은 단순 수익률이었다). 가격 수익률이다(배당 미포함).
+    """주간 **로그** 수익률(조립기와 같은 정의. 옛 판은 단순 수익률이었다). 가격 수익률이다(배당 미포함).
     국내 권리 사건 조정 종가 · 지수, 미국 분할 조정 종가 대 SPY(^GSPC 대신) 가격의 차이는 근거에 적는다."""
     import math
     return [math.log(series[i][1] / series[i - 1][1]) for i in range(1, len(series))
@@ -216,7 +216,7 @@ def main():
     ap.add_argument("--미국", default="", help="티커 쉼표")
     ap.add_argument("--창년", type=int, default=5, help="회귀 창 해 수(기본 5 — 주간)")
     ap.add_argument("--지수", default="넓은", choices=["넓은", "상장"],
-                    help="국내 회귀 지수 — 넓은(기본 · KOSPI, S7-05: ERP 를 곱하는 넓은 시장) · 상장(종목의 상장시장 지수 — 대안 사양)")
+                    help="국내 회귀 지수 — 넓은(기본 · KOSPI: ERP 를 곱하는 넓은 시장) · 상장(종목의 상장시장 지수 — 대안 사양)")
     a = ap.parse_args()
     기준 = a.기준일.replace("-", "")
     부터 = str(int(기준[:4]) - a.창년) + 기준[4:]

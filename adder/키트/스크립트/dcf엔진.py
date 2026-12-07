@@ -143,6 +143,7 @@ def 옛경로줄인가(번호):
 
 
 if __name__ == "__main__":
+    import en_screen; en_screen.on()  # English edition: English screen text (scripts/en_messages.py)
     from 종료코드 import 통과 as _통과, 입력오류 as _입력오류
     if len(_sys.argv) < 2 or _sys.argv[1] in ("--help", "-h", "--도움"):
         print(__doc__)

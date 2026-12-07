@@ -24,6 +24,15 @@ if KO_SCRIPTS not in sys.path:
 
 import 준비점검 as pf  # noqa: E402
 
+# the command a reader types: Windows installs `python`, macOS and Linux usually only `python3`
+PY = "python" if os.name == "nt" else "python3"
+
+
+def _py(text: str) -> str:
+    """Print the Python command the reader's system has (`python3` on macOS and Linux)."""
+    return text.replace("`python ", "`%s " % PY)
+
+
 CIRCLES = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥", 7: "⑦", 8: "⑧", 9: "⑨", 10: "⑩", 11: "⑪"}
 
 STATUS_WORD = {
@@ -191,6 +200,9 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
     s1 = (p1["상태"], p1["말"])
     p2 = pf.점검_패키지()
     s2 = (p2["상태"], "" if p2["상태"] == "통과" else p2["말"].replace("없음:", "missing:").replace(" · ", ", "))
+    # requirements.txt also lists xlrd (Damodaran .xls files for the equity risk premium and industry betas)
+    if not pf._있나("xlrd"):
+        s2 = ("미비", (s2[1] + ", " if s2[1] else "missing: ") + "xlrd")
     s3, s4 = _en_excel_notes(check_excel)
     s5 = _en_sec_contact(deferred)
     s6 = _en_sec_conn(s5[0] == "통과", online)
@@ -202,7 +214,7 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
 
     rows = [
         (1, "Python (>= 3.11)", True, s1[0], s1[1]),
-        (2, "requests, openpyxl", True, s2[0], s2[1]),
+        (2, "requests, openpyxl, xlrd", True, s2[0], s2[1]),
         (3, "Excel recalculation", False, s3[0], s3[1]),
         (4, "Excel desktop app", False, s4[0], s4[1]),
         (5, "SEC contact (email)", True, s5[0], s5[1]),
@@ -223,7 +235,7 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
     if s5[0] == "미비":
         print("First time? Store your SEC EDGAR contact email before running your first US valuation:")
         print("  · No API key or registration is needed — SEC EDGAR only asks for your email address in request headers.")
-        print("  · Run in your terminal: `python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL`")
+        print(_py("  · Run in your terminal: `python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL`"))
         print("  · Details: QUICKSTART_SEC.md in this folder.")
 
     for idx, name, is_req, st, note in rows:
@@ -257,7 +269,7 @@ def run_preflight(online: bool = True, check_excel: bool = True, out_json: str |
     if guidance:
         print("Next:")
         for g in guidance:
-            print(g)
+            print(_py(g))
     else:
         print('Next: all set! Start with "Value NVIDIA for me" (or any US-listed stock).')
 

@@ -13,7 +13,7 @@ import argparse, io, json, os, sys, time, ast
 import requests
 
 sys.stdout.reconfigure(encoding="utf-8")
-# 2026-10-25 FX4-P — DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
+# DCF_RUN_ROOT(사슬 `--폴더` 가 넘긴다)면 그 회차에 쓴다 — 본체 경로로 돌려도 본체 _raw 에 쌓지 않게
 ROOT = os.environ.get("DCF_RUN_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PEER = os.path.join(ROOT, "_raw", "peers")
 H = {"User-Agent": "DCF-research/1.0"}
@@ -51,7 +51,7 @@ def main():
     a.기준일 = a.기준일.replace("-", "")
     # **명단이 없어도 돈다.** 대상회사 종가(원천 99행)는 유사기업 갈래와 무관하게
     # 늘 필요하다 — peer_기준일종가.py(미국판)와 같은 결함이 여기에도 있었다.
-    import 피어경로 as _pp                              # 2026-10-24 W16 — 「_raw/peers/x.json」 을 PEER 에 겹쳐 붙여 동종 종가를 안 받던 결함(유니버스 조사 물결 실측)
+    import 피어경로 as _pp                              # 「_raw/peers/x.json」 을 PEER 에 겹쳐 붙여 동종 종가를 안 받던 결함
     명단길 = _pp.명단경로(a.명단, PEER, ROOT) if a.명단 else ""
     티커 = []
     if 명단길 and os.path.exists(명단길):
@@ -83,8 +83,8 @@ def main():
         상세[t] = {"종가": v, "일자": d, "일치": ok}
         print("%-7s %10.1f (%s%s) [%s]" % (t, v, d, "" if ok else " ← 직전 거래일", how))
     os.makedirs(PEER, exist_ok=True)   # 실측(알테오젠): 폴더가 없어 조회 뒤 저장에서 죽었다
-    # 2026-10-24 W18 — 기존 파일에 **병합**한다(미국 사슬 `peer_기준일종가.py` 와 같은 규칙). 국내 사슬이 새로 써 미국 사슬이 받아 둔 티커 종가를
-    # 지우던 결함(유니버스 조사 — 국내 · 미국 두 사슬을 한 회차에서 돌리면 서로 덮었다)
+    # 기존 파일에 **병합**한다(미국 사슬 `peer_기준일종가.py` 와 같은 규칙). 국내 사슬이 새로 써 미국 사슬이 받아 둔 티커 종가를
+    # 지우던 결함(국내 · 미국 두 사슬을 한 회차에서 돌리면 서로 덮었다)
     def _합쳐(이름, 새것):
         p = os.path.join(PEER, 이름)
         옛 = {}
