@@ -1374,6 +1374,41 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     return out_md_path, out_html_path
 
 
+def _no_value_memo(assump_path: str, out_md: str | None, err) -> tuple[str, str]:
+    """A short memo when the engine refuses the assumptions (the first pass before the forecast is set): it says that
+    no value was computed, how many assumption errors the engine named and how to go on. No Korean text is copied."""
+    with io.open(assump_path, encoding="utf-8") as f:
+        A = json.load(f)
+    meta = A.get("메타") or {}
+    company = meta.get("회사명") or meta.get("종목명") or "Target Company"
+    ticker = meta.get("종목코드") or meta.get("티커") or ""
+    root = os.path.dirname(os.path.abspath(assump_path))
+    n = len([ln for ln in ("%s" % err).splitlines() if ln.strip().startswith("- ")])
+    try:
+        status = [ln for ln in _status_lines(A, root) if not KO_RE.search(ln)]
+    except Exception:                                       # noqa: BLE001: a note only
+        status = []
+    lines = [f"# DCF Valuation Memorandum: {company}" + (f" ({ticker})" if ticker else ""), "",
+             f"- **Valuation Date**: {meta.get('평가기준일') or 'not set'}  |  **Financial Data Date**: "
+             f"{meta.get('재무기준일') or meta.get('평가기준일') or 'not set'}", "",
+             "**No value yet.** The calculation engine cannot compute these assumptions"
+             + (f" ({n} assumption errors)" if n else "") + ", so this memo holds no value per share, no scenarios and "
+             "no workbook. This is expected on the first pass of the run chain: the template leaves the forecast, the cost "
+             "of capital inputs and the cost lines for a person to set. Fill them (README step 10), run the chain again "
+             "and write this memo after it.", ""]
+    if status:
+        lines += ["**Run status**", ""] + status + [""]
+    md_content = "\n".join(lines) + "\n"
+    out_md_path = out_md or os.path.join(root, f"Letter_{ticker or company.replace(' ', '_')}.md")
+    with io.open(out_md_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(md_content)
+    out_html_path = os.path.splitext(out_md_path)[0] + ".html"
+    with io.open(out_html_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>DCF Valuation Memorandum</title></head>"
+                "<body><pre style='white-space:pre-wrap'>" + html.escape(md_content) + "</pre></body></html>\n")
+    return out_md_path, out_html_path
+
+
 def main(argv=None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1385,7 +1420,15 @@ def main(argv=None) -> int:
     ap.add_argument("-o", "--out", default=None, help="Output markdown path (default: Letter_<TICKER>.md)")
     args = ap.parse_args(argv)
 
-    md_p, html_p = build_english_memo(args.assumptions, args.workbook, args.out)
+    try:
+        md_p, html_p = build_english_memo(args.assumptions, args.workbook, args.out)
+    except Exception as e:                                   # noqa: BLE001: only the engine's assumptions error
+        if type(e).__name__ != "가정오류":
+            raise
+        md_p, html_p = _no_value_memo(args.assumptions, args.out, e)
+        print(f"English memorandum written without values (the engine cannot compute these assumptions yet): {md_p} "
+              f"(HTML: {html_p})")
+        return 1
     print(f"English valuation memorandum ready: {md_p} (HTML: {html_p})")
     with io.open(md_p, encoding="utf-8") as f:
         ko = [(i, ln) for i, ln in enumerate(f.read().splitlines(), 1) if KO_RE.search(ln)]

@@ -235,7 +235,7 @@ python3 -X utf8 scripts/build_en_letter.py 가정_MSFT.json --workbook 짓기/Mi
 
 (`Microsoft_DCF.xlsx` when `메타.회사명` is `Microsoft`; use the file name the chain wrote in `짓기/`.)
 
-It writes `Letter_MSFT.md` and `Letter_MSFT.html`: the valuation summary, whether the delivery gate passed, the items still open, entries marked TEST ONLY and whether the call transcript was read. A memo written before the gate passes says so.
+It writes `Letter_MSFT.md` and `Letter_MSFT.html`: the valuation summary, whether the delivery gate passed, the items still open, entries marked TEST ONLY and whether the call transcript was read. A memo written before the gate passes says so. On the first pass, before the forecast is set and the engine can compute the assumptions, it writes a short memo that says no value was computed and ends with exit code 1.
 
 ---
 

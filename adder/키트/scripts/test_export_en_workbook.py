@@ -3052,6 +3052,20 @@ class Sync52TextTests(unittest.TestCase):
         self.assertIn("fiscal year-end month 6", lines[0])
         self.assertIsNone(re.search(r"[가-힣]", lines[0]), lines[0])
 
+    def test_memo_without_values(self):
+        path = os.path.join(self.tmp, "가정_T.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"메타": {"회사명": "Test Co", "종목코드": "TST", "평가기준일": "2026-12-07"}}, f, ensure_ascii=False)
+
+        class 가정오류(Exception):
+            pass
+        md, _html = self.L._no_value_memo(path, None, 가정오류("가정 JSON 오류 2건\n  - 하나\n  - 둘"))
+        with open(md, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("**No value yet.**", text)
+        self.assertIn("(2 assumption errors)", text)
+        self.assertIsNone(re.search(r"[가-힣]", text), text)
+
     def test_extension_tag_acquisition(self):
         self._put("원천_조립.json", {"사업결합": {"확장태그": [{"해": "2024", "개념": "msft:PaymentsToAcquireBusinessesNetOfCash",
                                                          "값": 69132000000, "접수번호": "0000950170-24-087843"}]},

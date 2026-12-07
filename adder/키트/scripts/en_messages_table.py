@@ -200,6 +200,20 @@ RULES = [
      lambda m: "summary: events applied %s · unverifiable %s%s · events for a person to review or enter %s · general notes %s lines (not events found in filings)"
      % (m.group(1), m.group(2), (" " + _event_list(re.match(r"\((.*)\)", m.group(3)))) if m.group(3) else "", m.group(4), m.group(5))),
     (r"사이채움: 채움 (\d+) · 못 채움 (\d+)", r"between-fill: filled \1 · not filled \2"),
+    # ── first screens of a new user (가정열맞춤, sec_fetch, 공시채움)
+    (r"^가정열맞춤 \u2014 새 열: ", "Column alignment: new columns: "),
+    (r"^(\s*)옮긴 열: (.*)$", lambda m: "%smoved columns: %s" % (m.group(1), m.group(2).replace(" \u2192 ", " to "))),
+    (r"^CIK 확인: ", "CIK found: "),
+    (r"^최근 제출 서류 \(form " + M + r" 기준일 " + M + r" 접수일 " + M + r" accession " + M + r" 문서\)$",
+     "Recent filings (form, period, filed, accession, document)"),
+    (r"^us-gaap 태그 수: (\d+) " + M + r" ifrs-full 태그 수: (\d+) " + M + r" dei 태그 수: (\d+) \u2014 태그는 가정하지 말고 훑어서 고른다$",
+     r"tags: us-gaap \1, ifrs-full \2, dei \3 (do not assume tags; scan them and choose)"),
+    (r"^기준일분기 (\S+)\s+기간 끝 (\S+) · 제출 (\S+) \u2192 ", r"Report for F's quarter: \1, period end \2, filed \3, saved as "),
+    (r"^직전 (\S+)\s+기간 끝 (\S+) · 제출 (\S+) \u2192 ", r"Last annual report: \1, period end \2, filed \3, saved as "),
+    (r"^공시채움 \u2014 채움 (\d+) · 못 채움 (\d+)$", r"Filing fill: filled \1 · not filled \2"),
+    (r"^적었습니다 \u2014 (" + M + r") · 기록 ", r"written: \1 · record "),
+    (r"^(\s*)채움 원천 (\d+) (\S+) = ", r"\1filled: source line \2 \3 = "),
+    (r"^(\s*)못 채움 원천 (\S+)\s+\u2014 ", r"\1not filled: source lines \2: "),
     # ── first-user fixes (사이채움 kept values, fiscal month stop, anchor step, extension tag acquisition, type hold)
     (r"^(\s*)못 채움 원천 (\d+) (\S*) \u2014 ", r"\1not filled: source line \2 \3: "),
     (r"사람이 적은 값\(([^)]*)\) · 글을 그대로 둔다\(지우지 않는다\)\. ",
