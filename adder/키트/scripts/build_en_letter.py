@@ -518,14 +518,51 @@ def _closed_value_refused(root: str, y: dict):
         bad = x.get("사유못닫음")
         if not isinstance(bad, dict):
             continue
-        why = "%s" % (bad.get("까닭") or "")
-        if why.startswith("다시 열림"):
-            return "the line was reopened; write the reason again"
-        if "재무기준일" in why and "이하 기간만" in why:
-            return ("the reason names only a period that ends on or before the financial data date; name the (F, T] period "
-                    "or date, or say that the earlier value stands in as a proxy or upper bound")
-        return "see the hand-off ledger"
+        return _closed_value_refusal_en("%s" % (bad.get("까닭") or ""))
     return None
+
+
+# US fix 15 (US test 15 new 9). The kit's refusal (`사유못닫음.까닭`) of a closed-value reason, read by its fixed phrases
+# (사이자본거래.F이하기간 · 닫힘사유까닭 and 넘긴몫 사유붙이기). Each quoted fragment 「…」 is the reviewer's own English.
+_CV_PERIOD_EN = [
+    (re.compile(r"누계 기간 말 「([^」]*)」"), lambda m: f'the year-to-date phrase "{m.group(1)}"'),
+    (re.compile(r"한 분기 기간 끝 「([^」]*)」"),
+     lambda m: f'the three-month period "{m.group(1)}", which ends on or before the financial data date'),
+    (re.compile(r"한 분기 기간 「([^」]*)」 이 재무기준일 \S+ 앞"),
+     lambda m: f'the three-month period "{m.group(1)}", which starts before the financial data date'),
+    (re.compile(r"(?<!분기 )기간 끝 「([^」]*)」"), lambda m: f'the period end "{m.group(1)}", on or before the financial data date'),
+    (re.compile(r"분기 이름 「([^」]*)」"), lambda m: f'the quarter name "{m.group(1)}", the quarter of the financial data date'),
+]
+_CV_FIX_EN = ("name the (F, T] period or date (declaration, record or payment date, or a range that starts after the financial "
+              "data date), or say that the earlier value stands in as a proxy or upper bound")
+
+
+def _closed_value_refusal_en(why: str) -> str:
+    """The refusal of one closed-value reason in English. A refusal the kit words in a way this table does not know is
+    named as such (its Korean text stays in the hand-off ledger), never quoted in Korean."""
+    why = re.sub(r"\s+", " ", why or "").strip()
+    if why.startswith("다시 열림"):
+        return "the line was reopened; write the reason again"
+    if "가정 칸 값이 바뀐 뒤 옛 사유" in why:
+        return ("the reason was written for an earlier value of this line; the value has changed, so write the reason "
+                "again for the current value")
+    found = []
+    for rx, en in _CV_PERIOD_EN:
+        for m in rx.finditer(why):
+            s = en(m)
+            if s not in found and not any(s in f or f in s for f in found):
+                found.append(s)
+    if "재무기준일" in why and ("이하 기간만" in why or "분기 이름" in why):
+        return ("the reason names only a period that ends on or before the financial data date"
+                + (" (" + "; ".join(found) + ")" if found else "") + "; " + _CV_FIX_EN)
+    if found:
+        return "the reason names " + "; ".join(found) + "; " + _CV_FIX_EN
+    if re.search(r"기간[^.]{0,20}(?:없|적지 않)", why):
+        return "the reason names no period for the value; " + _CV_FIX_EN
+    if why and not KO_RE.search(why):
+        return '"' + why[:200] + ("..." if len(why) > 200 else "") + '"'
+    return ("the kit's reason check refused it for a reason this memo cannot word in English; the refusal is recorded in "
+            "the hand-off ledger")
 
 
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
