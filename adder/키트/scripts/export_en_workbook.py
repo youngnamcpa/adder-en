@@ -737,11 +737,38 @@ BREAK_TEXT_RE = re.compile(
     r"밑에는 사용권\(19\)이 들어 있어 이 범위는 낮게 잡힌다\.\s*리스 주석의 사용권 상각을 분자에 더해 다시 잰다)?\.?$", re.S)
 
 
+# 동인진단 감가상각 `기저근거` when the base is 「다른범위」 because right-of-use assets are large. When the range also left out an
+# acquisition year, 동인진단 keeps this text as the structural break note (`구조단절.글`), so sheet 17 shows it after `구조 단절.`
+ROU_BASE_TAIL = (r"(?:\s*\u2014|,|:)?\s*엔진 156 의 밑은 유형 \+ 사용권\(리스부채포함 = 포함\)이다\.\s*"
+                 r"사용권 상각 · 잔액을 더해 다시 잰다\.?$")
+ROU_BASE_TAIL_EN = ("The engine's base for 156 is PP&E plus right-of-use assets (the lease liability switch is Include). "
+                    "Add right-of-use depreciation and balances and measure again")
+ROU_BASE_NEW_RE = re.compile(r"^사용권 신규가 유형 상각의 (-?[\d.]+)%\(([A-Za-z0-9]+)\)" + ROU_BASE_TAIL, re.S)
+ROU_BASE_BAL_RE = re.compile(r"^([A-Za-z0-9]+) 사용권 신규를 모르나 사용권 잔액\(원천 19\)이 유형 잔액\(원천 17\)의 (-?[\d.]+)%다"
+                             r"\(판단값 (`[^`]+`) (-?[\d.]+)%\)\." + ROU_BASE_TAIL, re.S)
+
+
+def _tr_rou_base_text(text: str):
+    """동인진단 감가상각 `기저근거` for a right-of-use share above the setting (기저 「다른범위」) in English, or None."""
+    m = ROU_BASE_NEW_RE.match(text)
+    if m:
+        return (f"New right-of-use assets are {m.group(1)}% of PP&E depreciation ({m.group(2)}). " + ROU_BASE_TAIL_EN)
+    m = ROU_BASE_BAL_RE.match(text)
+    if m:
+        return (f"New right-of-use assets for {m.group(1)} are not known, but the right-of-use balance (source line 19) is "
+                f"{m.group(2)}% of the PP&E balance (source line 17) (setting {m.group(3)} {m.group(4)}%). " + ROU_BASE_TAIL_EN)
+    return None
+
+
 def _tr_break_text(text: str):
-    """The structural break note (동인진단 `_단절글`, 거친바퀴 default) in English, or None."""
+    """The structural break note (동인진단 `_단절글`, 거친바퀴 default) in English, or None. 동인진단 keeps the
+    right-of-use base note (`기저근거`, 기저 「다른범위」) as the break note when the base was already 「다른범위」."""
     text = text.strip()
     if re.fullmatch(r"범위가 편입 전 구조로 잰 값이다\.?", text):
         return "The range was measured on the pre-acquisition structure"
+    rou = _tr_rou_base_text(text)
+    if rou is not None:
+        return rou
     m = BREAK_TEXT_RE.match(text)
     if not m:
         return None

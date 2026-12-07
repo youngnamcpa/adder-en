@@ -2632,6 +2632,54 @@ class Sync49TextTests(unittest.TestCase):
         self.assertNotIn("closed by reviewer", text)
         self.assertIsNone(re.search(r"[가-힣]", text))
 
+    def test_refusal_kinds_are_named_in_english(self):
+        """US fix 15 (US test 15 new 9). Every refusal the ledger keeps for a closed-value reason has English, not
+        `see the hand-off ledger`: an old reason after a value change, the period it names, and an unknown refusal."""
+        cases = [
+            ("가정 칸 값이 바뀐 뒤 옛 사유. 바뀐 값을 보고 이 줄에 `--사유` 를 다시 적는다",
+             "the reason was written for an earlier value of this line"),
+            ("사유가 재무기준일 2026-10-02 이하 기간만 적었다(한 분기 기간 끝 「three months ended October 2, 2026」 이 재무기준일 "
+             "2026-10-02 이하다(F 분기 값)). 닫힘값 경보는 …",
+             'the three-month period "three months ended October 2, 2026", which ends on or before'),
+            ("사유가 재무기준일 2026-10-02 이하 기간만 적었다(닫는 글의 기간 끝 「through September 30, 2026」 이 재무기준일 "
+             "2026-10-02 이하다). 닫힘값 경보는 …", 'the period end "through September 30, 2026"'),
+            ("기간 어긋남: 닫는 글의 분기 이름 「the third quarter」 이 재무기준일 2026-10-02 의 분기다(F 분기 값)",
+             'the quarter name "the third quarter"'),
+            ("새로운 거절 글", "the kit's reason check refused it for a reason this memo cannot word in English"),
+        ]
+        for why, want in cases:
+            bad = {"사유": "Kept at 899: per the 10-Q", "까닭": why}
+            text = self._closed("값 = F 전 누계: 899 는 누계와 같다", [{"키": "사이닫힘값:132:899", "상태": "미결", "사유못닫음": bad}])
+            self.assertIn(want, text)
+            self.assertNotIn("see the hand-off ledger", text)
+            self.assertIsNone(re.search(r"[가-힣]", text), text)
+
+
+class US15DepreciationBreakTests(unittest.TestCase):
+    """US fix 15 (AbbVie sheet 17 N25). The 156 range source whose structural break note is the right-of-use base note
+    (동인진단 `기저근거`, 기저 「다른범위」) after an acquisition year was left out has English."""
+
+    def test_rou_break_after_acquisition_year(self):
+        B = E.load_bundle()
+        E._CURRENT_B = B
+        head = ("유형 몫 상각(유형자산 주석 종류별 상각 · 미국 us-gaap:Depreciation, 사용권 · 무형 상각 뺀) ÷ (기초 순장부 + 취득 ÷ 2). "
+                "FY2019A 14.7% · FY2020A 19.8% · FY2025A 13.3% · 편입 해 뺌: FY2024A 사업결합(현금 취득 17,493, 전년 매출의 5% 이상. "
+                "판단값 `거친범위.비현금편입문턱`), 156 은 관측 상각률을 넣는다(1 ÷ 내용연수가 아니다). 신규 투자가 큰 회사는 상각률 판이 "
+                "새 투자를 혼합 관측률로 상각해 앞당긴다, 빈티지를 본다, 구조 단절. ")
+        tails = {
+            "사용권 신규가 유형 상각의 28%(FY2025A), 엔진 156 의 밑은 유형 + 사용권(리스부채포함 = 포함)이다. 사용권 상각 · 잔액을 더해 다시 잰다":
+                "New right-of-use assets are 28% of PP&E depreciation (FY2025A)",
+            "FY2025A 사용권 신규를 모르나 사용권 잔액(원천 19)이 유형 잔액(원천 17)의 35%다(판단값 `동인검산.사용권비중` 10%). "
+            "엔진 156 의 밑은 유형 + 사용권(리스부채포함 = 포함)이다. 사용권 상각 · 잔액을 더해 다시 잰다":
+                "the right-of-use balance (source line 19) is 35% of the PP&E balance",
+        }
+        for tail, want in tails.items():
+            en = E.translate_text(head + tail, B)
+            self.assertIn("Structural break. ", en)
+            self.assertIn(want, en)
+            self.assertIn("acquisition years left out: FY2024A business combination", en)
+            self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
