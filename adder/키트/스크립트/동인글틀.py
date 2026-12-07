@@ -187,7 +187,7 @@ class 옮김:
 
     def _값(self, v, 종류):
         if 종류 == "그대로":
-            return v if _괄호맞음(v) else None    # 판정 8회차 J6-4. 괄호가 어긋난 값은 뒤 마디를 삼킨 것이라 맞춤이 아니다
+            return v if _괄호맞음(v) else None    # 괄호가 어긋난 값은 뒤 마디를 삼킨 것이라 맞춤이 아니다
         if 종류 == "짧은" and any(x in v for x in (" · ", " \u2014 ", " / ", "; ")):
             return None
         if 종류 == "목록":

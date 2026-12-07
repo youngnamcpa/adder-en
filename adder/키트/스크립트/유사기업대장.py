@@ -50,7 +50,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 여기 = os.path.dirname(os.path.abspath(__file__))
 시작키트 = os.path.dirname(여기)
 _옛뿌리 = os.path.join(os.path.dirname(시작키트), "데이터", "유사기업대장")
-# 2026-10-24 W16 — 키트 사본(회사마다의 작업 폴더)에서는 옛 자리(사본 옆 `데이터/`)가 회사 폴더 안이라 쌓인 것이 다음 회사로 안 넘어갔다(유니버스 조사 물결 실측).
+# 키트 사본(회사마다의 작업 폴더)에서는 옛 자리(사본 옆 `데이터/`)가 회사 폴더 안이라 쌓인 것이 다음 회사로 안 넘어갔다.
 # 차례: 환경변수 `DCF_유사기업대장` → 옛 자리가 이미 있으면 그대로(저장소) → 공용 캐시 `<공용>/유사기업대장`
 대장뿌리 = (os.environ.get("DCF_유사기업대장")
          or (_옛뿌리 if os.path.isdir(_옛뿌리) else
@@ -114,7 +114,7 @@ def 창판정(경로, 기준일):
     return True, ""
 
 
-# 2026-12-03 결함대장 22. 국내 주봉은 창구가 바뀌어도(naver · 공식 시세 창구) 주의 끝 날 라벨이다. 라벨에 창구 이름을 박지 않는다.
+# 국내 주봉은 창구가 바뀌어도(naver · 공식 시세 창구) 주의 끝 날 라벨이다. 라벨에 창구 이름을 박지 않는다.
 #   옛 대장의 「naver주봉(금요일라벨)」 은 읽을 때 같은 라벨로 본다(섞임 오경보 방지)
 금요일라벨 = "국내주봉(주끝라벨)"
 옛라벨 = {"naver주봉(금요일라벨)": 금요일라벨}
@@ -334,11 +334,11 @@ def main():
     p1 = sub.add_parser("넣기", allow_abbrev=False)
     p1.add_argument("--회차", required=True, help="회차 폴더 (…/_raw/peers 를 가진)")
     p1.add_argument("--기준분기", required=True, help="예: 2026Q2")
-    p1.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시(2026-10-24 W15)
+    p1.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시
     p1.add_argument("--기준일", default=None, help="YYYY-MM-DD — 주면 기준일 창이 아닌 시세·종가·환율을 거른다")
     p2 = sub.add_parser("꺼내기", allow_abbrev=False)
     p2.add_argument("--기준분기", required=True)
-    p2.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시(2026-10-24 W15)
+    p2.add_argument("--시장", required=True, type=str.lower, choices=["kr", "us"])   # 대소문자 무시
     p2.add_argument("--대상폴더", default=시작키트, help="꺼낼 회차(키트) 폴더 — 기본은 이 키트(2026-10-24 W16 — 문서 예시와 맞춤)")
     p2.add_argument("--기준일", default=None, help="YYYY-MM-DD — 주면 옛 창을 안 꺼낸다")
     sub.add_parser("목록", allow_abbrev=False)

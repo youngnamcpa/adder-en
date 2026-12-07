@@ -135,10 +135,10 @@ def 뽑기(파일들, 설정):
     S = 설정["조항추출"]
     종류식 = {k: [(w, _낱말식(w)) for w in v["낱말"]] for k, v in S["종류"].items()}
     함께식 = {k: [[(w, _낱말식(w)) for w in 목록] for 목록 in v.get("함께") or []] for k, v in S["종류"].items()}
-    # 2026-10-24 W18 — 종류마다 「제외」 글귀(영문 면책 · 약정 없음 문장)를 지운 뒤 낱말을 댄다(조항설정.json 「제외_뜻」)
+    # 종류마다 「제외」 글귀(영문 면책 · 약정 없음 문장)를 지운 뒤 낱말을 댄다(조항설정.json 「제외_뜻」)
     제외식 = {k: (re.compile("|".join(re.escape(x) for x in v["제외"]), re.I) if v.get("제외") else None) for k, v in S["종류"].items()}
     최대, 최소, 머리최대 = S["인용최대글자"], S["문단최소글자"], S["머리말최대글자"]
-    머리문장 = re.compile(S["머리말문장꼴"]) if S.get("머리말문장꼴") else None    # 한섬 12차 Q18: 짧은 표 머리 문장이 머리말로 빠졌다
+    머리문장 = re.compile(S["머리말문장꼴"]) if S.get("머리말문장꼴") else None    # 짧은 표 머리 문장이 머리말로 빠졌다
     묶음 = {}                       # 정규 인용 → 후보
     for p in 파일들:
         접수 = 원문표지(p)
@@ -254,7 +254,7 @@ def 대조(외부들, 파일들, 설정):
                 접 = str(it.get("원문접수") or "").strip()
                 이름 = it.get("이름") or it.get("지표") or ""
                 if not q:
-                    # 2026-10-24 W10(회차 20261024) — 출처가 법령 · 규제 · 보도자료인 항목은 공시 조항이 아니라 원문인용이 있을 수 없다.
+                    # 출처가 법령 · 규제 · 보도자료인 항목은 공시 조항이 아니라 원문인용이 있을 수 없다.
                     # 재무약정 블록에 들었으면 경보가 아니라 「블록 옮김」 참고(법령 블록으로)
                     if 블록 in 필수 and not 접 and _법령꼴.search("%s %s" % (이름, it.get("출처") or "")):
                         줄.append({"출처": 출처이름, "블록": 블록, "순번": i, "이름": 이름, "원문인용": None, "원문접수": None,
@@ -303,7 +303,7 @@ def main(argv=None):
     ap.add_argument("--설정", default=None)
     a = ap.parse_args(argv)
     if a.raw:
-        # 2026-10-24 W17 — 조사 단계에는 가정이 없다(LS ELECTRIC 조사 — 빈 JSON 을 키트 뿌리에 두고 돌렸다)
+        # 조사 단계에는 가정이 없다(LS ELECTRIC 조사 — 빈 JSON 을 키트 뿌리에 두고 돌렸다)
         if not os.path.isdir(a.raw):
             print("_raw 폴더가 없다: %s" % a.raw)
             return 입력오류

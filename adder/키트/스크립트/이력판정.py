@@ -664,7 +664,7 @@ def 종료판정(결과):
 
 
 def _지은지문(가정, 이름):
-    """닫힘검사 ⑦ 이 견줄 지은 때 가정 지문(고침 40회 D26-6). 못 내면 None(산출은 그대로 낸다)."""
+    """닫힘검사 ⑦ 이 견줄 지은 때 가정 지문. 못 내면 None(산출은 그대로 낸다)."""
     try:
         import 닫힘검사                                  # noqa: PLC0415
         return 닫힘검사.지은지문(가정, 이름) if isinstance(가정, dict) else None
@@ -698,7 +698,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     import 기준일인자 as _기인                                  # noqa: PLC0415 — 날짜 둘(2026-10-25)
     지문 = None
-    if a.가정 and not a.기준일 and not a.평가기준일:            # 고침 40회 D26-6. 두 날짜를 가정에서 읽을 때만 지은 때 지문을 적는다
+    if a.가정 and not a.기준일 and not a.평가기준일:            # 두 날짜를 가정에서 읽을 때만 지은 때 지문을 적는다
         try:
             with io.open(a.가정, encoding="utf-8") as f:
                 지문 = _지은지문(json.load(f), 산출파일)

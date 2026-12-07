@@ -93,7 +93,7 @@ def 내용(가정):
     자리 = P["자리"]
     열 = [자리.get("FY실적.끝"), (P["묶음"].get("예측") or [None])[0], 자리.get("예측.끝"), 자리.get("영구")]
     N = 가정.get("Narrative") if isinstance(가정.get("Narrative"), dict) else {}
-    if "{민:" in json.dumps(N, ensure_ascii=False):          # 7차 결함 21. 역산 표 자리표시({민:표4:…})가 있으면 민감도 표를 지어 편다(없으면 글자 그대로 남았다)
+    if "{민:" in json.dumps(N, ensure_ascii=False):          # 역산 표 자리표시({민:표4:…})가 있으면 민감도 표를 지어 편다(없으면 글자 그대로 남았다)
         try:
             원["민"] = importlib.import_module("엔진.민감도").표다섯(가정, "기준")
         except Exception:                                    # noqa: BLE001
@@ -137,7 +137,7 @@ def 내용(가정):
     낸["머리"][31] = [s for s in 시나리오들]                       # 시나리오 이름(서술.이름) — 칸 폭 안
     낸["값"][32] = [_n(R[s]["요약"]["주당가치"]) for s in 시나리오들] + [None]
     P3 = ((가정.get("3P") or {}).get("시나리오") or {}) if isinstance(가정.get("3P"), dict) else {}
-    # 대한유화 8차 결함 7. 판정을 적지 않은 시나리오는 「미기재」 로 보인다(빈칸이면 글이 없는지 못 채운 것인지 모른다).
+    # 판정을 적지 않은 시나리오는 「미기재」 로 보인다(빈칸이면 글이 없는지 못 채운 것인지 모른다).
     # 근거는 적용 시나리오의 것을 넓은 글 열에 싣는다(저자 원고 3P.시나리오.<이름>.근거)
     낸["판정"] = [(((P3.get(s) or {}).get("판정") or "").strip() or "미기재") for s in 시나리오들]
     근 = (P3.get(적용) or {}).get("근거")

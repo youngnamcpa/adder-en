@@ -22,11 +22,11 @@ import json
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙(2026-10-24 W15)
+import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PEER = 피경.피어폴더(ROOT)                    # 사슬 `--캐시` 가 DCF_PEER_CACHE 로 닿는다(2026-10-24 W15 — 종전에는 이 도구만 키트 _raw/peers 에 썼다)
+PEER = 피경.피어폴더(ROOT)                    # 사슬 `--캐시` 가 DCF_PEER_CACHE 로 닿는다(종전에는 이 도구만 키트 _raw/peers 에 썼다)
 
 
 def 일봉(tic):

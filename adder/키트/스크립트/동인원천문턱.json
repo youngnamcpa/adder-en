@@ -1,5 +1,5 @@
 {
- "_설명": "동인원천.py 의 판단값(2026-12-03, 11차 회차 오뚜기 Q8 · 제일기획 2). 값을 바꾸려면 이 파일만 고친다. 회사 · 업종 이름은 없다",
+ "_설명": "동인원천.py 의 판단값. 값을 바꾸려면 이 파일만 고친다. 회사 · 업종 이름은 없다",
  "유형변동검산폭": {
   "값": 0.01,
   "뜻": "유형자산 변동 표의 종류(열)마다 기초 + 움직임 줄의 합과 기말을 견준다. 차이가 max(|기초|, |기말|) 의 이 몫을 넘으면 열이 밀렸거나 구획 줄을 잘못 읽은 것으로 보고 경보를 내고, 그 표에서 읽은 값의 근거 상태를 「확인완료」 대신 사람 확인으로 둔다",
@@ -8,16 +8,93 @@
  "유형이름잇기폭": {
   "값": 0.001,
   "뜻": "보고서마다 이름이 바뀐 유형자산 종류 쌍(옛 이름은 옛 보고서에만, 새 이름은 새 보고서에만)을 겹친 기간의 값으로 견준다. 취득원가 · 순장부 · 상각의 차이가 큰 값의 이 몫(최소 원문 한 단위) 안이면 같은 자산으로 보고 잇는다. 넘으면 잇지 않고 경보와 물음을 남긴다",
-  "근거": "판단값. 새 보고서의 전기 열은 옛 보고서의 당기 열을 옮겨 적은 값이라 같은 자산이면 반올림 차이만 남는다. 0.1% 는 반올림과 재분류를 가르는 키트 기본값이다. 11차 제일기획 공구기구비품 대 공구와기구 FY2023A 순장부는 차이 0 이었다. 업종 통계로 정한 값이 아니다"
+  "근거": "판단값. 새 보고서의 전기 열은 옛 보고서의 당기 열을 옮겨 적은 값이라 같은 자산이면 반올림 차이만 남는다. 0.1% 는 반올림과 재분류를 가르는 키트 기본값이다. 한 사례 공구기구비품 대 공구와기구 FY2023A 순장부는 차이 0 이었다. 업종 통계로 정한 값이 아니다"
  },
  "순장부취득원가폭": {
   "값": 0.001,
   "뜻": "자산군의 순장부(563+g)가 같은 기간 취득원가(560+g)를 이 몫(최소 1 단위)보다 넘으면 경보를 내고 그 자산군의 취득원가 · 순장부 · 상각 행 근거 상태를 사람 확인으로 둔다",
-  "근거": "판단값. 순장부는 취득원가에서 누계액을 뺀 값이라 취득원가를 넘을 수 없다. 폭은 반올림만 허용한다. 11차 제일기획 566 FY2023A 순장부 40,302 대 563 취득원가 2,464 를 놓친 자리다"
+  "근거": "판단값. 순장부는 취득원가에서 누계액을 뺀 값이라 취득원가를 넘을 수 없다. 폭은 반올림만 허용한다. 한 사례 FY2023A 순장부 40,302 대 563 취득원가 2,464 를 놓친 자리다"
  },
- "직원명사": {"값": ["employees", "people", "team members", "associates", "persons"], "뜻": "10-K 본문 직원 수 문장(「we employed about N full-time X」 · 「as of …, we had N X」)에서 수 뒤에 오는 명사(541 직원 수). 하나라도 맞으면 읽는다", "근거": "판단값. 종전 코드의 넷에 persons 를 더했다(미국시험 12회 새 7, CAT 「As of December 31, 2025, we employed about 118,000 full-time persons」 를 놓쳐 541 이 비었다)"},
- "직원구분낱말": {"값": ["hourly", "salaried", "full-time", "part-time", "full time", "part time"], "뜻": "10-K 직원 수 문장에서 구분 둘(예: hourly · salaried)의 수를 따로 적었을 때, 두 낱말이 이 목록에서 서로 다르면 더해 541 직원 수로 읽는다. 같은 구분이면 두 해 · 두 지역의 수일 수 있어 고르지 않는다. 판단값", "근거": "미국 고침 15회 새 9(GM 「88,000 hourly · 68,000 salaried」 를 놓쳐 541 이 비었다). 값은 동인원천.py 기본값과 같다"},
- "미국유형낱말더함": {"값": {"숙박 · 운송 · 통신": ["wireless (?:retail )?connections?", "broadband (?:connections?|subscribers)", "postpaid", "fiber[- ](?:optic|network|broadband)", "cell sites?", "wireline", "spectrum licen[cs]es?"]}, "뜻": "10-K Item 1 유형 낱말(미국유형낱말)에 더할 낱말(유형마다 정규식 조각, 대소문자 무시 · 낱말 경계). 기존 꼴에 「또는」 으로 붙는다", "근거": "판단값. 미국시험 16회 VZ: 통신 낱말이 「wireless subscribers」 · 「spectrum」 뿐이라 숙박 · 운송 · 통신 1건, 소프트웨어 · 구독 15건(spectrum licenses 의 licenses)으로 「소프트웨어 · 구독」 · 「자산 경량」 이 섰다. 무선 · 유선 · 광통신 사업자의 10-K 는 connections · postpaid · fiber · wireline 을 쓴다"},
- "미국낱말필수더함": {"값": {"숙박 · 운송 · 통신": ["wireless (?:retail )?connections?", "broadband (?:connections?|subscribers)", "postpaid", "cell sites?", "wireline"]}, "뜻": "미국낱말필수(그 유형의 핵심 낱말이 셋 이상일 때만 일반 낱말까지 센다)에 더할 핵심 낱말", "근거": "판단값. 미국시험 16회 VZ: 통신 핵심 낱말이 없어 spectrum 21건을 세지 않았다"},
- "미국낱말맥락제외더함": {"값": {"소프트웨어 · 구독": ["spectrum", "wireless licen", "FCC"]}, "뜻": "미국 유형 낱말 앞뒤 25자에 이 낱말이 있으면 그 자리를 세지 않는다(유형마다, 대소문자 무시)", "근거": "판단값. 미국시험 16회 VZ: 주파수 면허(spectrum licenses)의 licenses 를 소프트웨어 라이선스로 셌다"}
+ "직원명사": {
+  "값": [
+   "employees",
+   "people",
+   "team members",
+   "associates",
+   "persons"
+  ],
+  "뜻": "10-K 본문 직원 수 문장(「we employed about N full-time X」 · 「as of …, we had N X」)에서 수 뒤에 오는 명사(541 직원 수). 하나라도 맞으면 읽는다",
+  "근거": "판단값. 종전 코드의 넷에 persons 를 더했다(CAT 「As of December 31, 2025, we employed about 118,000 full-time persons」 를 놓쳐 541 이 비었다)"
+ },
+ "직원구분낱말": {
+  "값": [
+   "hourly",
+   "salaried",
+   "full-time",
+   "part-time",
+   "full time",
+   "part time"
+  ],
+  "뜻": "10-K 직원 수 문장에서 구분 둘(예: hourly · salaried)의 수를 따로 적었을 때, 두 낱말이 이 목록에서 서로 다르면 더해 541 직원 수로 읽는다. 같은 구분이면 두 해 · 두 지역의 수일 수 있어 고르지 않는다. 판단값",
+  "근거": "값은 동인원천.py 기본값과 같다"
+ },
+ "미국유형낱말더함": {
+  "값": {
+   "숙박 · 운송 · 통신": [
+    "wireless (?:retail )?connections?",
+    "broadband (?:connections?|subscribers)",
+    "postpaid",
+    "fiber[- ](?:optic|network|broadband)",
+    "cell sites?",
+    "wireline",
+    "spectrum licen[cs]es?"
+   ],
+   "소프트웨어 · 구독": [
+    "cloud[- ]based",
+    "software[- ]as[- ]a[- ]service",
+    "platform[- ]as[- ]a[- ]service",
+    "PaaS",
+    "consumption[- ]based",
+    "per[- ]user",
+    "annual recurring revenue",
+    "multi-?year (?:licensing|subscription|enterprise) agreements?",
+    "on-premises",
+    "productivity (?:software|applications|tools|suites?)",
+    "enterprise (?:software|applications)",
+    "operating systems?",
+    "developer tools?"
+   ],
+   "클라우드 · 데이터센터": [
+    "cloud (?:capacity|regions?)",
+    "AI (?:capacity|compute)",
+    "hyperscale (?:data ?cent(?:er|re)s?|infrastructure|cloud)"
+   ]
+  },
+  "뜻": "10-K Item 1 유형 낱말(미국유형낱말)에 더할 낱말(유형마다 정규식 조각, 대소문자 무시 · 낱말 경계). 기존 꼴에 「또는」 으로 붙는다",
+  "근거": "판단값. 한 사례(VZ): 통신 낱말이 「wireless subscribers」 · 「spectrum」 뿐이라 숙박 · 운송 · 통신 1건, 소프트웨어 · 구독 15건(spectrum licenses 의 licenses)으로 「소프트웨어 · 구독」 · 「자산 경량」 이 섰다. 무선 · 유선 · 광통신 사업자의 10-K 는 connections · postpaid · fiber · wireline 을 쓴다 첫 사용자 시험(Microsoft): 10-K Item 1 머리가 꾸밈 태그로 나뉘어(「B USINESS」) 구간을 못 찾고 낱말 점수가 모두 0 이라 재무 지문 「설비 집약 제조」 로 섰다. 소프트웨어 · 클라우드 회사의 Item 1 이 쓰는 구독 · 사용량 과금 · 생산성 소프트웨어 · 운영체제 · 클라우드 용량 꼴을 더한다"
+ },
+ "미국낱말필수더함": {
+  "값": {
+   "숙박 · 운송 · 통신": [
+    "wireless (?:retail )?connections?",
+    "broadband (?:connections?|subscribers)",
+    "postpaid",
+    "cell sites?",
+    "wireline"
+   ]
+  },
+  "뜻": "미국낱말필수(그 유형의 핵심 낱말이 셋 이상일 때만 일반 낱말까지 센다)에 더할 핵심 낱말",
+  "근거": "판단값. 예(VZ): 통신 핵심 낱말이 없어 spectrum 21건을 세지 않았다"
+ },
+ "미국낱말맥락제외더함": {
+  "값": {
+   "소프트웨어 · 구독": [
+    "spectrum",
+    "wireless licen",
+    "FCC"
+   ]
+  },
+  "뜻": "미국 유형 낱말 앞뒤 25자에 이 낱말이 있으면 그 자리를 세지 않는다(유형마다, 대소문자 무시)",
+  "근거": "판단값. 예(VZ): 주파수 면허(spectrum licenses)의 licenses 를 소프트웨어 라이선스로 셌다"
+ }
 }

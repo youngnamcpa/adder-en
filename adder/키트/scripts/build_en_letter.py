@@ -103,7 +103,7 @@ def _close_price(A: dict, P: dict, val_date: str):
     return float(v), val_date
 
 
-# ── run status, workbook, scenario cell and the between-dates bridge (US fix 4: the memo says what the run is) ──
+# ── run status, workbook, scenario cell and the between-dates bridge (the memo says what the run is) ──
 SCAFFOLD_SCENARIO = ("12. 가정_시나리오", 12, "D")       # 붓기.py writes the active scenario to D12 of the scaffold
 TEST_ONLY_MARK = "TEST ONLY"
 CLOSED_MARKS = (("human confirmed:", "confirmed by hand"), ("사람 확인:", "confirmed by hand"),
@@ -211,7 +211,7 @@ def _call_source_name(ir: dict, src: str) -> str:
 
 
 def _ir_lines(root: str) -> list:
-    """The earnings call line (US test 9): whether the call transcript of the financial data date's quarter was read,
+    """The earnings call line: whether the call transcript of the financial data date's quarter was read,
     from `_raw/IR묶음.json` (IR묶음.py). A no-call record (`해당없음`) or a summary is "transcript not read", and a no-call
     record is checked against the saved earnings release text, which may name a call."""
     head = "- **Earnings call**: "
@@ -374,16 +374,16 @@ def _hand_close_refused(A: dict, line: str, col) -> str:
     return why or ""
 
 
-# 사이자본거래.사람닫음까닭: the Korean refusal reasons named in English (integration-49 added the first three)
+# 사이자본거래.사람닫음까닭: the Korean refusal reasons named in English
 _REFUSAL_KINDS = (
-    # integration-51 (F37-2): a no-event claim on a nonzero value, worded without a none mark
+    # a no-event claim on a nonzero value, worded without a none mark
     ("는 사건 없음을 적었는데 기준일 열 값이", "the source says there was no event but the valuation-date column holds a value: "
      "enter 0 when there was no event, or name the source of the value"),
     ("없음 표지","a none mark on a nonzero value: enter 0 when there was no event, or use Human confirmed with the source"),
     ("에 대한 것이 아니라", "the no-event claim does not name an event (repurchase, dividend, issue and the like)"),
     ("없음 주장과 함께 사건", "the no-event claim also says an event took place"),
     ("끝이 열림", "a clause of the source ends open"),
-    # integration-50: hand close closes only a no-event claim or a source that confirms the value
+    # hand close closes only a no-event claim or a source that confirms the value
     ("가 사건 「", "the source says an event was decided or took place; write the no-event claim, or the source of the value"),
     ("에 전언 「", "the source is hearsay (what management or the company said), not a document"),
     ("에 끝나지 않은 확인 「", "the source says the check is not finished"),
@@ -407,10 +407,10 @@ def _refusal_en(why: str) -> str:
 
 
 def _hand_changed_lines(A: dict, root: str) -> dict:
-    """integration-49 (US fix 14): lines 131 to 135 whose valuation-date value a person changed (value differs from the
+    """Lines 131 to 135 whose valuation-date value a person changed (value differs from the
     tool's between-dates output, a changed [Default] mark or a hand-close mark in the third entry) and that the kit's
     hand-close check does not accept (사이자본거래.열린칸 rows marked 손바뀜), each with the English reason when the kit
-    opened it because a no-event claim does not answer the tool's own unverifiable event (US fix 15, key 없음어긋남),
+    opened it because a no-event claim does not answer the tool's own unverifiable event (key 없음어긋남),
     else "". Empty when the check cannot be read."""
     raw = _read_json(os.path.join(root, "_raw", "사이자본거래.json"))
     if not isinstance(raw, dict):
@@ -435,7 +435,7 @@ def _hand_changed_lines(A: dict, root: str) -> dict:
         return {}
 
 
-# 사이자본거래.없음어긋남까닭 (US fix 15): a no-event claim against the tool's own unverifiable event, named in English
+# 사이자본거래.없음어긋남까닭: a no-event claim against the tool's own unverifiable event, named in English
 _EVENT_KIND_EN = {"배당": "dividend", "자기주식취득": "share repurchase", "자기주식처분": "treasury share sale",
                   "주식분할": "stock split", "증자": "share issue", "전환": "conversion", "행사": "exercise", "교환": "exchange"}
 _NONE_FIX_EN = ("if there was no event, cite a source that covers the period after the financial data date (a range or month "
@@ -444,7 +444,7 @@ _NONE_FIX_EN = ("if there was no event, cite a source that covers the period aft
                 "value with Human confirmed: <source>")
 
 
-# integration-51 (US fix 16, 사이자본거래._인용판정): a document a no-event claim cites, matched to the between-dates
+# 사이자본거래._인용판정: a document a no-event claim cites, matched to the between-dates
 # documents the tool saved (`사이문서`). Each Korean phrase is named in English; a fragment this table does not know is left out.
 _TOPIC_EN = {"매입": "repurchase", "배당": "dividend", "발행": "share issue"}
 _CITED_HEAD = re.compile(r"(?P<form>[\w/-]+) (?P<acc>\d{10}-\d{2}-\d{6})\(제출 (?P<filed>\d{4}-\d{2}-\d{2})"
@@ -499,7 +499,7 @@ def _none_conflict_en(why: str, raw: dict) -> str:
     m = re.match(r"없음\(0\)으로 닫았는데 도구가 \(F, T\] 사건을 읽어 이 칸에 넣었다\(\[공시\]\): (\d{4}-\d{2}-\d{2}) (\S+) "
                  r"(현금|주식수) ([\d,.]+)\(([^)]*)\)", why)
     if m:
-        # integration-51 (US fix 16): the tool had entered this (F, T] event on the line ([Filing]) and a person set it to 0
+        # the tool had entered this (F, T] event on the line ([Filing]) and a person set it to 0
         acc = m.group(5).strip()
         kind = _EVENT_KIND_EN.get(m.group(2), "capital transaction")
         return ("closed as none (0), but the tool had entered a between-dates event on this line from the filings: %s %s on %s, "
@@ -536,7 +536,7 @@ def _none_conflict_en(why: str, raw: dict) -> str:
 
 
 def _between_event_lines(A: dict, root: str) -> list:
-    """integration-47 (US fix 12): (F, T] events the kit reads but does not enter as values, from `_raw/사이자본거래.json`:
+    """(F, T] events the kit reads but does not enter as values, from `_raw/사이자본거래.json`:
     an ASR final settlement (a candidate for lines 132 and 135, 근거.사이후보), a completed business combination with its cash
     (a candidate change in net debt or non-operating assets), and hand-closed lines 131 to 135 whose value may not be an
     (F, T] value (사이자본거래.닫힘값경보). No line when there are none."""
@@ -572,7 +572,7 @@ def _between_event_lines(A: dict, root: str) -> list:
         warn = []
     for y in warn or []:
         why = "%s" % (y.get("까닭") or "")
-        # 사이자본거래.닫힘값경보 까닭 (integration-47, and integration-48 for the quarter that ends at F)
+        # 사이자본거래.닫힘값경보 까닭 (with the quarter that ends at F)
         kinds = (["it equals the year-to-date value that ends at the financial data date"] if "F 전 누계" in why else []) \
             + (["it equals the value of the quarter that ends at the financial data date, and the closing text has no "
                 "between-dates date or declaration mark"] if "값 = F 분기 값" in why else []) \
@@ -601,7 +601,7 @@ def _between_event_lines(A: dict, root: str) -> list:
 
 
 def _before_f_value_en(why: str) -> list:
-    """US fix 15 (사이자본거래 `F앞값`): the closed value equals a year-to-date or one-quarter value of a period that ended
+    """사이자본거래 `F앞값`: the closed value equals a year-to-date or one-quarter value of a period that ended
     before the financial data date (`값 = F 앞 기간 값: …`)."""
     out = []
     for m in re.finditer(r"값 = F 앞 기간 값: ([^ ]+) 는 XBRL (\S+) (?:(\d{4}-\d{2}-\d{2}) ~ (\d{4}-\d{2}-\d{2}) 누계|"
@@ -646,11 +646,11 @@ def _closed_value_reason(root: str, y: dict, cut: int = 160):
 
 
 def _closed_value_refused(root: str, y: dict, cut: int = 160):
-    """integration-49 (US fix 14): why the kit refused the reason written for this warning (`사유못닫음` in the hand-off
+    """Why the kit refused the reason written for this warning (`사유못닫음` in the hand-off
     ledger), or None when no reason was refused. The kit refuses a reason that names only periods ending on or before the
     financial data date (사이자본거래.닫힘사유까닭).
 
-    US fix 16 (US test 16 new 3). Returns (refusal in English, refused reason quoted or a plain note, " (refused <time>)"
+    Returns (refusal in English, refused reason quoted or a plain note, " (refused <time>)"
     or ""). The ledger keeps a `--사유` refusal as {사유, 까닭, 시각} on the line of the current value. A refusal made for an
     earlier value is stale and is not written: the line carries the old reason (`옛칸사유`, the kit reopened it after the
     value changed), or the refusal names another key or value (`키`, `값`) than this warning. Without a refusal for the
@@ -693,7 +693,7 @@ def _closed_value_refused(root: str, y: dict, cut: int = 160):
     return None
 
 
-# US fix 15 (US test 15 new 9). The kit's refusal (`사유못닫음.까닭`) of a closed-value reason, read by its fixed phrases
+# The kit's refusal (`사유못닫음.까닭`) of a closed-value reason, read by its fixed phrases
 # (사이자본거래.F이하기간 · 닫힘사유까닭 and 넘긴몫 사유붙이기). Each quoted fragment 「…」 is the reviewer's own English.
 _CV_PERIOD_EN = [
     (re.compile(r"누계 기간 말 「([^」]*)」"), lambda m: f'the year-to-date phrase "{m.group(1)}"'),
@@ -726,7 +726,7 @@ def _closed_value_refusal_en(why: str) -> str:
             if s not in found and not any(s in f or f in s for f in found):
                 found.append(s)
     if "재무기준일" in why and ("이하 기간만" in why or "분기 이름" in why) and found and all(f.startswith("the date range") for f in found):
-        # US fix 15: a date range that starts on or before F is not an (F, T] mark even when it ends after F
+        # a date range that starts on or before F is not an (F, T] mark even when it ends after F
         return "the reason names only a date range that starts on or before the financial data date (" + "; ".join(found) + "); " + _CV_FIX_EN
     if "재무기준일" in why and ("이하 기간만" in why or "분기 이름" in why):
         return ("the reason names only a period that ends on or before the financial data date"
@@ -742,7 +742,7 @@ def _closed_value_refusal_en(why: str) -> str:
 
 
 def _old_between_output(root: str) -> str:
-    """integration-51 (US fix 16, 사이자본거래.옛산출까닭): a US between-dates output built by an earlier kit lacks the values of
+    """사이자본거래.옛산출까닭: a US between-dates output built by an earlier kit lacks the values of
     periods before the financial data date and the between-dates document list, so the closed-value comparison and the check of
     8-Ks cited by no-event claims were not made; the kit raises an open item and the delivery gate stays closed. "" otherwise."""
     raw = _read_json(os.path.join(root, "_raw", "사이자본거래.json"))
@@ -775,7 +775,7 @@ _OLD_KEY_EN = {"F전누계": "year-to-date values up to the financial data date"
 
 
 def _check_lines(root: str, unit_en: str) -> list:
-    """integration-51 (US fix 16): two kit warnings that move the bridge or the cash flows, in English. DCF fit check 7
+    """Two kit warnings that move the bridge or the cash flows, in English. DCF fit check 7
     (`_raw/DCF적합성.json`, 금융부문.비대칭.차입누락): interest-bearing debt leaves out part of the non-finance debt when finance debt and
     finance receivables are taken out of the bridge together. Self-check 28 (`_raw/자체검사.txt`): indefinite-lived intangible
     assets seem to sit in the amortisation base of line 18. No line when the kit raised neither."""
@@ -846,13 +846,13 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
         st = "blank, read as 0" if not isinstance(v, (int, float)) else _line_status(ev.get(k))
         why = _hand_close_refused(A, k, col) if st.endswith("by hand") or k in changed else ""
         if st.endswith("by hand") and why:
-            # integration-46: the kit refuses a mark whose source negates it, is a test mark or hedges a no-event claim
+            # the kit refuses a mark whose source negates it, is a test mark or hedges a no-event claim
             st = f"marked by hand but refused by the kit ({_refusal_en(why)}; see the hand-off ledger)"
         elif k in changed and changed[k]:
-            # US fix 15: a no-event claim the kit accepts as a mark but opens because the tool read an event on this line
+            # a no-event claim the kit accepts as a mark but opens because the tool read an event on this line
             st = f"closed as none by hand but reopened by the kit ({changed[k]}; see the hand-off ledger)"
         elif k in changed:
-            # integration-49: a value changed by hand is checked like a hand-closed line, whatever its first evidence mark
+            # a value changed by hand is checked like a hand-closed line, whatever its first evidence mark
             st = ("changed by hand but not closed with a hand-close mark"
                   + (f" ({_refusal_en(why)})" if why else "") + "; see the hand-off ledger")
         status.setdefault(st, []).append(k)
@@ -878,7 +878,7 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
     return lines
 
 
-# ── period notes (US test 11, defect 5): fiscal year names, 53-week years, an acquisition inside the year-to-date column ──
+# ── period notes: fiscal year names, 53-week years, an acquisition inside the year-to-date column ──
 UNIT_SCALE = {"백만달러": 1e6, "천달러": 1e3, "달러": 1.0, "USD mn": 1e6, "USD thousands": 1e3, "USD": 1.0}
 WEEK53_DAYS = 7 * 53                                   # a fiscal year that ends 371 days after the one before it has 53 weeks
 
@@ -929,7 +929,7 @@ def _week53_record(root: str, A: dict, P: dict):
     "absent" when the kit rule reads the facts as they are (an assembly made before the kit recorded the year), and
     "mixed" when only the latest run of year ends on one weekday (at least 3 years) reads as 52/53 weeks. Deere's facts
     before fiscal 2017 carry calendar month-ends (2015-10-31, 2016-10-31) next to Sunday year ends, so the weekdays differ;
-    assemblies made before integration-48 record nothing, later ones record the latest run."""
+    assemblies made by older kits record nothing, newer ones record the latest run."""
     src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
     w = src.get("오십삼주") if isinstance(src, dict) else None
     if isinstance(w, dict):
@@ -958,7 +958,7 @@ def _week53_record(root: str, A: dict, P: dict):
             return (w, "absent") if isinstance(w, dict) else (None, None)
         if len(run) < 3:
             return None, None
-        w = src_mod.오십삼주(facts(run), month, cols)     # integration-48 kits read the latest run themselves; older kits need it
+        w = src_mod.오십삼주(facts(run), month, cols)     # newer kits read the latest run themselves; older kits need it
     except Exception:                                      # noqa: BLE001: a period note only, never blocks the memo
         return None, None
     return (w, "mixed") if isinstance(w, dict) else (None, None)
@@ -1099,7 +1099,7 @@ def _ytd_acquisition_line(P: dict, root: str, unit_raw: str, unit_en: str):
 
     amount, basis = None, None
     src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
-    # integration-46: the source assembly keeps the year-to-date business combination cash as an acquisition candidate
+    # the source assembly keeps the year-to-date business combination cash as an acquisition candidate
     # (`사업결합.기준일누계`: column, period, tag, value). Read it first; the other files are the fallback.
     cand = ((src.get("사업결합") or {}).get("기준일누계") if isinstance(src.get("사업결합"), dict) else None) or {}
     cv = cand.get("값") if isinstance(cand, dict) else None

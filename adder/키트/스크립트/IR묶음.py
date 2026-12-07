@@ -19,7 +19,7 @@
 허용하면 글 파일로(`--파일`), 아니면 본선이 브라우저로 전문을 끝까지 읽고 그 자리에서 잰 값으로(`--글자수 · --화자수 · --질의응답`) 넣는다 —
 제3자 전사의 사본을 손으로 옮겨 두지 않는다.
 
-웹받기(2026-12-03 넥센타이어 6차 14번: 국내는 DART 공시 목록만 받고 발표자료 PDF 는 B1 이 손으로 받았다). 회사가 자기 IR 페이지에 로그인 없이
+웹받기(국내는 DART 공시 목록만 받고 발표자료 PDF 는 B1 이 손으로 받았다). 회사가 자기 IR 페이지에 로그인 없이
 거는 실적 발표자료 · 콜 자료 PDF 를 받는다. 주소는 사람이나 갈래가 준다(도구가 검색하지 않는다). 받기 전에 그 호스트의 robots.txt 를 읽어
 이 도구의 사용자 에이전트에 금지면 받지 않고, robots 를 읽지 못해도(망 오류) 받지 않는다. 키트가 쓰지 않는 곳(네이버 · 야후 · DART 뷰어 ·
 한경컨센서스)은 robots 와 무관하게 받지 않는다. 파일 하나 상한 `웹받기상한MB`, 페이지 하나에서 받는 PDF 상한 `웹받기최대`. 첫 바이트가 `%PDF`
@@ -27,7 +27,7 @@
 고리 글에 든 것만 받는다. 표지 든 고리가 없으면 고리 목록만 찍고 받지 않는다. 받은 자료는 `웹자료[]`(출처 · robots 판정 · 해시)로 남고
 `받기` 를 다시 돌려도 지워지지 않는다.
 주소와 고리는 표준 방식으로 인코딩해 연다(한글 · 빈칸 · 대괄호 · 따옴표). 넘김(3xx)은 같은 호스트(하위 이름 포함, 포트 무관) 안에서만
-따라가고 넘긴 곳마다 쓰지 않는 곳 · robots 를 다시 본다. 다른 호스트로 넘기면 받지 않고 그 주소를 직접 주게 한다(2026-12-03 에스원 9차 12번).
+따라가고 넘긴 곳마다 쓰지 않는 곳 · robots 를 다시 본다. 다른 호스트로 넘기면 받지 않고 그 주소를 직접 주게 한다.
 """
 from __future__ import annotations
 
@@ -52,11 +52,11 @@ sys.path.insert(0, 여기)
 웹받기최대 = 3               # IR 페이지 하나에서 받는 PDF 수 상한
 안쓰는곳 = ("naver.com", "naver.net", "yahoo.com", "dart.fss.or.kr", "consensus.hankyung.com", "nasdaq.com")   # 키트가 쓰지 않는 곳(리포트출처.md 「쓰지 않는 곳」 · 공통 규칙)
 질의표지 = (r"\bOperator\b", r"question[- ]and[- ]answer", r"\bQ&A\b", r"\bAnalyst\b", r"질의응답", r"애널리스트", r"질문")
-# 미국시험 9회 새 결함 4(McDonald's · Coca-Cola): `해당없음`(콜 없음)이 받아 둔 보도자료의 콜 문장과 맞대지 않아 「콜 없음」 거짓 기록이 남았다.
+# `해당없음`(콜 없음)이 받아 둔 보도자료의 콜 문장과 맞대지 않아 「콜 없음」 거짓 기록이 남았다.
 #   콜 문장 = 콜 낱말(콜꼴)과 행사 낱말(콜행사꼴)이 한 문장에 있고 부정(콜부정꼴)이 없는 문장. 「future investor conferences and earnings calls」 같은
 #   안내 글은 행사 낱말이 없어 세지 않는다
 콜꼴 = r"(?i)\b(?:conference\s+call|earnings\s+call|investor\s+call|analyst\s+call|web\s?cast)\b|컨퍼런스\s?콜|콘퍼런스\s?콜|웹캐스트|실적\s?발표회|기업\s?설명회"
-# 미국 고침 13회(미국시험 13 새 5, Deere). 8-K Item 7.01 「made available a presentation … in connection with its investor earnings call」 과
+# 8-K Item 7.01 「made available a presentation … in connection with its investor earnings call」 과
 #   EX-99.2 「4Q 2026 Earnings Call」 · 「earnings call is scheduled for 9:00 a.m.」 을 콜 문장으로 세지 않아 해당없음(콜 없음)이 받혔다.
 #   a.m. · p.m. 뒤 낱말 경계(\b)가 마침표 뒤에서 맞지 않던 것을 고치고, 일정 · 동반 · 분기 이름 꼴을 행사 낱말에 넣는다
 콜행사꼴 = (r"(?i)\b(?:host(?:s|ed|ing)?|hold(?:s|ing)?|held|broadcast(?:s|ing)?|live|listen|dial[\s-]?in|join|replay|today|tomorrow|"
@@ -65,7 +65,7 @@ sys.path.insert(0, 여기)
 콜부정꼴 = (r"(?i)\b(?:no|not|n't|without|neither|nor)\b[^.]{0,40}?(?:conference\s+call|earnings\s+call|call|web\s?cast)|"
          r"\b(?:call|web\s?cast)(?:\s+\w+){0,2}\s+(?:not|no\s+longer)\b|"
          r"(?:콜|웹캐스트|발표회|설명회)[^.。]{0,40}?(?:없|않|미개최|아니)")
-# 미국 고침 11회. `해당없음 --콜있음` 까닭 글이 담아야 할 셋(무엇을 못 읽었나 · 전사를 찾은 출처 · 찾은 날짜). 하나라도 없으면 받지 않는다
+# `해당없음 --콜있음` 까닭 글이 담아야 할 셋(무엇을 못 읽었나 · 전사를 찾은 출처 · 찾은 날짜). 하나라도 없으면 받지 않는다
 콜있음못읽음꼴 = (r"(?i)\b(?:transcripts?|recordings?|replay|webcast|audio|prepared\s+remarks)\b|전사|녹취|녹음|다시\s?듣기|웹캐스트|발표\s?자료")
 콜있음출처꼴 = (r"(?i)https?://|\bwww\.|\b(?:investor\s+relations|IR\s+(?:site|page|website|events?)|company\s+(?:website|site)|events?\s+(?:page|calendar)|"
           r"8-K|EX-99(?:\.\d)?|exhibit\s+99|press\s+release|earnings\s+release|webcast\s+(?:page|link|site|archive|portal))\b|"
@@ -73,7 +73,7 @@ sys.path.insert(0, 여기)
 콜있음날짜꼴 = (r"(?i)\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{4}/\d{1,2}/\d{1,2}\b|\b\d{1,2}/\d{1,2}/\d{4}\b|"
           r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|"
           r"\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{4}\b|\d{4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일|\d{4}\.\s?\d{1,2}\.\s?\d{1,2}")
-# 고침 45회. 콜 판정 꼴은 판단값이라 `IR묶음문턱.json` 에 {값, 뜻, 근거} 로 둔다. 위 꼴들은 파일이 없거나 칸의 꼴이 틀릴 때의 기본값이다
+# 콜 판정 꼴은 판단값이라 `IR묶음문턱.json` 에 {값, 뜻, 근거} 로 둔다. 위 꼴들은 파일이 없거나 칸의 꼴이 틀릴 때의 기본값이다
 문턱파일 = os.path.join(여기, "IR묶음문턱.json")
 
 
@@ -190,7 +190,7 @@ def 콜근거(판, 회차=None, 분기="이번", 까닭=None):
         if c.get("분기") != 분기:
             continue
         for a in c.get("첨부") or []:
-            # 미국 고침 13회. 받을 때 적어 둔 `콜문장` 은 그때의 꼴로 센 것이다. 파일을 읽을 수 있으면 지금 꼴로 다시 센다(Deere EX-99.2)
+            # 받을 때 적어 둔 `콜문장` 은 그때의 꼴로 센 것이다. 파일을 읽을 수 있으면 지금 꼴로 다시 센다(Deere EX-99.2)
             글 = _파일글(회차, a["파일"]) if a.get("파일") else None
             문들 = 콜문장들(글) if 글 is not None else a.get("콜문장")
             if 문들 is None:
@@ -312,7 +312,7 @@ def 미국받기(회차, F, T, 판):
             판["실적묶음"].append(칸)
             continue
         이름들 = [x.get("name") for x in ((r.json().get("directory") or {}).get("item") or [])]
-        # 2026-12-05 미국시험 6회 새 결함 2(Starbucks EX-99.1 sbux-09272026xearningsrele.htm). 첨부 TYPE 으로 먼저 고르고 이름 꼴은 대체로 둔다
+        # 첨부 TYPE 으로 먼저 고르고 이름 꼴은 대체로 둔다
         r3 = S.get("https://www.sec.gov/Archives/edgar/data/%d/%s/%s-index-headers.html" % (cik, acc, 행["accession"]), S.HEAD)
         time.sleep(0.3)
         형식 = dict(_첨부형식들(r3.text)) if r3 is not None else {}
@@ -355,7 +355,7 @@ def 국내받기(회차, F, T, 판):
         판["경보"].append("dart_기업개황.json 의 고유번호가 없다 — dart_fetch.py 를 먼저 돌린다")
         return
     import dart_fetch as DF                                    # noqa: PLC0415
-    # 결함 36(다). 조회 창은 재무기준일 100일 앞과 평가기준일 1년 앞 가운데 이른 날부터. 1년에 기업설명회 · 잠정실적 공시가 0건이면
+    # 조회 창은 재무기준일 100일 앞과 평가기준일 1년 앞 가운데 이른 날부터. 1년에 기업설명회 · 잠정실적 공시가 0건이면
     #   그 자체가 「IR 행사 없음」 의 공시 근거다(KIND 공정공시 「기업설명회(IR)개최」 · 「영업(잠정)실적(공정공시)」 은 OpenDART 거래소공시 I 로 온다)
     시작일 = min(datetime.date.fromisoformat(F) - datetime.timedelta(days=100), datetime.date.fromisoformat(T) - datetime.timedelta(days=365))
     시작 = 시작일.strftime("%Y%m%d")
@@ -385,13 +385,13 @@ def 국내받기(회차, F, T, 판):
     줄.sort(key=lambda x: x["접수일"] or "")
     f = F.replace("-", "")
     이번 = [x for x in 줄 if (x["접수일"] or "") > f]
-    # 12차 코웨이 M6. 조회 끝은 평가기준일이다. 평가기준일이 재무기준일 뒤가 아니면(F = T) 재무기준일 분기의 실적 발표는 늘 창 밖(평가기준일 뒤)이다.
+    # 조회 끝은 평가기준일이다. 평가기준일이 재무기준일 뒤가 아니면(F = T) 재무기준일 분기의 실적 발표는 늘 창 밖(평가기준일 뒤)이다.
     # 그때 「이번」 이 빈 것은 결함이 아니다. 경보 대신 「창밖」 표지를 단다(평가기준일에 알 수 없는 발표를 받으라고 하지 않는다)
     창밖 = T <= F
     판["실적묶음"].append(dict({"분기": "이번", "공시": 이번, "첨부": []},
                              **({"창밖": "평가기준일 %s 이 재무기준일 %s 뒤가 아니라 그 분기 실적 발표는 조회 창 밖(평가기준일 뒤)이다. 평가기준일에 알 수 없는 정보라 받지 않는다. "
                                         "평가기준일에 쓸 수 있는 최신 발표는 「직전」 묶음이다" % (T, F)} if 창밖 and not 이번 else {})))
-    # 12차 코웨이 Q15. 「직전」 은 직전 분기 발표만(직전 분기말 뒤 ~ 재무기준일). 1년 창의 나머지는 「앞」 에 건수로만 둔다(0건 확인 근거는 IR공시조회)
+    # 「직전」 은 직전 분기 발표만(직전 분기말 뒤 ~ 재무기준일). 1년 창의 나머지는 「앞」 에 건수로만 둔다(0건 확인 근거는 IR공시조회)
     p = 직전분기말(F).replace("-", "")
     직전 = [x for x in 줄 if p < (x["접수일"] or "") <= f]
     앞 = [x for x in 줄 if (x["접수일"] or "") <= p]
@@ -431,7 +431,7 @@ def 분기표지(F):
     d = datetime.date.fromisoformat(F)
     y, q = d.year, (d.month - 1) // 3 + 1
     yy = y % 100
-    # 11차 제일 11번: 「1Q26_IR.pdf」 처럼 밑줄이 붙으면 \b 가 서지 않아 표지를 못 물었다. 뒤에 숫자만 없으면 된다
+    # 「1Q26_IR.pdf」 처럼 밑줄이 붙으면 \b 가 서지 않아 표지를 못 물었다. 뒤에 숫자만 없으면 된다
     조각 = [r"%dQ\s*'?(%d|%02d)(?!\d)" % (q, y, yy), r"(%d|%02d)\s*[.\-_]?\s*%dQ" % (y, yy, q), r"(%d|%02d)\s*년\s*%d\s*분기" % (y, yy, q),
            r"Q%d\s*'?(%d|%02d)" % (q, y, yy)]
     if q == 2:
@@ -453,7 +453,7 @@ def 직전분기말(F):
 
 def 파일분기(F, 이름, 본문=""):
     """받은 자료가 어느 분기 것인가. 돌려주는 것: 「이번」 · 「직전」 · 「모름」. 파일 이름 · 고리 글의 분기 표지를 먼저 보고, 없으면 본문 앞쪽에서
-    두 분기 표지가 걸린 수를 견준다(2026-12-03 제일기획 11차 11번: `--분기 직전` 으로 이번 분기 발표자료를 받아 「직전」 딱지가 붙었다)."""
+    두 분기 표지가 걸린 수를 견준다(`--분기 직전` 으로 이번 분기 발표자료를 받아 「직전」 딱지가 붙었다)."""
     이번, 직전 = 분기표지(F), 분기표지(직전분기말(F))
     a, b = bool(이번.search(이름 or "")), bool(직전.search(이름 or ""))
     if a != b:
@@ -471,7 +471,7 @@ def _안쓰는곳인가(호스트):
 
 
 def _주소다듬기(주소):
-    """주소를 표준 꼴로 인코딩한다(2026-12-03 에스원 9차 12번: IR 페이지의 PDF 고리에 한글 · 빈칸 · 대괄호 · 따옴표가 그대로 있어 InvalidURL).
+    """주소를 표준 꼴로 인코딩한다(IR 페이지의 PDF 고리에 한글 · 빈칸 · 대괄호 · 따옴표가 그대로 있어 InvalidURL).
     경로 · 질의의 예약 밖 글자만 %인코딩하고 이미 인코딩된 %XX 는 그대로 둔다. 한글 호스트는 IDNA 로. 조각(#)은 버린다."""
     import urllib.parse as up                                  # noqa: PLC0415
     u = up.urlsplit((주소 or "").strip())
@@ -566,7 +566,7 @@ def robots판정(주소):
 
 def _받기한번(주소, 상한MB, 로봇글=None):
     """돌려주는 것: (바이트, 내용종류, 마지막 주소, robots 글). 상한을 넘으면 멈춘다. 주소는 인코딩해 연다.
-    넘김(3xx)은 넘김최대 번까지 따라가되 넘긴 곳마다 쓰지 않는 곳 · 같은 호스트 · robots 를 다시 본다(2026-12-03 에스원 9차 12번:
+    넘김(3xx)은 넘김최대 번까지 따라가되 넘긴 곳마다 쓰지 않는 곳 · 같은 호스트 · robots 를 다시 본다(예:
     s1.co.kr 이 invest.s1.co.kr:1447 로 302). 어기면 ValueError."""
     import urllib.parse as up                                  # noqa: PLC0415
     import urllib.error as ue                                  # noqa: PLC0415
@@ -629,7 +629,7 @@ def 웹받기(가정경로, 주소, 분기="이번", 상한MB=웹받기상한MB,
         고리들 = [(주소, os.path.basename(up.unquote(u.path)) or "자료.pdf", b, 글)]
     else:
         본문 = b.decode("utf-8", "ignore")
-        표지 = 분기표지(F if 분기 == "이번" else 직전분기말(F))      # 11차 제일 11번: 직전이면 직전 분기 표지로 고리를 고른다
+        표지 = 분기표지(F if 분기 == "이번" else 직전분기말(F))      # 직전이면 직전 분기 표지로 고리를 고른다
         후보 = []
         for m in re.finditer(r'(?is)<a\b[^>]*?href\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))[^>]*>(.*?)</a>', 본문):   # 따옴표 종류별(고리 안의 다른 따옴표를 끝으로 읽지 않게)
             href, 고리글 = (m.group(1) or m.group(2) or m.group(3) or "").strip(), _글로(m.group(4))
@@ -733,7 +733,7 @@ def 전사측정넣기(가정경로, 출처, 글자수, 화자수, 질의응답,
 
 
 def 콜있음까닭빠짐(까닭):
-    """미국 고침 11회. `해당없음 --콜있음` 까닭 글에서 빠진 것 [(한국어 이름, 영어 이름)]. 판단 꼴은 `IR묶음문턱.json` 의
+    """`해당없음 --콜있음` 까닭 글에서 빠진 것 [(한국어 이름, 영어 이름)]. 판단 꼴은 `IR묶음문턱.json` 의
     콜있음못읽음꼴(무엇을 못 읽었나) · 콜있음출처꼴(전사를 찾은 출처) · 콜있음날짜꼴(찾은 날짜)."""
     글 = "%s" % (까닭 or "")
     return [(k, e) for 꼴, k, e in ((콜있음못읽음꼴, "무엇을 못 읽었나(전사 · 녹취 · 웹캐스트 다시 듣기)", "what was not read (transcript, recording, webcast replay)"),
@@ -744,7 +744,7 @@ def 콜있음까닭빠짐(까닭):
 
 
 def 해당없음(가정경로, 까닭, 분기="이번", 콜있음=False):
-    """콜 전사 해당없음. 받아 둔 보도자료 · 8-K 본문 · 까닭 글에 콜 문장(`콜근거`)이 있으면 「콜 없음」 으로 받지 않는다(미국시험 9회 새 결함 4).
+    """콜 전사 해당없음. 받아 둔 보도자료 · 8-K 본문 · 까닭 글에 콜 문장(`콜근거`)이 있으면 「콜 없음」 으로 받지 않는다.
     콜이 있었는데 전사를 받을 길이 없으면 `콜있음` 으로 적는다: 상태는 해당없음이되 「콜 있음 · 전사 못 읽음」 표지(콜있음 · 콜근거)가 남고
     `점검` 이 경보를 세운다(검토의견 R-190). 돌려줌 기록 칸."""
     회차, p = 자리(가정경로)
@@ -800,7 +800,7 @@ def 행사없음확인(판):
 
 def 점검(판, 회차=None):
     """→ (오류 목록, 경보 목록). 자체검사 63 · 회차실행이 같은 함수를 쓴다."""
-    # 회차(없으면 현재 폴더)는 해당없음을 받아 둔 보도자료 · 8-K 본문과 맞댈 때만 쓴다(미국시험 9회 새 결함 4)
+    # 회차(없으면 현재 폴더)는 해당없음을 받아 둔 보도자료 · 8-K 본문과 맞댈 때만 쓴다
     오류, 경보 = [], []
     if not 판:
         return ["최신 실적 IR 묶음을 받지 않았다 — `python 스크립트/IR묶음.py 받기 --가정 <가정>`"], []

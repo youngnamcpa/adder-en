@@ -723,7 +723,7 @@ _전체말 = re.compile(r"(?:as of|we (?:had|employed|employ)|employed|workforce
 _직원뒤꼴 = re.compile(r"(?:employee headcount|headcount|total workforce|workforce|full-time employees|employees)\s+(?:[a-z]+\s+){0,3}?"
                     r"(?:was|were|of|totaled|totalled|numbered|consisted of)\s+(?:approximately\s+|about\s+|over\s+|more than\s+)?" + _직원수, re.I)
 
-# 두 해의 수를 한 문장에 적는 꼴(미국시험 10회 새 5, KO 「As of December 31, 2025 and 2024, our Company had approximately 65,900 and 69,700 employees,
+# 두 해의 수를 한 문장에 적는 꼴(KO 「As of December 31, 2025 and 2024, our Company had approximately 65,900 and 69,700 employees,
 #   respectively」). 앞 「as of」 절의 해 차례로 가장 최근 해의 수를 고르고, 둘째 수가 따로 후보가 되지 않게 그 자리를 뺀다. 해 차례를 못 가리면 둘 다 뺀다
 _직원짝꼴 = re.compile(r"as of ([^.]{0,80}?)(?:[A-Za-z]+\s+){0,3}?(?:had|employed)\s+(?:approximately\s+|about\s+|over\s+)?"
                     r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,7})\s+and\s+(?:approximately\s+|about\s+)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,7})\s+"

@@ -106,6 +106,52 @@ def 분기말인가(d, 결산월=12, 허용=분기말허용일):
     return abs((가까 - d).days) <= 허용, 가까
 
 
+def 공시결산월(raw폴더):
+    """첫 사용자 시험(MSFT 6월 결산). `_raw/submissions.json`(sec_fetch)의 fiscalYearEnd(MMDD)로 회사 회계연도 끝 달을 읽는다.
+    끝 날이 분기말허용일 안(52 · 53주 결산의 「0201」 따위)이면 앞 달로 본다. 없으면 companyfacts dei CurrentFiscalYearEndDate(--MM-DD).
+    돌려주는 것: (달 | None, 근거 글 | None)."""
+    import os                                                 # noqa: PLC0415
+    def _달(mmdd, 곳):
+        try:
+            m, d = int(mmdd[:2]), int(mmdd[2:4])
+        except (TypeError, ValueError):
+            return None, None
+        if not (1 <= m <= 12 and 1 <= d <= 31):
+            return None, None
+        달 = (m - 2) % 12 + 1 if d <= 분기말허용일 else m
+        return 달, "%s fiscalYearEnd %s" % (곳, mmdd)
+    try:
+        with io.open(os.path.join(raw폴더, "submissions.json"), encoding="utf-8") as f:
+            s = json.load(f)
+        r = _달(("%s" % (s.get("fiscalYearEnd") or "")).strip(), "SEC submissions")
+        if r[0]:
+            return r
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        with io.open(os.path.join(raw폴더, "companyfacts.json"), encoding="utf-8") as f:
+            cf = json.load(f)
+        u = (((cf.get("facts") or {}).get("dei") or {}).get("CurrentFiscalYearEndDate") or {}).get("units") or {}
+        값 = sorted(((x.get("filed") or "", x.get("val") or "") for v in u.values() for x in v if isinstance(x, dict)), reverse=True)
+        if 값:
+            return _달(값[0][1].replace("-", "")[-4:], "SEC companyfacts dei CurrentFiscalYearEndDate")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None, None
+
+
+def 결산월어긋남(가정, raw폴더):
+    """가정 기간.결산월 이 공시결산월과 다르면 (가정 달, 공시 달, 근거), 같거나 모르면 None."""
+    달, 근 = 공시결산월(raw폴더)
+    if not 달:
+        return None
+    try:
+        결 = int((((가정 or {}).get("기간") or {}).get("결산월")) or 12)
+    except (TypeError, ValueError):
+        결 = 12
+    return None if 결 == 달 else (결, 달, 근)
+
+
 def 기준일들(가정):
     """→ {형식, 평가기준일, 재무기준일, 이월연수, 같음, 재무기준일출처, 경보[], 오류[]} (날짜는 ISO 글)."""
     오류, 경보 = [], []

@@ -445,7 +445,7 @@ class LetterTests(unittest.TestCase):
 
 
 class LetterStatusTests(unittest.TestCase):
-    """build_en_letter (US fix 4): gate status, TEST ONLY, workbook path, scenario cell from the map, (F, T] bridge."""
+    """build_en_letter: gate status, TEST ONLY, workbook path, scenario cell from the map, (F, T] bridge."""
 
     @classmethod
     def setUpClass(cls):
@@ -533,7 +533,7 @@ class LetterStatusTests(unittest.TestCase):
         self.assertIn("shares removed 210,000 shares", out)
         self.assertIn("shares added blank", out)
         self.assertIn("Net equity bridge -14,145.3 (USD mn)", out)
-        # integration-46: the kit refuses a hand-close source with a test mark, so the memo does not call it confirmed
+        # the kit refuses a hand-close source with a test mark, so the memo does not call it confirmed
         self.assertIn("133 marked by hand but refused by the kit", out)
         A["원천근거"]["133"][2] = "Human confirmed: SEC 8-K 0000080424-26-000214 filed 2026-10-14"
         self.assertIn("133 confirmed by hand", "\n".join(self.L._bridge_lines(A, R, self.tmp, "USD mn")))
@@ -547,7 +547,7 @@ class LetterStatusTests(unittest.TestCase):
         self.assertNotIn("\u2014", out)
 
     def test_between_dates_events_from_the_tool_output(self):
-        # integration-47 (US fix 12, Caterpillar): an ASR settlement and a completed acquisition in (F, T]
+        # an ASR settlement and a completed acquisition in (F, T]
         A = self._assump("2026-09-30", "2026-12-04")
         self._put("_raw/사이자본거래.json", {"형식": "사이자본거래/1", "사건": [
             {"날짜": "2026-10-31", "종류": "자기주식취득", "접수번호": "0000018230-26-000057", "제목": "10-Q (재무기준일 분기)",
@@ -585,7 +585,7 @@ class LetterStatusTests(unittest.TestCase):
 
 
 class US4ToolTextTests(unittest.TestCase):
-    """US fix 4: reverse-solve reasons, a segment check verdict with no column, partly unverifiable dividend dates,
+    """Reverse-solve reasons, a segment check verdict with no column, partly unverifiable dividend dates,
     a left-out reason cut before its verb, and the PP&E-note depreciation source with an acquisition clause."""
 
     @classmethod
@@ -652,7 +652,7 @@ class US4ToolTextTests(unittest.TestCase):
 
 
 class US4FollowUpTextTests(unittest.TestCase):
-    """Text the later US fix-4 tools write: a closing mark with no source, cover share count sources, 424B offering
+    """Text later tools write: a closing mark with no source, cover share count sources, 424B offering
     reasons, the [Default] label of an unsearched 0, income statement revenue lines, renamed segment members and a
     close taken from the last trading day before the valuation date."""
 
@@ -893,7 +893,7 @@ class UpdateSkillTests(unittest.TestCase):
 
 
 class US6TextTests(unittest.TestCase):
-    """US test 6 (defects 3 and 8): a left-out reason cut right after `을`, the 기본형 template's segment 6 label on
+    """A left-out reason cut right after `을`, the 기본형 template's segment 6 label on
     sheet 17, and the A2 tag notes of sec_원천.py that travel into the sheet 13 evidence column."""
 
     @classmethod
@@ -963,7 +963,7 @@ class US6TextTests(unittest.TestCase):
 
 
 class US6NamesFontsTests(unittest.TestCase):
-    """US test 6 (defect 8): the self-check counts Korean in sheet-scoped names, font and cell style names, comment
+    """The self-check counts Korean in sheet-scoped names, font and cell style names, comment
     authors and document properties; the export renames fonts and cell styles and keeps the hidden structure name."""
 
     def setUp(self):
@@ -1024,7 +1024,7 @@ class US6NamesFontsTests(unittest.TestCase):
 
 
 class US6LetterTests(unittest.TestCase):
-    """US test 6 (defect 8): the Letter names the workbook file, not the kit's build folder, and gives the gate
+    """The Letter names the workbook file, not the kit's build folder, and gives the gate
     conditions in English."""
 
     @classmethod
@@ -1156,7 +1156,7 @@ class Sync41TextTests(unittest.TestCase):
 
 
 class US7TextTests(unittest.TestCase):
-    """Kit text the US test 7 runs left in Korean: the 리스판정.py --고치기 note with real assumptions column names, the
+    """Kit text earlier runs left in Korean: the 리스판정.py --고치기 note with real assumptions column names, the
     156 range source with an acquisition year left out and its structural break note, and the 잔여기간.py note on a
     growth rate line. The Korean text is built with the kit's own functions where they can be called."""
 
@@ -1225,7 +1225,7 @@ class US7TextTests(unittest.TestCase):
 
     @staticmethod
     def old_note(잔, 경로, 구분=None):
-        """The note as 잔여기간.py wrote it before integration-42 (an em-dash and the tool name inside the brackets)."""
+        """The note as 잔여기간.py wrote it in older kits (an em-dash and the tool name inside the brackets)."""
         return "잔여 기간 열(%s)은 관측.잔여기간(%s%s \u2014 잔여기간.py)으로 환산한 회계연도 전년 대비 율" % (
             잔, 경로, (", 구분 %d" % 구분) if 구분 else "")
 
@@ -1638,7 +1638,7 @@ class Sync43TextTests(unittest.TestCase):
 
 class US9ShareJoinTests(unittest.TestCase):
     """Kit text: 공시채움 ⑤-1 appends the A2 share count evidence to the author's own earlier evidence of lines 95 and 96
-    (`<old text> / FY2024A: [공시] 발행주식총수: ...`, US test 9, P&G); the export translates every appended piece."""
+    (`<old text> / FY2024A: [공시] 발행주식총수: ...`); the export translates every appended piece."""
 
     @classmethod
     def setUpClass(cls):
@@ -1694,7 +1694,7 @@ class US9ShareJoinTests(unittest.TestCase):
 
 
 class US9LetterCallTests(unittest.TestCase):
-    """build_en_letter (US test 9): the earnings call line from `_raw/IR묶음.json`. A no-call record or a summary is
+    """build_en_letter: the earnings call line from `_raw/IR묶음.json`. A no-call record or a summary is
     "transcript not read", and a no-call record is checked against the saved release text."""
 
     @classmethod
@@ -1812,7 +1812,7 @@ class Sync44TextTests(unittest.TestCase):
     def test_preferred_history_only(self):
         with open(os.path.join(E.KIT_SCRIPTS, "사이자본거래.py"), encoding="utf-8") as f:
             text = f.read()
-        # integration-45: an optional short history mark follows the last date ("끝 %s%s)")
+        # an optional short history mark follows the last date ("끝 %s%s)")
         for frag in ("에 우선주 배당 분기 이력(분기 %d번, 직전 분기 %s USD, 끝 %s%s)이 있는데 (F, T] 배당 선언 문장에서 우선주 몫을 ",
                      "이 배당을 품는지 보고 사람이 정한다(지금 갈래: %s). 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다"):
             self.assertIn(frag, text)
@@ -1854,7 +1854,7 @@ class Sync44TextTests(unittest.TestCase):
 
 
 class Sync45TextTests(unittest.TestCase):
-    """Kit text from integration-45: the line 133 evidence cell with the reason before the way to close, 424B offerings
+    """Newer kit text: the line 133 evidence cell with the reason before the way to close, 424B offerings
     told apart by the cover, and a preferred dividend XBRL history shorter than the regular threshold."""
 
     F_DATE, T_DATE, ROW, HIST = Sync44TextTests.F_DATE, Sync44TextTests.T_DATE, Sync44TextTests.ROW, Sync44TextTests.HIST
@@ -1985,7 +1985,7 @@ class Sync44LetterCallTests(US9LetterCallTests):
 
 
 class US11LetterPeriodTests(unittest.TestCase):
-    """build_en_letter (US test 11, defect 5): the fiscal year name map, 53-week reported years and an acquisition inside
+    """build_en_letter: the fiscal year name map, 53-week reported years and an acquisition inside
     the year-to-date column, each only when the kit's outputs carry it."""
 
     @classmethod
@@ -2071,7 +2071,7 @@ class US11LetterPeriodTests(unittest.TestCase):
 
 
 class Sync46TextTests(unittest.TestCase):
-    """Kit text from integration-46 in the line 131 to 135 evidence cells: an ATM equity sales program and the last
+    """Newer kit text in the line 131 to 135 evidence cells: an ATM equity sales program and the last
     repurchase table row before F put first in the basis, and the preferred dividend history piece of line 133."""
 
     setUpClass = classmethod(Sync44TextTests.setUpClass.__func__)
@@ -2151,7 +2151,7 @@ class Sync46TextTests(unittest.TestCase):
 
 
 class US12CheckAndCutTests(unittest.TestCase):
-    """US test 12 (Caterpillar): the check passed "Korean cells left: 0" while lines 132 and 135 held a Korean note. The
+    """The check passed "Korean cells left: 0" while lines 132 and 135 held a Korean note. The
     note was held as the author's words (a kit tool writes it into the assumptions file) and its 300-character cut ended
     inside a date. The check now counts every cell with a Korean word but kit names, and a cut value is kept as written."""
 
@@ -2226,7 +2226,7 @@ class US12CheckAndCutTests(unittest.TestCase):
         self.assertIsNone(E._tr_share_joined("FY2023A: [공시] 다른 글", self.B))
 
     def test_asr_settlement_reason_and_acquisition_reference(self):
-        # integration-47 (US fix 12, Caterpillar): the ASR reason the kit puts before the regular repurchase reason, cut or whole
+        # the ASR reason the kit puts before the regular repurchase reason, cut or whole
         ko = ("0000018230-26-000057 확인 불가: (F, T] ASR 정산 후보(10-Q 0000018230-26-000057, October 2026): 약 400,000주 수령"
               "(135 후보), 문장에 현금 없음(선지급이 F 전이면 132 밖). 사람이 확인해 132 · 135 를 적는다: 「In October 2026, upon "
               "final settlement of the remaining first quarter 2026 ASR agreement, we received approximately 0.4 million」 /  "
@@ -2365,7 +2365,7 @@ class DeereLetterPeriodTests(unittest.TestCase):
         self.assertEqual(self._lines(), "")
 
 class Sync48TextTests(unittest.TestCase):
-    """integration-48 (US fix 13): the line 132 and 135 summary piece (사이자본거래.매입요약) and the closed-value warning
+    """The line 132 and 135 summary piece (사이자본거래.매입요약) and the closed-value warning
     reasons for the quarter that ends at F (사이자본거래.닫힘값경보) in English."""
 
     SUMMARY = ("요약: ASR 정산 후보 October 2026 약 400,000주(10-Q 0000018230-26-000057, 135 후보, 현금 없음) · 정기 매입 이어짐 "
@@ -2461,7 +2461,7 @@ class Sync48TextTests(unittest.TestCase):
                 sys.modules["사이자본거래"] = saved
 
     def test_closed_value_warning_closed_by_reason(self):
-        """US test 14, defect 4: a closed-value warning closed with `--사유` in the hand-off ledger is marked closed."""
+        """A closed-value warning closed with `--사유` in the hand-off ledger is marked closed."""
         why = ("Kept at 900: the 10-Q statement of cash flows shows purchases of stock for treasury of 900 for the nine "
                "months ended October 2, 2026; the (F, T] amount is not filed (2026-12-07)")
         row = {"키": "사이닫힘값:132:900", "상태": "사유로 닫힘", "사유": why}
@@ -2484,7 +2484,7 @@ class Sync48TextTests(unittest.TestCase):
 
 
 class SummaryRootOfCopiedWorkbook(unittest.TestCase):
-    """US test 14: a workbook copied out of the run folder finds the run's `_raw/` through `--assumptions`."""
+    """A workbook copied out of the run folder finds the run's `_raw/` through `--assumptions`."""
 
     def test_root_from_assumptions(self):
         run = tempfile.mkdtemp()
@@ -2503,7 +2503,7 @@ class SummaryRootOfCopiedWorkbook(unittest.TestCase):
 
 
 class Sync49TextTests(unittest.TestCase):
-    """integration-49 (US fix 14): the exhausted authorization candidate in the line 132 reason, the Letter's names of the
+    """The exhausted authorization candidate in the line 132 reason, the Letter's names of the
     new hand-close refusals and hand-changed lines, the one-quarter period that starts before F, and a refused reason on a
     closed-value warning."""
 
@@ -2633,7 +2633,7 @@ class Sync49TextTests(unittest.TestCase):
         self.assertIsNone(re.search(r"[가-힣]", text))
 
     def test_refusal_kinds_are_named_in_english(self):
-        """US fix 15 (US test 15 new 9). Every refusal the ledger keeps for a closed-value reason has English, not
+        """Every refusal the ledger keeps for a closed-value reason has English, not
         `see the hand-off ledger`: an old reason after a value change, the period it names, and an unknown refusal."""
         cases = [
             ("가정 칸 값이 바뀐 뒤 옛 사유. 바뀐 값을 보고 이 줄에 `--사유` 를 다시 적는다",
@@ -2656,7 +2656,7 @@ class Sync49TextTests(unittest.TestCase):
 
 
 class US15DepreciationBreakTests(unittest.TestCase):
-    """US fix 15 (AbbVie sheet 17 N25). The 156 range source whose structural break note is the right-of-use base note
+    """AbbVie sheet 17 N25: the 156 range source whose structural break note is the right-of-use base note
     (동인진단 `기저근거`, 기저 「다른범위」) after an acquisition year was left out has English."""
 
     def test_rou_break_after_acquisition_year(self):
@@ -2682,7 +2682,7 @@ class US15DepreciationBreakTests(unittest.TestCase):
 
 
 class Sync50TextTests(unittest.TestCase):
-    """integration-50 (US fix 15): the Letter names the new hand-close refusals, a no-event claim the kit reopens against
+    """The Letter names the new hand-close refusals, a no-event claim the kit reopens against
     the tool's own event (열린칸 `없음어긋남`), a closed value equal to a period before F, and the new closed-value reason
     refusals (a quarter name, a range that starts on or before F, no period) in English."""
 
@@ -2779,7 +2779,7 @@ class Sync50TextTests(unittest.TestCase):
 
 
 class US16Tests(unittest.TestCase):
-    """US fix 16 (US test 16). Verizon sheet 14 H35 and sheet 17 N19 had no English: the sensitivity knob names of
+    """Verizon sheet 14 H35 and sheet 17 N19 had no English: the sensitivity knob names of
     `엔진/민감도.py` must all be in the bundle, and the wage range (line 504) without a macro wage series is read item by
     item. The Letter writes a refused closed-value reason the ledger keeps for the current value ({사유, 까닭, 시각})
     and leaves out a refusal made for an earlier value."""
@@ -2862,7 +2862,7 @@ class US16Tests(unittest.TestCase):
 
 
 class Sync51TextTests(unittest.TestCase):
-    """integration-51 (US fix 16). The line 133 note for a dividends payable tag missing at F but present in the earlier
+    """The line 133 note for a dividends payable tag missing at F but present in the earlier
     annual report, the no-event claim matched to the documents it cites, the no-event refusal on a nonzero value and the
     old between-dates output are written in English."""
 

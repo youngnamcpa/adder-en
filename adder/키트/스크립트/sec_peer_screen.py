@@ -60,7 +60,7 @@ import json
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙(2026-10-24 W15)
+import 피어경로 as 피경  # noqa: E402 — 명단 경로 · 종가 파일 이름 한 규칙
 
 sys.stdout.reconfigure(encoding="utf-8")
 여기 = os.path.dirname(os.path.abspath(__file__))
@@ -132,7 +132,7 @@ def 분모찾기(캐시, 티커, cik, f색인, 기준일=None):
                 # 발행만으로는 유통을 못 만드니 후보에서 뺀다(과대평가 방지).
                 후보.append((발행["end"], 발행["val"],
                            "발행(us-gaap · 자기주식 미보고)", "자기주식 태그 없음"))
-    # 2026-10-24 W18 — 기준일 뒤 시점의 분모(기준일 뒤에 낸 10-K · 10-Q 표지 · frames 창구)를 기준일 자료로 쓰지 않는다
+    # 기준일 뒤 시점의 분모(기준일 뒤에 낸 10-K · 10-Q 표지 · frames 창구)를 기준일 자료로 쓰지 않는다
     if 기준일:
         기준일 = 기준일.isoformat() if hasattr(기준일, "isoformat") else ("%s" % 기준일)
         뒤 = [x for x in 후보 if x[0] > 기준일]
@@ -273,7 +273,7 @@ def main() -> None:
         경로들 = {}
     else:
         p = 피경.명단경로(a.명단, 캐시, ROOT)
-        # 2026-10-24 W17 — C1 핵심표본(dict) · {"tickers": […]} 꼴도 `핵심표본읽기` 로 편다(AMD 조사 — 사전 꼴 명단을 목록으로 읽다 AttributeError).
+        # C1 핵심표본(dict) · {"tickers": […]} 꼴도 `핵심표본읽기` 로 편다(AMD 조사 — 사전 꼴 명단을 목록으로 읽다 AttributeError).
         # 운영 동종 전용(βU 를 안 세우는 회사)은 스크린(시가총액 규모대)에서 뺀다 — 겸운영(위험 동종이기도 한 회사)은 남긴다
         import 핵심표본읽기 as _hr
         원 = _hr.목록꼴(_읽기(p))
@@ -296,7 +296,7 @@ def main() -> None:
         if 대상파일.get("티커", "").upper() == 대상:
             대상주식수 = 대상파일.get("주식수")
     if not 대상주식수:
-        # 2026-10-24 W17 — 사슬 중간 단계가 받아 둔 shares_<대상>.json · frames 표지에서 후보와 같은 규칙으로 고른다(AVGO 조사 — 손으로 넘겼다)
+        # 사슬 중간 단계가 받아 둔 shares_<대상>.json · frames 표지에서 후보와 같은 규칙으로 고른다(AVGO 조사 — 손으로 넘겼다)
         주, 날, 종, _비 = 분모찾기(캐시, 대상, None, frames_색인(캐시), 기준일)
         if 주:
             대상주식수 = 주
@@ -305,7 +305,7 @@ def main() -> None:
         sys.exit("--대상주식수가 없고 캐시의 대상.json · shares_%s.json · frames 표지에도 없습니다." % 대상)
     대상종가 = (종가사전.get(대상) or {}).get("종가")
     if not 대상종가:
-        # 2026-10-24 W17 — 대상 종가가 없으면 멈추지 않고 한 번 받아 온다(AMD · META · RKLB 조사 — 중간 층이 명단 회사만 받았다)
+        # 대상 종가가 없으면 멈추지 않고 한 번 받아 온다(AMD · META · RKLB 조사 — 중간 층이 명단 회사만 받았다)
         import subprocess as _sp
         _sp.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "peer_기준일종가.py"),
                  "--기준일", ymd, "--추가", 대상], capture_output=True, text=True, encoding="utf-8",
