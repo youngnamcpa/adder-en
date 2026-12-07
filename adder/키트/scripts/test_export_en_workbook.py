@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sys
+import json
 import tempfile
 import unittest
 
@@ -2996,6 +2997,71 @@ class Sync51TextTests(unittest.TestCase):
                       "assets 173,419", out[1])
         for t in out:
             self.assertIsNone(re.search(r"[가-힣]", t), t)
+
+
+class Sync52TextTests(unittest.TestCase):
+    """New kit text from the first-user fixes: the 10-Q note sentence for dividends payable with no tag at F, the
+    dividend declaration guidance on a refused line 133 mark, the history check run without anchors and acquisition
+    cash in a company extension tag, all in English."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="adder_en_test52_")
+        os.makedirs(os.path.join(self.tmp, "_raw"))
+
+    def _put(self, name, obj):
+        with open(os.path.join(self.tmp, "_raw", name), "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+
+    def test_dividends_payable_note_sentence(self):
+        s = ("확인 불가: 빈칸(엔진은 0 으로 읽는다). 까닭: 미지급배당 자리 「F 태그 없음」: F 재무상태표에 미지급배당 태그가 없으나 "
+             "10-Q(기간 끝 2026-09-30, 0000950170-26-123456) 주석이 「The quarterly dividend declared on September 16 was included "
+             "in other current liabilities」 라고 적는다. F 잔액은 0 이 아니다(기타 유동부채 안). 그 금액(같은 주석의 선언 배당 표)을 "
+             "13번 브리지 차감 행(42 · 52)으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다. "
+             "닫는 길: 13번 133 기준일 열(9M26A)에 회사 발표 · 다음 10-Q 의 값을 적고(사건이 없으면 0) 원천근거.133 셋째 칸을 "
+             "「사람 확인: 출처」(사건이 없으면 「없음 확인: 출처」)로 적는다")
+        en = E.translate_text(s, self.B)
+        self.assertIn('the F balance sheet has no dividends payable tag, but the 10-Q note (period ended 2026-09-30, '
+                      'accession 0000950170-26-123456) says "The quarterly dividend declared on September 16 was included in '
+                      'other current liabilities"', en)
+        self.assertIn("bridge deduction line (42, 52)", en)
+        self.assertIsNone(re.search(r"[가-힣]", en), en)
+
+    def test_dividend_declaration_refusal(self):
+        why = ("표지 뒤 출처 「Dividend declared on September 16, 2026」 가 사건 「declared」 이 있다고 적어 출처로 받지 않는다"
+               "(사건이 없으면 없음을, 값이면 그 값의 출처를 적는다). 배당 선언은 없음 주장이 아니라 사건 있음이다. 그 배당 가운데 ...")
+        en = self.L._refusal_en(why)
+        self.assertTrue(en.startswith("the source says an event was decided or took place"), en)
+        self.assertIn("a dividend declaration is an event, not a no-event claim", en)
+        self.assertNotIn("dividend declaration", self.L._refusal_en("표지 뒤 출처 「x」 가 사건 「declared」 이 있다고 적어"))
+
+    def test_history_without_anchors(self):
+        self._put("DCF적합성.json", {"항목": [{"이름": "이력", "앵커없음": True, "글": (
+            "이력: 재료 없음. 이력판정이 정기 앵커 없이 돌아 해 수가 0 으로 적혔다(감사받은 연간 재무가 0해라는 뜻이 아니다). "
+            "앵커 단계를 먼저 돌린다: `python 스크립트/sec_앵커.py --결산월 6` 뒤 `python 스크립트/이력판정.py --가정 가정.json`, "
+            "그 뒤 이 도구를 다시")}]})
+        lines = self.L._check_lines(self.tmp, "USD mn")
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("History check not judged", lines[0])
+        self.assertIn("fiscal year-end month 6", lines[0])
+        self.assertIsNone(re.search(r"[가-힣]", lines[0]), lines[0])
+
+    def test_extension_tag_acquisition(self):
+        self._put("원천_조립.json", {"사업결합": {"확장태그": [{"해": "2024", "개념": "msft:PaymentsToAcquireBusinessesNetOfCash",
+                                                         "값": 69132000000, "접수번호": "0000950170-24-087843"}]},
+                                     "물음": [{"이름": "회사 확장 태그의 인수 현금(편입 후보)", "편입후보": True}]})
+        line = self.L._extension_acquisition_line(self.tmp, "백만달러", "USD mn")
+        self.assertIn("FY2024 PaymentsToAcquireBusinessesNetOfCash 69,132.0 USD mn (0000950170-24-087843)", line)
+        self.assertIn("A source question asks a person", line)
+        self.assertIsNone(re.search(r"[가-힣]", line), line)
+        self._put("원천_조립.json", {})
+        self.assertIsNone(self.L._extension_acquisition_line(self.tmp, "백만달러", "USD mn"))
 
 
 if __name__ == "__main__":

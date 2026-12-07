@@ -21,6 +21,9 @@ COL = r"(\w+)"                  # a column ID such as 9M26A
 QUOTES = {
     "「사람 확인: 출처」": "「Human confirmed: <source>」",
     "「없음 확인: 출처」": "「Confirmed none: <source>」",
+    "「사람 확인: 」": "「Human confirmed: 」",
+    "「없음 확인: 」": "「Confirmed none: 」",
+    "「F 태그 없음」": "「no tag at F」",
     "「미완」": "「unfinished」",
     "「마감」": "「closed」",
     "「추정」": "「estimate」",
@@ -197,6 +200,75 @@ RULES = [
      lambda m: "summary: events applied %s · unverifiable %s%s · events for a person to review or enter %s · general notes %s lines (not events found in filings)"
      % (m.group(1), m.group(2), (" " + _event_list(re.match(r"\((.*)\)", m.group(3)))) if m.group(3) else "", m.group(4), m.group(5))),
     (r"사이채움: 채움 (\d+) · 못 채움 (\d+)", r"between-fill: filled \1 · not filled \2"),
+    # ── first-user fixes (사이채움 kept values, fiscal month stop, anchor step, extension tag acquisition, type hold)
+    (r"^(\s*)못 채움 원천 (\d+) (\S*) \u2014 ", r"\1not filled: source line \2 \3: "),
+    (r"사람이 적은 값\(([^)]*)\) · 글을 그대로 둔다\(지우지 않는다\)\. ",
+     lambda m: "the value a person wrote (%s) and the text are kept (not erased). "
+     % ("blank" if m.group(1) == "빈칸" else m.group(1))),
+    (r"적은 표지를 받지 않았다: ", "the mark written was not accepted: "),
+    (r"셋째 칸에 닫는 표지\(" + MG + r" · " + MG + r"\)가 없다", r"the third entry has no closing mark (\1 or \2)"),
+    (r"\.? ?배당 선언은 없음 주장이 아니라 사건 있음이다\. 그 배당 가운데 \(F, T\] 에 지급한 현금을 기준일 열에 값으로 적고, "
+     r"셋째 칸은 " + MG + r" 뒤에 지급 사실과 문서\(지급일 · 10-Q · 8-K · 접수번호\)를 적는다\(선언 · 결의 문구는 넣지 않는다\)\. "
+     r"지급일이 평가기준일 뒤라 \(F, T\] 지급이 없으면 값 0 에 " + MG + r" 뒤 지급일과 문서를 적는다\. "
+     r"F 에 이미 선언된 몫은 F 재무상태표의 미지급배당\(기타유동부채 안일 수 있다\)이므로 133 에 다시 넣지 않는다",
+     r". A dividend declaration is an event, not a no-event claim. Enter in the valuation-date column the cash of that "
+     r"dividend paid in (F, T], and in the third entry write after \1 the payment and the document (payment date, 10-Q, "
+     r"8-K, accession number), not the declaration wording. If the payment date is after the valuation date and nothing "
+     r"was paid in (F, T], enter 0 and write after \2 the payment date and the document. The amount already declared at F "
+     r"is dividends payable on the F balance sheet (possibly inside other current liabilities), so it is not entered "
+     r"again on line 133"),
+    (r"표지 뒤 출처 " + MG + r" 가 없음 주장과 함께 사건 " + MG + r" 이 있다고 적어 출처로 받지 않는다",
+     r"the source \1 after the mark says the event \2 took place next to the no-event claim, so it is not accepted"),
+    (r"표지 뒤 출처 " + MG + r" 가 사건 " + MG + r" 이 있다고 적어 출처로 받지 않는다\(사건이 없으면 없음을, 값이면 그 값의 출처를 적는다\)",
+     r"the source \1 after the mark says the event \2 was decided or took place, so it is not accepted (write the no-event "
+     r"claim if there was no event, or the source of the value)"),
+    (r"^(\s*※ )?결산월 어긋남: " + MG + r" 의 " + MG + r" (\d+) 인데 회사 회계연도 끝은 (\d+)월이다\(([^)]*)\)\. "
+     r"열 ID 가 회사 분기와 어긋나게 선다\. 고칠 명령: ",
+     lambda m: "%sFiscal month mismatch: %s %s is %s but the company's fiscal year ends in month %s (%s). The column IDs "
+     "would not match the company's quarters. Command to fix: " % (m.group(1) or "", m.group(2), m.group(3), m.group(4),
+                                                                    m.group(5), m.group(6))),
+    (r"^가정열맞춤: 멈춤\. " + MG + r" (\d+) 인데 회사 회계연도 끝은 (\d+)월이다\(([^)]*)\)\. 이대로면 열 ID 가 회사 분기와 어긋난다\. "
+     r"파일은 고치지 않았다\. 고칠 명령: ",
+     r"Column alignment stopped: \1 is \2 but the company's fiscal year ends in month \3 (\4). As is, the column IDs would "
+     r"not match the company's quarters. The file was not changed. Command to fix: "),
+    (r"^(\S+) (\d+) 은 1 ~ 12 가 아니다", r"\1 \2 is not between 1 and 12"),
+    (r"기간\.결산월 을 이 달로 적고 열을 다시 단다\(회사 회계연도 끝 달\. 6월 결산이면 6\)",
+     "writes 기간.결산월 as this month and relabels the columns (the company's fiscal year-end month; 6 for a June year end)"),
+    (r"이력: 재료 없음\. 이력판정이 정기 앵커 없이 돌아 해 수가 0 으로 적혔다\(감사받은 연간 재무가 0해라는 뜻이 아니다\)\. "
+     r"앵커 단계를 먼저 돌린다: " + MG + r" 뒤 " + MG + r", 그 뒤 이 도구를 다시",
+     r"history: no material. The history check ran without the periodic anchors, so it recorded 0 years (this does not "
+     r"mean 0 years of audited annual statements). Run the anchor step first: \1, then \2, then this tool again"),
+    (r"이력: 재료 없음\. 이력판정이 정기 앵커가 생기기 전에 돌아 해 수가 0 으로 적혔다\. " + MG + r" 로 다시 센 뒤 이 도구를 다시",
+     r"history: no material. The history check ran before the periodic anchors existed, so it recorded 0 years. Count "
+     r"again with \1, then run this tool again"),
+    (r"이력: 재료 없음\(" + MG + r" · 정기 앵커 모두 없다\. 앵커 단계\(미국 " + MG + r" · 국내 " + MG + r"\) 뒤 " + MG + r" 를 먼저\)",
+     r"history: no material (neither \1 nor the periodic anchors exist; run the anchor step (US \2, Korea \3) and then \4 first)"),
+    (r"(\*\*)?인수 현금이 회사 확장 태그에만 있습니다: (.*?)\.(\*\*)? 표준 사업결합 태그\(([^)]*)\)에 없어 사업결합 · 편입 판단이 이 값을 "
+     r"보지 못했습니다\. 값은 고치지 않았습니다",
+     lambda m: "%sAcquisition cash is only in a company extension tag: %s.%s The standard business combination tags (%s) do "
+     "not carry it, so the business combination and acquisition checks did not see this value. The values were not changed"
+     % (m.group(1) or "", m.group(2), m.group(3) or "", m.group(4).replace(" · ", ", "))),
+    (r"회사 확장 태그의 인수 현금\(편입 후보\)", "acquisition cash in a company extension tag (acquisition candidate)"),
+    (r"받아 둔 인스턴스의 회사 확장 태그에 연간 인수 현금이 있습니다: (.*?)\. 확장 태그 이름에 무형자산 · 기타 자산 매입이 함께 든 꼴이면 "
+     r"그 몫을 가릅니다\. 10-K 사업결합 주석에서 피취득 회사, 취득일, 대가, 취득일 뒤 매출을 찾아 편입인지 정하고, 편입이면 그 해 매출 증가율 근거 · "
+     r"거친바퀴 편입 크기에 적습니다\. 편입이 아니면 그 까닭을 사유로 적어 닫습니다",
+     r"A company extension tag in the saved instance carries annual acquisition cash: \1. If the tag name also holds "
+     r"intangible or other asset purchases, split that part off. Find the acquired company, acquisition date, consideration "
+     r"and post-acquisition revenue in the 10-K business combination note to decide whether it is an acquisition; if it is, "
+     r"record it in that year's revenue growth basis and the rough sensitivity acquisition size. If it is not, close the "
+     r"question with the reason"),
+    (r"물음: 유형 낱말 점수가 모두 0 이라 재무 지문 후보 " + MG + r" 를 확정하지 않았다\. 사람이 Item 1 · segment 주석으로 유형을 정한다\(보류후보 참고\)",
+     r"question: every company type word score is 0, so the financial fingerprint candidate \1 was not confirmed. A person "
+     r"sets the type from Item 1 and the segment note (see the held candidates)"),
+    (r"미지급배당 자리 " + MG + r": F 재무상태표에 미지급배당 태그가 없으나 (\S+)\(기간 끝 (\S+), (\S+)\) 주석이 " + MG + r" 라고 적는다\. "
+     r"F 잔액은 0 이 아니다\(기타 유동부채 안\)\. 그 금액\(같은 주석의 선언 배당 표\)을 13번 브리지 차감 행\(([^)]*)\)으로 가를지, "
+     r"운전자본에 남기고 133 에 F 뒤 지급 현금\(F 앞 선언 몫 포함\)을 적을지 사람이 정한다",
+     lambda m: "Placement of the dividends payable %s: the F balance sheet has no dividends payable tag, but the %s note "
+     "(period ended %s, accession %s) says %s. The balance at F is not 0 (it sits in other current liabilities). A person "
+     "decides whether to move that amount (from the declared dividend table of the same note) to a sheet 13 bridge "
+     "deduction line (%s) or to leave it in working capital and enter on line 133 the cash paid after F (including "
+     "dividends declared before F)" % (m.group(1), m.group(2), m.group(3), m.group(4), m.group(5),
+                                       m.group(6).replace(" · ", ", "))),
     (r"환경변수 (\S+) 이 없습니다\. 값은 화면에 적지 마십시오\.", r"Environment variable \1 is not set. Do not print its value on screen."),
     (r"자체 검사 요약 \u2014 오류 (\d+)건 · 경보 (\d+)건 · 목록 (\d+)건 \(오류·경보가 rc에 반영됩니다\)",
      r"Self-check summary: errors \1 · warnings \2 · list \3 (errors and warnings set the exit code)"),

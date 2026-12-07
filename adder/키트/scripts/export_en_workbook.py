@@ -1537,6 +1537,19 @@ CAPTX_REASONS += [
           _L(")으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다",
              ") or to leave it in working capital and enter on line 133 the cash paid after F (including dividends declared "
              "before F)")),
+    # no dividends payable tag at F and no earlier value, but the 10-Q note at F says the declared dividend sits in a
+    # liability line (사이자본거래 `미지급배당원문꼴`)
+    _head("F 태그 없음", "no tag at F",
+          _L("F 재무상태표에 미지급배당 태그가 없으나 ", "the F balance sheet has no dividends payable tag, but the "),
+          _V(r"[\w/-]+"), _L("(기간 끝 ", " note (period ended "), _V(_DATE + r"|None"), _L(", ", ", accession "),
+          _V(r"\d{10}-\d{2}-\d{6}|None"), _L(") 주석이 「", ') says "'), _V(r"[^」가-힣]+"),
+          _L("」 라고 적는다. F 잔액은 0 이 아니다(기타 유동부채 안). 그 금액(같은 주석의 선언 배당 표)을 13번 브리지 차감 행(",
+             '". The balance at F is not 0 (it sits in other current liabilities). A person decides whether to move that '
+             "amount (from the declared dividend table of the same note) to a sheet 13 bridge deduction line ("),
+          _V(_ROWS, lambda x: x.replace(" · ", ", ")),
+          _L(")으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다",
+             ") or to leave it in working capital and enter on line 133 the cash paid after F (including dividends declared "
+             "before F)")),
     _head("F 잔액 없음", "no balance at F",
           _L("F 재무상태표에 미지급배당이 없다(", "the F balance sheet carries no dividends payable ("),
           _V(r"[A-Za-z][\w:-]*(?:/[A-Za-z][\w:-]*)*", lambda x: x.replace("/", " or ")),

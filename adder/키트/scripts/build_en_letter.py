@@ -399,11 +399,21 @@ _REFUSAL_KINDS = (
 )
 
 
+_DIVIDEND_DECLARED_EN = ("; a dividend declaration is an event, not a no-event claim: enter in the valuation-date column the "
+                         "cash of that dividend paid in (F, T] and write after Human confirmed: the payment and the document "
+                         "(payment date, 10-Q, 8-K, accession number), not the declaration wording; if the payment date is "
+                         "after the valuation date, enter 0 with Confirmed none: and the payment date and document; the "
+                         "amount already declared at F is dividends payable on the F balance sheet (possibly inside other "
+                         "current liabilities) and is not entered again on line 133")
+
+
 def _refusal_en(why: str) -> str:
+    # 사이자본거래._배당선언안내: the guidance the kit appends when line 133 cites a dividend declaration
+    tail = _DIVIDEND_DECLARED_EN if "배당 선언은 없음 주장이 아니라 사건 있음이다" in why else ""
     for ko, en in _REFUSAL_KINDS:
         if ko in why:
-            return en
-    return "the source is not accepted"
+            return en + tail
+    return "the source is not accepted" + tail
 
 
 def _hand_changed_lines(A: dict, root: str) -> dict:
@@ -805,6 +815,21 @@ def _check_lines(root: str, unit_en: str) -> list:
                    "together and part of the non-finance debt may have gone with them; a person checks which debt the bridge "
                    "deducts.")
         break
+    # DCF fit history check run without the periodic anchors (DCF적합성 이력 「앵커없음」): no years, not "0 audited years"
+    hist = next((it for it in ((fit.get("항목") or []) if isinstance(fit, dict) else [])
+                 if isinstance(it, dict) and it.get("이름") == "이력" and it.get("앵커없음")), None)
+    if hist:
+        glue = "%s" % (hist.get("글") or "")
+        month = re.search(r"--결산월 (\d+)", glue)
+        again = "정기 앵커가 생기기 전에" in glue
+        out.append("- **History check not judged** (DCF fit check): the history check "
+                   + ("ran before the periodic anchors existed" if again else "ran without the periodic anchors")
+                   + ", so it recorded 0 years; this does not mean 0 years of audited annual statements. "
+                   + ("Run the history check again, then the DCF fit check." if again else
+                      "Run the anchor step first (the SEC anchor tool"
+                      + (f" with fiscal year-end month {month.group(1)}" if month else "")
+                      + "), then the history check, then the DCF fit check again.")
+                   + " The commands are printed by the DCF fit check.")
     try:
         with open(os.path.join(root, "_raw", "자체검사.txt"), encoding="utf-8") as f:
             sc = f.read()
@@ -1156,9 +1181,38 @@ def _ytd_acquisition_line(P: dict, root: str, unit_raw: str, unit_en: str):
             f"({basis}). {tail}")
 
 
+def _extension_acquisition_line(root: str, unit_raw: str, unit_en: str):
+    """Annual acquisition cash that the source assembly read only in a company extension tag of the saved instance
+    (`_raw/원천_조립.json` 사업결합.확장태그: year, concept, value, accession). The standard business combination tags
+    do not carry it, so the kit's acquisition checks did not see it; A2 raises a source question for the large ones.
+    None when the assembly records none."""
+    src = _read_json(os.path.join(root, "_raw", "원천_조립.json")) or {}
+    rows = (src.get("사업결합") or {}).get("확장태그") if isinstance(src.get("사업결합"), dict) else None
+    rows = [r for r in (rows or []) if isinstance(r, dict) and isinstance(r.get("값"), (int, float))
+            and not isinstance(r.get("값"), bool)]
+    if not rows:
+        return None
+    scale = UNIT_SCALE.get(unit_raw) or UNIT_SCALE.get(unit_en)
+    parts = []
+    for r in rows[:6]:
+        amt = f"{_fmt_num(r['값'] / scale, 1)} {unit_en}" if scale else f"{_fmt_num(r['값'], 0)} USD"
+        parts.append(f"FY{r.get('해')} {('%s' % (r.get('개념') or '?')).split(':')[-1]} {amt}"
+                     + (f" ({r['접수번호']})" if r.get("접수번호") and not KO_RE.search("%s" % r["접수번호"]) else ""))
+    asked = any(isinstance(q, dict) and q.get("편입후보") and "확장 태그" in ("%s" % q.get("이름") or "")
+                for q in (src.get("물음") or []))
+    return ("- **Acquisition cash in a company extension tag**: " + "; ".join(parts) + ". The standard business "
+            "combination tags do not carry this cash, so the kit's acquisition checks did not see it; the values were not "
+            "changed. " + ("A source question asks a person " if asked else "A person should ")
+            + "to split off any intangible or other asset purchases the tag also holds, find the acquired company, "
+            "acquisition date, consideration and post-acquisition revenue in the 10-K business combination note, and "
+            "record the acquisition size for that year's growth, or close the question with the reason it is not an "
+            "acquisition.")
+
+
 def _period_lines(A: dict, P: dict, root: str, unit_raw: str, unit_en: str) -> list:
     out = []
-    for line in (_fiscal_name_line(P, root, A), _week53_line(P, root, A), _ytd_acquisition_line(P, root, unit_raw, unit_en)):
+    for line in (_fiscal_name_line(P, root, A), _week53_line(P, root, A), _ytd_acquisition_line(P, root, unit_raw, unit_en),
+                 _extension_acquisition_line(root, unit_raw, unit_en)):
         if line:
             out.append(line)
     return out

@@ -120,13 +120,15 @@ cp 가정_템플릿_기본형.json 가정_MSFT.json
 Open `가정_MSFT.json` in a text editor and set:
 
 - `메타.회사명` (company name, used in the workbook file name) and `메타.종목코드` (ticker)
-- `기간.결산월`: the month the company's fiscal year ends, from the 10-K cover. **The template says 12.** Microsoft is 6, Apple 9, NVIDIA and Walmart 1. Left at 12 for a June filer, every column is labeled with the wrong fiscal year
+- `기간.결산월`: the month the company's fiscal year ends, from the 10-K cover. **The template says 12.** Microsoft is 6, Apple 9, NVIDIA and Walmart 1. Left at 12 for a June filer, every column is labeled with the wrong fiscal year. You can also set it from the command line with `--결산월` (below)
 
-Then put the two dates on the columns:
+Then put the two dates (and, for a company whose fiscal year does not end in December, the fiscal year-end month) on the columns:
 
 ```bash
-python3 -X utf8 스크립트/가정열맞춤.py 가정_MSFT.json --평가기준일 2026-12-07 --재무기준일 2026-09-30
+python3 -X utf8 스크립트/가정열맞춤.py 가정_MSFT.json --결산월 6 --평가기준일 2026-12-07 --재무기준일 2026-09-30
 ```
+
+`--결산월 6` writes `기간.결산월` as 6 and relabels the columns; leave it out for a December year end. Once the SEC filings are in `_raw/` (step 7), the tool compares `기간.결산월` with the fiscal year end the SEC records for the company. When they differ it stops without changing the file and prints `가정열맞춤: 멈춤 ... 고칠 명령: ...` (stopped; command to fix) with the exact command, `--결산월` included; run that command.
 
 `--평가기준일` is the valuation date T (today, or the date you value at). `--재무기준일` is the financial data date F: the period end of the last 10-Q or 10-K filed before T. You will see the new columns, for Microsoft `FY2024A · FY2025A · FY2026A · 1Q27A · 9M27E · FY2028E ... TV`. **You decide**: the columns must match the company's fiscal years. If they do not, fix `기간.결산월` and run the command again.
 
@@ -140,6 +142,8 @@ python3 -X utf8 스크립트/sec_fetch.py --ticker MSFT --가정 가정_MSFT.jso
 
 You will see the company's filing list (form, period, filing date, accession number), then `companyfacts 저장` (companyfacts saved, about 5 MB), the tag counts, and the two reports it chose: the 10-Q for F and the last 10-K. Everything lands in `_raw/`. Later steps read these files and do not call the SEC again.
 
+If `기간.결산월` in the assumptions file differs from the fiscal year end in the SEC submissions, `sec_fetch.py` finishes the download, prints `결산월 어긋남` (fiscal month mismatch) with the command to fix it (`스크립트/가정열맞춤.py ... --결산월 <month> ...`) and ends with exit code 1. Run that command, then go on; the download does not need to be repeated.
+
 Then build the long history the fit checks read:
 
 ```bash
@@ -147,7 +151,7 @@ python3 -X utf8 스크립트/sec_앵커.py --결산월 6
 python3 -X utf8 스크립트/이력판정.py --가정 가정_MSFT.json --시장 US
 ```
 
-`sec_앵커.py` writes `_raw/앵커_시계열.json` (ten years of revenue and operating income); `이력판정.py` lists the audited years. Without them, DCF fit check `DCF적합성.py` reports zero audited years and calls the company unfit for DCF.
+Use the company's fiscal year-end month after `--결산월` (6 for Microsoft, 12 for a December year end). `sec_앵커.py` writes `_raw/앵커_시계열.json` (ten years of revenue and operating income); `이력판정.py` lists the audited years. Run them in this order, before the chain. When the history check ran without the anchors, DCF fit check `DCF적합성.py` does not judge history (`이력: 재료 없음`, history: no material) and prints the two commands above to run first; when the anchors were made after the history check, it asks you to run `이력판정.py` again. Then run the DCF fit check or the chain again.
 
 ### 8. Assemble the reported statements (sheet 13)
 
@@ -201,7 +205,9 @@ The chain ends with three lists. Each line names the row and what is missing; th
   python3 -X utf8 스크립트/넘긴몫.py 가정_MSFT.json --사유 <key> "<what you decided, with its source>"
   ```
   Write the decision in finished form with its source; a reason that says the matter is still open is refused. For a classification, switch or numeric key add `--확인 <current value>`.
-- **Between-dates rows 131 to 135** (dividends, repurchases, issues between F and T) are not closed with `--사유`. Enter the value in the valuation-date column of `원천.<row>` and start the row's third evidence entry with `Human confirmed: <source>`, or `Confirmed none: <source>` with the value 0 when nothing happened. Name a real document and date (for example `Confirmed none: 8-K filed 2026-11-20 (Item 8.01), no repurchase announced after 2026-09-30`). Hedged, pending or test wording is refused.
+- **Between-dates rows 131 to 135** (dividends, repurchases, issues between F and T) are not closed with `--사유`. Enter the value in the valuation-date column of `원천.<row>` and start the row's third evidence entry with `Human confirmed: <source>`, or `Confirmed none: <source>` with the value 0 when nothing happened. Name a real document and date (for example `Confirmed none: 8-K filed 2026-11-20 (Item 8.01), no repurchase announced after 2026-09-30`). Hedged, pending or test wording is refused. A value or text you wrote is never erased by the chain's `사이채움` stage, even when the mark is refused; the stage lists the row as not filled with the reason and the way to close it.
+- **A dividend declaration on row 133 is an event, not "no event".** Do not close row 133 with the declaration wording (`declared`, `approved`). Enter the cash of that dividend paid in (F, T] and write the payment and the document after `Human confirmed:` (payment date, 10-Q or 8-K, accession number). If the payment date is after the valuation date, enter 0 with `Confirmed none:` and the payment date and document. The amount already declared at F is dividends payable on the F balance sheet (often inside other current liabilities) and does not go on row 133 again. When F's balance sheet has no dividends payable tag, the kit quotes the 10-Q note sentence that places it (`F 태그 없음`, no tag at F) so you can decide where it goes.
+- **Company type and acquisitions**: when no company type word scores in Item 1, the driver source leaves the type open as a question for you (`물음: 유형 낱말 점수가 모두 0`); set it from Item 1 and the segment note. When acquisition cash is filed only in a company extension tag, A2 writes it for that year and raises a source question (`회사 확장 태그의 인수 현금`); split off any intangible purchases in the tag and record the acquisition from the 10-K business combination note, or close the question with the reason it is not one.
 - **Self-check errors and warnings**: `python3 -X utf8 스크립트/자체검사.py 가정_MSFT.json`. Fix errors in the assumptions; answer warnings in `검토의견` (review comments), for example `"검토의견": {"R-08": {"의견": "<at least 15 characters in English>", "작성일": "2026-12-07"}}`.
 - **Contradiction ledger** (two sources that disagree): `python3 -X utf8 스크립트/모순장부.py 가정_MSFT.json --보기`. Close critical and high items one by one under `검토의견.R-69.건별`, keyed by the item ID `M-...`.
 - **Earnings material (check 63)**: read the latest earnings release and the full call transcript, then record them with `스크립트/IR묶음.py 전사` and `IR묶음.py 읽음` (`python3 -X utf8 스크립트/IR묶음.py 점검 --가정 가정_MSFT.json` shows what is missing). The transcript is not downloaded by any tool.

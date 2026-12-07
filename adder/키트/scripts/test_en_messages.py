@@ -34,6 +34,12 @@ def check(name, cond, detail=""):
 
 # Real screen lines (from 넘긴몫 --보기, --사유, 납품관문, 회차실행, 자체검사, dcf엔진) and their English.
 SAMPLES = [
+    ("가정열맞춤: 멈춤. 기간.결산월 12 인데 회사 회계연도 끝은 6월이다(SEC submissions fiscalYearEnd 0630). 이대로면 열 ID 가 회사 분기와 어긋난다. 파일은 고치지 않았다. 고칠 명령: python 스크립트/가정열맞춤.py 가정.json --결산월 6 --평가기준일 2026-12-05",
+     "Column alignment stopped: 기간.결산월 is 12 but the company's fiscal year ends in month 6 (SEC submissions fiscalYearEnd 0630). As is, the column IDs would not match the company's quarters. The file was not changed. Command to fix: python 스크립트/가정열맞춤.py 가정.json --결산월 6 --평가기준일 2026-12-05"),
+    ("※ 결산월 어긋남: 가정_MSFT.json 의 기간.결산월 12 인데 회사 회계연도 끝은 6월이다(SEC submissions fiscalYearEnd 0630). 열 ID 가 회사 분기와 어긋나게 선다. 고칠 명령: python 스크립트/가정열맞춤.py 가정_MSFT.json --결산월 6",
+     "※ Fiscal month mismatch: 가정_MSFT.json 기간.결산월 is 12 but the company's fiscal year ends in month 6 (SEC submissions fiscalYearEnd 0630). The column IDs would not match the company's quarters. Command to fix: python 스크립트/가정열맞춤.py 가정_MSFT.json --결산월 6"),
+    ("물음: 유형 낱말 점수가 모두 0 이라 재무 지문 후보 「설비 집약 제조」 를 확정하지 않았다. 사람이 Item 1 · segment 주석으로 유형을 정한다(보류후보 참고)",
+     "question: every company type word score is 0, so the financial fingerprint candidate 「설비 집약 제조」 was not confirmed. A person sets the type from Item 1 and the segment note (see the held candidates)"),
     ("넘긴 몫: 전체 52 · 미결 4 · 사유로 닫힘 46 · 묶음 4 · 까닭경보 9(확인 값과 까닭 글이 엇갈림)",
      "Hand-off ledger: total 52 · open 4 · closed by reason 46 · groups 4 · reason warnings 9 (confirmed value and reason text disagree)"),
     ("먼저 볼 것(묶음마다 맨 위 한 줄. 무게 = 값 영향 또는 사람 몫 바닥, 판단값 `넘긴몫정렬`):",
