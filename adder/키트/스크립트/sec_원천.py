@@ -416,6 +416,9 @@ _기본문턱 = {
     "값고르기제외양식": ("DEF ", "DEFA", "DEFM", "DEFR", "DEFC", "PRE ", "PREM", "PRER", "PREC", "S-8", "SD"),
     "열간급변배": (5,),
     "차원차입확장축꼴": ("(?i):\\w*(?:segment|business|group|division|sector|operation)s?\\w*axis$",),
+    "조건부대가부채꼴": ("(?i)contingentconsideration\\w*liabilit(?:y|ies)(?:current|noncurrent)?$",
+                  "(?i)acquisitionrelated\\w*liabilit(?:y|ies)(?:current|noncurrent)?$"),
+    "조건부대가곁축꼴": ("(?i):fairvalueby\\w*axis$",),
 }
 
 
@@ -1195,10 +1198,12 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             return float(가까[-1]["val"])
         return f
 
+    열태그 = {}     # 미국시험 15회 새 7. 잔액 행의 열마다 처음 고른 태그(열 사이 태그 섞임 급변 물음이 본다)
     for 표, 뽑기들 in ((잔액표, [잔액뽑기(d) for d in 기준일들]),
                     (흐름표, [흐름뽑기(*p) for p in 흐름기간들])):
         for 행, (합산, 후보) in sorted(표.items()):
             셋, 태그들 = [], set()
+            열t = []
             for i in range(n):
                 if 합산:
                     v, t = _고르기(us, 후보, 뽑기들[i], 통화)
@@ -1210,7 +1215,10 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                             break
                 셋.append(v)
                 태그들.update(t)
+                열t.append((tuple(sorted(t)), v))
             원천[str(행)] = 셋
+            if 표 is 잔액표:
+                열태그[str(행)] = 열t
             태그[str(행)] = sorted(태그들)
             if all(x is None for x in 셋):
                 못찾음.append(행)
@@ -2575,18 +2583,99 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                     값들 = _날값들(r, j)
                     if len(값들) > 1 and max(값들) - min(값들) > 0.01 * max(abs(v) for v in 값들):
                         엇.append("%s열 %s" % (열글[j], " · ".join("%s(%s)" % (format(int(v), ","), " · ".join(sorted(set(f))[:3])) for v, f in sorted(값들.items()))))
+                # 미국시험 15회 새 7(ABBV 34). 공시마다 값이 같아도 이웃 열이 서로 다른 태그로 찼으면(좁은 태그 AccountsPayableCurrent 3,398 뒤 넓은 태그
+                #   AccountsPayableAndAccruedLiabilitiesCurrent 34,429) 같은 줄을 견준 것이 아니다. 처음 고른 두 값도 같은 배수 넘게 뛸 때만 본다(뒤 보정 · 리스 뺌 뒤에도)
+                열t = 열태그.get(str(r)) or []
+                if (len(열t) == n and all(열t[j][0] and 열t[j][1] and 열t[j][1] > 0 for j in (i, i + 1)) and 열t[i][0] != 열t[i + 1][0]
+                        and max(열t[i][1], 열t[i + 1][1]) / min(열t[i][1], 열t[i + 1][1]) >= _급배):
+                    엇.append("열 사이 태그가 섞였습니다: %s열 %s · %s열 %s" % (열글[i], " + ".join(열t[i][0]), 열글[i + 1], " + ".join(열t[i + 1][0])))
                 if not 엇:
                     continue
                 _급변들.append("%d %s %s열 %s 에서 %s열 %s(%.1f배)" % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","),
                                                                max(a, b) / min(a, b)))
-                _물음더하기(r, b,
-                          "%d %s 이 %s열 %s 에서 %s열 %s 로 %.1f배 뜁니다. 같은 날 사실이 공시마다 값이 다릅니다(%s). 늦게 접수된 값이 섰습니다(뒤 10-Q 비교 열이 "
-                          "10-K 와 다른 줄을 같은 태그로 적은 꼴일 수 있습니다). 열마다 그 날 10-K · 10-Q 재무상태표 표면 줄로 값을 확인해 적고 근거에 출처를 적거나, "
-                          "지금 값이 맞으면 그 까닭을 사유로 적습니다(값은 고치지 않았습니다, 판단값 sec_원천문턱.json 열간급변배)"
-                          % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","), max(a, b) / min(a, b), " / ".join(엇)))
+                # 미국시험 15회 새 8(GM 19). 행 번호 물음은 A2 옮김(값 + 근거)으로 「값과 근거가 섰다」 며 저절로 닫혀 틀린 33,686 이 남았다.
+                #   급변 물음은 번호 없는 물음으로 세워 사유(값을 확인한 출처 · 고친 값 또는 지금 값이 맞는 까닭)로만 닫게 한다
+                기타물음.append({"번호": None, "종류": "원천", "이름": "열간 급변 %d %s" % (r, 행이름.get(r, "")), "금액": b, "기본": None, "급변행": r, "물음":
+                          "%d %s 이 %s열 %s 에서 %s열 %s 로 %.1f배 뜁니다. 같은 날 사실이 공시마다 값이 다르거나 열 사이 태그가 섞였습니다(%s). 늦게 접수된 값이 섰거나"
+                          "(뒤 10-Q 비교 열이 10-K 와 다른 줄을 같은 태그로 적은 꼴) 열마다 넓이가 다른 태그를 고른 꼴일 수 있습니다. "
+                          "열마다 그 날 10-K · 10-Q 재무상태표 표면 줄로 값을 확인해 적고 근거에 출처를 적거나, "
+                          "지금 값이 맞으면 그 까닭을 사유로 적습니다. 행 값과 근거를 옮기는 것만으로는 닫히지 않습니다(값은 고치지 않았습니다, 판단값 sec_원천문턱.json 열간급변배)"
+                          % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","), max(a, b) / min(a, b), " / ".join(엇))})
                 break
+    # 조건부 대가 · 인수 관련 부채(2026-12-07 미국시험 15회 새 7, ABBV): 재무상태표에 따로 줄이 없는 회사는 그 금액을 매입채무 · 미지급(34) · 기타
+    #   비유동부채(53) 안에 둔다. 운전자본 · 명시적 제외로 두면 브리지에서 빠진다(ABBV 27,312, 53 명시적 제외 +7.9%). companyfacts(차원 없는 잔액)와
+    #   받아 둔 인스턴스(공정가치 측정 축 사실, 문턱 조건부대가곁축꼴)에서 이름 꼴(문턱 조건부대가부채꼴)의 잔액을 찾아, 자산총계의 미배분항목물음몫
+    #   이상이면 소비처 · 값 물음을 세운다. 행 · 분류(운전자본 · 부채성 · 이자부부채)는 정하지 않는다
+    _조건꼴 = [re.compile(t) for t in _문턱("조건부대가부채꼴") if isinstance(t, str) and t]
+    _조건곁 = [re.compile(t) for t in _문턱("조건부대가곁축꼴") if isinstance(t, str) and t]
+
+    def _조건잔액(i):
+        """그 열 날의 조건부 대가 부채 [(태그, 값, 출처)]. companyfacts 를 먼저, 없으면 인스턴스(차원이 공정가치 측정 축뿐인 사실, 늦은 파일 먼저)."""
+        낸 = []
+        for t in sorted(us):
+            if not any(c.search(t) for c in _조건꼴):
+                continue
+            arr = [x for x in (((us.get(t) or {}).get("units") or {}).get(통화) or [])
+                   if "start" not in x and x.get("end") and abs(_일수(x["end"], 기준일들[i])) <= 근접 and not _재무양식밖(x)]
+            x = _가까운(arr, 기준일들[i])
+            if x is not None and x.get("val"):
+                낸.append((t, float(x["val"]), "companyfacts %s %s" % (x.get("form") or "?", x.get("end"))))
+        if 낸:
+            return 낸
+        for 이름, 파 in reversed(_차원파일들(_차폴더)):
+            본 = {}
+            for x in 파["사실"]:
+                짧 = (x.get("개념") or "").partition(":")[2]
+                if not any(c.search(짧) for c in _조건꼴):
+                    continue
+                c = 파["맥락"].get(x["맥락"]) or {}
+                if c.get("시작") or c.get("형식차원") or not c.get("끝") or abs(_일수(c["끝"], 기준일들[i])) > 근접:
+                    continue
+                if any(not any(g.search(a) for g in _조건곁) for a in (c.get("차원") or {})):
+                    continue
+                try:
+                    v = float(x["값"])
+                except (TypeError, ValueError):
+                    continue
+                if v:
+                    본[짧] = max(본.get(짧, 0.0), v)          # 공정가치 표의 합계 줄(수준별 줄보다 크거나 같다)
+            if 본:
+                return [(t, v, "인스턴스 %s 공정가치 표" % 이름) for t, v in sorted(본.items())]
+        return 낸
+    if us and n and _조건꼴 and _급자총 and _급자총 > 0:
+        for i in range(n - 1, -1, -1):
+            줄 = _조건잔액(i)
+            if not 줄:
+                continue
+            총 = [z for z in 줄 if not re.search(r"(?i)(?:current)$", z[0])]
+            합 = max(z[1] for z in 총) if 총 else sum(z[1] for z in 줄)
+            if 합 < _급자총 * _미배분항목물음몫:
+                break
+            if i < n - 1:
+                # 기준일 열에는 없고 앞 열에만 있다(그 사이 지급 · 정산했거나 기준일 공시가 태그하지 않음). 물음은 세우지 않고 주의만 적는다
+                주의.append("**조건부 대가 · 인수 관련 부채 %s 이 %s열(%s)에 있었고 기준일 열에서는 찾지 못했습니다**(%s). 기준일 공시의 공정가치 주석에 남아 있으면 "
+                           "그 금액이 든 부채 행과 소비처를 확인합니다(값은 옮기지 않았습니다)"
+                           % (format(int(합), ","), 열글[i], 기준일들[i], " · ".join("%s %s" % (t, format(int(v), ",")) for t, v, _f in 줄)))
+                break
+            _행태 = {t: r for r, ts in 태그.items() for t in (ts or [])}
+            든 = ["%s 는 행 %s" % (t, _행태[t]) for t, _v, _f in 줄 if t in _행태]
+            부행 = [r for r in list(range(34, 44)) + list(range(45, 54)) if _값(r, i) and _값(r, i) >= min(z[1] for z in 줄) * 0.999]
+            글 = ("%s열(%s) 조건부 대가 · 인수 관련 부채 %s 이 있습니다(%s). %s. 소비처 · 값 물음입니다. 원문 재무상태표 · 공정가치 주석에서 이 금액이 든 줄을 찾아 "
+                 "13번 행과 소비처(운전자본 · 부채성 · 이자부부채)를 정하고 값 · 근거를 적습니다. 다른 부채 행에 둔 채 운전자본 · 명시적 제외로 두면 브리지에서 "
+                 "빠집니다. 넣지 않으면 그 까닭을 금액과 함께 사유로 적습니다(분류는 사람 몫, 값은 옮기지 않았습니다)"
+                 % (열글[i], 기준일들[i], format(int(합), ","), " · ".join("%s %s, %s" % (t, format(int(v), ","), f) for t, v, f in 줄),
+                    ("A2 가 %s 에 두었습니다" % " · ".join(든)) if 든 else
+                    ("재무상태표 표면 줄이 아니라 다른 부채 행 안에 들었을 수 있습니다(그 열 값이 이 금액 이상인 부채 행 %s)"
+                     % (" · ".join("%d %s" % (r, format(int(_값(r, i)), ",")) for r in 부행) or "없음"))))
+            기타물음.append({"번호": None, "종류": "원천", "이름": "조건부 대가 부채 %s" % " · ".join(t for t, _v, _f in 줄), "금액": 합, "기본": None,
+                          "원문값": {"값": sorted({합} | {v for _t, v, _f in 줄}), "허용": _원천물음금액허용,
+                                  "출처": ["%s %s" % (t, format(int(v), ",")) for t, v, _f in 줄]},
+                          "물음": 글})
+            주의.append("**조건부 대가 · 인수 관련 부채 %s 이 있습니다**(%s열). 따로 둔 행이 없으면 다른 부채 행 안에 들어 브리지에서 빠질 수 있습니다. "
+                       "소비처 · 값 물음으로 올렸습니다(값은 옮기지 않았습니다)" % (format(int(합), ","), 열글[i]))
+            break
     if _급변들:
-        주의.append("**재무상태표 행 값이 이웃 열에서 크게 뛰고 같은 날 사실이 공시마다 다릅니다**(%s). 원천 물음으로 올렸습니다(값은 고치지 않았습니다)"
+        주의.append("**재무상태표 행 값이 이웃 열에서 크게 뛰고 같은 날 사실이 공시마다 다르거나 열 사이 태그가 섞였습니다**(%s). 원천 물음으로 올렸습니다(값은 고치지 않았습니다)"
                    % " / ".join(_급변들))
     # 소계 미배분 물음(2026-12-06 미국시험 12회 새 2, CAT): 기준일 열 소계 차가 커도 같은 금액 태그가 없으면 주의 한 줄로만 남았다(금융채권 25,453 · 연금 3,610).
     #   기준일 열 소계 차가 자산총계의 미배분물음몫 이상이면, 어느 행에도 쓰이지 않은 잔액 태그 가운데 자산총계의 미배분항목물음몫 이상이고 차보다
