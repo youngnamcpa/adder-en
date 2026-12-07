@@ -24,6 +24,7 @@ QUOTES = {
     "「사람 확인: 」": "「Human confirmed: 」",
     "「없음 확인: 」": "「Confirmed none: 」",
     "「F 태그 없음」": "「no tag at F」",
+    "「F 잔액 없음」": "「no balance at F」",
     "「미완」": "「unfinished」",
     "「마감」": "「closed」",
     "「추정」": "「estimate」",
@@ -180,6 +181,38 @@ def _check_head(m):
     return "%s %s%s" % (sym, title, rest)
 
 
+_HIST_KIND = {"정기": "annual", "신고서": "reg. stmt", "분할회사 주석": "spin-off"}
+
+
+def _hist_row(m):
+    kind = _HIST_KIND[m.group(2)]
+    pad = " " * max(1, len(m.group(2)) + len(m.group(3)) - len(kind))
+    return "%s%s%s%s months  revenue %s · operating income %s · " % (m.group(1), kind, pad, m.group(4), m.group(5), m.group(6))
+
+
+# Protected spans shown in English when the whole span matches (item name before an XBRL tag).
+ANCHOR_ITEM = {"매출": "revenue", "매출원가": "COGS", "판관비": "SG&A", "총영업비용": "total opex", "영업이익": "operating income"}
+SPANS = [
+    (r"(%s)/([A-Za-z]\w*)" % "|".join(sorted(ANCHOR_ITEM, key=len, reverse=True)),
+     lambda m: "%s/%s" % (ANCHOR_ITEM[m.group(1)], m.group(2))),
+]
+
+
+BETWEEN_LINE = {"주식 발행 · 전환 · 행사 · 자기주식 처분 유입 현금": "cash from share issues, conversions, exercises and treasury share sales",
+                "자기주식 취득 현금": "cash for share repurchases", "배당 지급 현금": "dividends paid",
+                "주식수 증가(발행 · 전환 · 행사 · 자기주식 처분)": "shares added (issues, conversions, exercises, treasury share sales)",
+                "주식수 감소(자기주식 취득)": "shares removed (repurchases)"}
+SCEN = {"비관": "Bear", "기준": "Base", "낙관": "Bull"}
+FORMULA = {"매출액비율": "ratio to revenue", "물가연동": "inflation-linked", "설비계수": "capacity factor",
+           "물량단위원가": "unit cost per volume", "지표계수": "indicator factor", "증가율": "growth rate"}
+WC_ITEM = {"기타수취채권": "other receivables", "기타유동자산": "other current assets", "기타지급채무": "other payables",
+           "미지급금": "accounts payable, other", "충당부채": "provisions", "기타유동부채(계약부채 포함)": "other current liabilities (incl. contract liabilities)"}
+
+
+def _wc_items(s):
+    return re.sub(r"(\d+) (%s) " % _d(WC_ITEM), lambda m: "%s %s " % (m.group(1), WC_ITEM[m.group(2)]), s)
+
+
 _CHECK_SYMS = _d(CHECK)
 
 RULES = [
@@ -286,7 +319,7 @@ RULES = [
     (r"환경변수 (\S+) 이 없습니다\. 값은 화면에 적지 마십시오\.", r"Environment variable \1 is not set. Do not print its value on screen."),
     (r"자체 검사 요약 \u2014 오류 (\d+)건 · 경보 (\d+)건 · 목록 (\d+)건 \(오류·경보가 rc에 반영됩니다\)",
      r"Self-check summary: errors \1 · warnings \2 · list \3 (errors and warnings set the exit code)"),
-    (r"종료 코드 (\d) \(0 통과 / 1 발견 / 2 입력오류\)", r"exit code \1 (0 pass / 1 found / 2 input error)"),
+    (r"종료 코드 (\d) \(0 통과 (" + M + r") 1 발견 (" + M + r") 2 입력오류\)", r"exit code \1 (0 pass \2 1 found \3 2 input error)"),
     (r"영문판 키트라 본판 워크북이 마감에서 영문으로 바뀐다\. 따로 짓는 영어판" + MG + r"은 없다",
      r"English edition kit: the main workbook is turned into English at close. There is no separate English build \1"),
     (r"영문판 키트라 본판 워크북이 마감에서 영문으로 바뀐다\. 따로 짓는 영어판\(" + MG + r"\)은 없다",
@@ -309,7 +342,7 @@ RULES = [
     (r"성격확정은 비웠습니다 \u2014 사람이 멈춤 통지의 성격 확인 목록을 보고 적습니다\. 자체검사 ㊶ 이 그 전까지 경보합니다",
      "Behavior confirmation left blank: a person writes it after reading the behavior list in the stop notice. Self-check ㊶ warns until then"),
     (r"본선이 채울 것: 구분\[\]\.판정 · 방법 · 매출구분 \u2014 그 뒤 " + MG + r" 를 " + MG + r"으로\(자체검사 ⑮ 가 방법과 구조를 대 본다\)",
-     r"For the main session to fill: 구분[].판정, 방법, 매출구분; then set \1 to \2 (self-check ⑮ compares the method with the structure)"),
+     r"For the main session to fill: `구분[].판정`, `방법`, `매출구분`; then set \1 to \2 (self-check ⑮ compares the method with the structure)"),
     (r"해당 없음 능력매출상한 \u2014 숫자 대조 (\w+) \u2014 문턱 넘음 없음\(잰 비율 (\d+)\) \u2014 능력이 매출 상한이 아니다",
      r"n/a capacity revenue ceiling: number check \1, no threshold crossed (\2 ratios measured); capacity is not a revenue ceiling"),
     (r"en 글: (\d+)칸 옮김 · 틀 꼴이 없는 문장 (\d+)\(그 칸은 한국어로 남는다\. " + MG + r" " + MG + r" 에 꼴을 더한다\. 목록은 JSON " + MG + r"\)",
@@ -319,6 +352,104 @@ RULES = [
     (r"(\S+) 8-K 제출 (\S+) · 첨부 (\d+) · ", lambda m: "%s 8-K filed %s · exhibits %s · " % ({"직전": "previous", "이번": "current"}.get(m.group(1), m.group(1)), m.group(2), m.group(3))),
     (r"\(보도자료 (\d+)자\)", r"(press release \1 characters)"),
     (r"다음: python ", "next: python "),
+
+    # ── long history (sec_앵커, 이력판정) and the gate ② material they share with DCF적합성
+    (r"^(FY\d{4})  매출 ", r"\1  revenue "),
+    (r"(?<=\d|-)(\s+)매출원가 (?=\s*[\d-])", r"\1COGS "),
+    (r"(?<=\d|-)(\s+)총영업비용 (?=\s*[\d-])", r"\1total opex "),
+    (r"(?<=\d|-)(\s+)영업이익 (?=\s*[\d-])", r"\1operating income "),
+    (r"  \u2190 계산\(매출\u2212총비용\)", "  (calculated: revenue less total costs)"),
+    (r"  \u2190 계산\(매출\u2212원가\u2212판관(\d+)계열\)", r"  (calculated: revenue less COGS less \1 SG&A series)"),
+    (r"  \[기준단절\]", "  [basis break]"),
+    (r"^부호 전환 (\d+) 회: (.*?) \| 멈춤: ", r"sign changes: \1 \2 | stopped: "),
+    (r"(?<=stopped: )전환 2회 도달", "two sign changes reached"),
+    (r"(?<=stopped: )상한", "year limit reached"),
+    (r"(?<=stopped: )자료 소진 \(후보 태그를 다 훑었다\)", "data exhausted (all candidate tags scanned)"),
+    (r"\*\*연간 보고서가 없다\*\* \u2014 companyfacts 에 (.+?) 만 있고 10-K·20-F 가 하나도 없다\. 태그 문제가 아니다\. "
+     r"이 CIK 가 연간 보고를 안 내는 것이니\(지주회사 재편·상장 직후·법인 변경\) \*\*보고 법인을 다시 찾으십시오\*\*",
+     r"**no annual report**: companyfacts holds only \1 and no 10-K or 20-F. This is not a tag problem: this CIK files no "
+     r"annual report (holding company reorganization, just listed, or a changed entity). **Find the reporting entity again**"),
+    (r"\*\*연간 duration 을 못 잡았다\*\* \u2014 (.+?) 는 있는데 결산월 (\d+)월 말에 끝나는 330~400일 구간이 없다\. "
+     r"결산월 감지가 틀렸을 수 있으니 " + MG + r" 로 지정해 보십시오",
+     r"**no annual duration found**: \1 exists, but no 330 to 400 day period ends at the end of month \2. The fiscal "
+     r"year end month may be detected wrongly; set it with \3"),
+    (r" \u2014 \*\*기준 단절로 옛 사슬을 끊었다\*\*\((.*?)\)\. 이었다면 (\d+)해 · 부호 전환 (\d+)회 \u2014 " + MG +
+     r" 으로 표식을 달고 이을 수 있다\(기준이 바뀐 해를 섞는 판단은 사람이 한다\)",
+     r"; **the old chain was cut at a basis break** (\1). Joined, it would be \2 years with \3 sign changes; \4 joins it "
+     r"with a mark (a person decides whether to mix years reported under a changed standard)"),
+    (r" \u2014 끊긴 옛 사슬을 " + MG + r" 표식을 달고 이었다\((\d+)건\)", r"; the cut old chain was joined with the \1 mark (\2)"),
+    (r" \u2014 ★6개 사업연도에 못 미친다", "; ★ fewer than six fiscal years"),
+    (r"^관문 ② 재료: ", "Gate ② material: "),
+    (r"전부 흑자\(전환 0회\) \u2014 관문 ② 에 안 걸린다\. ?", "all years profitable (0 sign changes), so gate ② does not apply. "),
+    (r"사이클 진폭은 이익률 재료가 없어 못 쟀다", "Cycle amplitude not measured: no margin data"),
+    (r"영업이익률 ([\d.\-]+)%~([\d.\-]+)%\(최고 ÷ 최저 ([\d.]+)배 < (\d+)배\) \u2014 평상시 구간이 넓다",
+     r"Operating margin \1% to \2% (high ÷ low \3 times < \4 times): a normal range"),
+    (r"\*\*다만 흑자 속 사이클이다\*\* \u2014 영업이익률 ([\d.\-]+)%~([\d.\-]+)%\(최고 ÷ 최저 ([\d.]+)배 ≥ (\d+)배, 오르내림\)\. "
+     r"관측 창이 한 국면에만 걸쳤는지 보고\(정상 이익률 · 상하한 · 국면 범위가 정점이나 바닥에 묶이지 않게\), ",
+     r"**But this is a cycle within profits**: operating margin \1% to \2% (high ÷ low \3 times ≥ \4 times, up and down). "
+     r"Check whether the observation window covers only one phase (so that the normal margin, the bounds and the phase "
+     r"range are not tied to a peak or a trough); "),
+    (r"\*\*다만 이익률이 한 방향\((상승|하락)\)으로 크게 옮겨 갔다\*\* \u2014 영업이익률 ([\d.\-]+)%~([\d.\-]+)%\(최고 ÷ 최저 ([\d.]+)배 ≥ (\d+)배\)\. "
+     r"규모의 경제 · 구조 변화로 옮겨 간 것이면 옛 구간을 평상시에 섞지 말고 최근 구간이 앞으로의 평상시에 가까운지 본다\. 사이클의 한쪽 국면이면 ",
+     lambda m: ("**But the margin moved far in one direction (%s)**: operating margin %s%% to %s%% (high ÷ low %s times ≥ %s times). "
+                "If scale economies or a structural change moved it, do not mix the old range into the normal range; check "
+                "whether the recent range is close to the normal range ahead. If it is one phase of a cycle, "
+                % ({"상승": "up", "하락": "down"}[m.group(1)], m.group(2), m.group(3), m.group(4), m.group(5)))),
+    (r"영업이익률 ([\d.\-]+)%~([\d.\-]+)%\(최저 이익률 0 \u2014 최고 ÷ 최저 배수를 잴 수 없다\)\. 손익분기 언저리의 해가 있으니 "
+     r"관측 창이 한 국면에만 걸쳤는지 사람이 보고, ",
+     r"Operating margin \1% to \2% (lowest margin 0, so the high ÷ low ratio cannot be measured). Some years are near "
+     r"break-even, so a person checks whether the observation window covers only one phase; "),
+    (r"모자라면 " + MG + r" 를 늘리거나 기준 단절로 끊은 옛 사슬\(" + MG + r"\)을 본다",
+     r"if it falls short, raise \1 or look at the old chain cut at the basis break (\2)"),
+    (r"전부 적자\(전환 0회\) \u2014 최근이 단조 개선이면 T4\(전환 미완\)의 예고, 아니면 관문 ② 에 걸린다\(자체검사 ⓪ 이 이익률로 가른다\)",
+     "all years loss-making (0 sign changes): if recent years improve steadily this foreshadows T4 (turnaround not "
+     "complete), otherwise gate ② applies (self-check ⓪ decides by margin)"),
+    (r"부호 전환 (\d+)회 \u2014 한 번 꺾여 돌아오지 않은 것인지, 진폭이 사이클인지 한 번의 사건인지 관문 ② 를 판정하십시오",
+     r"\1 sign changes: judge gate ② (a single break that did not come back, or an amplitude that is a cycle or a one-off event)"),
+    (r" ?\(참고: 기준 단절로 끊은 옛 사슬을 이었다면 (\d+)해 · 부호 전환 (\d+)회 \u2014 기준 개정 차이면 그 해들도 관문 ② 의 관측으로 볼지 사람이 정한다\)",
+     r" (note: joined with the old chain cut at the basis break, \1 years and \2 sign changes; if the difference is a "
+     r"change in the standard, a person decides whether those years count as gate ② observations)"),
+    (r"(?<=Gate ② material: )재료 없음$", "no material"),
+    (r"^  ※ 옛 사슬을 끊었다 \u2014 " + MG + r" \(최신 (\S+) 와 (\S+) 에서 ([\d.]+)% 차\) · 끊긴 해 (\S+)$",
+     lambda m: "  ※ old chain cut: %s (differs from the latest %s by %s%% in %s) · years cut %s"
+     % (m.group(1), m.group(2), m.group(4), m.group(3), "none" if m.group(5) == "없음" else m.group(5).replace("~", " to "))),
+    (r"^  ⚠ 판관비 칸이 잔여\(총영업비용\)와 벌어진 해 (\d+) 개 \u2014 태그가 판관비의 일부만 잡은 것입니다\.$",
+     r"  ⚠ The SG&A cell differs from the residual (total opex) in \1 years: the tag caught only part of SG&A."),
+    (r"^(\s+)(FY\d{4})  매출 대비 ([+\-][\d.]+)%p$", r"\1\2  \3%p of revenue"),
+    (r"^(\s+)\*\*판관비 칸을 그대로 읽지 마십시오\. 총영업비용\(잔여\)이 정본입니다\.\*\*$",
+     r"\1**Do not read the SG&A cell as is. Total opex (the residual) is the reference.**"),
+    (r"^" + MG + r" 이 없습니다\. " + MG + r" 를 먼저 돌리십시오\.$", r"\1 not found. Run \2 first."),
+    (r"^이력판정 (?:저장|saved): ", "History check saved: "),
+    (r"^  시장 (\S+) · 해 수 (\d+) · 경로 (평소|젊은 회사|범위 밖)$",
+     lambda m: "  market %s · years %s · path: %s" % (m.group(1), m.group(2),
+                                                     {"평소": "normal", "젊은 회사": "young company", "범위 밖": "out of scope"}[m.group(3)])),
+    (r"(?<=\d{4}) 정기(?=\(| ·|\)| )", " annual"),
+    (r"(?<=\d{4}) 신고서(?=\(| ·|\)| )", " registration statement"),
+    (r"(?<=\d{4}) 분할회사 주석(?=\(| ·|\)| )", " spin-off note"),
+    (r"(?<=annual|tement|e note)\((\d+)개월\)", r" (\1 months)"),
+    (r"^  감사받은 연간 (\d+)해\((.*)\) \u2014 (\d+)해 이상이라 평소 경로$",
+     r"  audited annual years: \1 (\2); \3 or more, so the normal path"),
+    (r"^  감사받은 연간 (\d+)해\((.*)\) \u2014 (\d+)해 미만이라 젊은 회사 경로\(시장 규모 · 단위경제성 쪽\)$",
+     r"  audited annual years: \1 (\2); under \3, so the young-company path (market size and unit economics)"),
+    (r"^  감사받은 연간 재무가 없다\(정기 앵커 · 신고서재무 모두\) \u2014 범위 밖$",
+     "  no audited annual financials (neither annual anchors nor registration statement financials): out of scope"),
+    (r"^  감사받은 연간 (\d+)해 가운데 최근 구조 블록\((\d+)년부터\) 안의 해는 (\d+)해 \u2014 경계 앞 (\d+)해는 보고실체가 달라 해 수에서 뺐다$",
+     r"  of \1 audited annual years, \3 fall in the latest structure block (from \2); the \4 years before the boundary "
+     r"have a different reporting entity and are not counted"),
+    (r"^(    \d{4} \S+\s+)(정기|신고서|분할회사 주석)(\s+)(\d+)개월 매출 (\S+) · 영업이익 (\S+) · ", _hist_row),
+    (r"^  참고 이력 (\d+) · 제외 (\d+) · 겹침 (\d+)\(다름 (\d+)\)$",
+     r"  reference history \1 · excluded \2 · overlaps \3 (different \4)"),
+    (r"^  관문 ② \u2014 부호 (\[[^\]]*\]) · 전환 (\d+)회 · ", r"  gate ②: signs \1 · sign changes \2 · "),
+    (r"^  앵커 보탬 \u2014 (.*?) · 보탠 해 (.*?) · (바뀜|같음\(쓰지 않음\)) · 사업연도수 (\S+) · 부호전환 (\S+) · 보존 (.*)$",
+     lambda m: "  anchors added: %s · years added %s · %s · fiscal years %s · sign changes %s · kept %s" % (
+         m.group(1), m.group(2), "changed" if m.group(3) == "바뀜" else "same (not written)", m.group(4), m.group(5), m.group(6))),
+    (r"^  주의: 지은 때 가정 지문을 적지 못했다\(닫힘검사는 이 산출을 기억 · 시각으로 본다\)$",
+     "  caution: the assumptions fingerprint at build time was not written (the close check reads this output by memory and time)"),
+    (r"^원천 폴더가 없습니다: ", "Source folder not found: "),
+    (r"^입력 오류 \u2014 ", "Input error: "),
+    (r"^  경계 (\d+) (원천 바뀜|소급|분할|합병|인수|결합) \u2014 ", lambda m: "  boundary %s %s: " % (
+        m.group(1), {"원천 바뀜": "source change", "소급": "restated", "분할": "spin-off", "합병": "merger",
+                     "인수": "acquisition", "결합": "combination"}[m.group(2)])),
 
     # ── self-check headers and summary
     (r"^── 가정 JSON 자체 검사 \(워크북 없이 JSON만으로\) ──$", "── Assumptions JSON self-check (JSON only, no workbook) ──"),
@@ -610,6 +741,227 @@ RULES = [
     (r"사이 자본거래 파일이 지금 날짜 둘\(재무기준일 · 평가기준일\)의 판이고 미국 판은 지금 키트 판\(F앞값 · 사이문서\)",
      "the between-dates file matches the current two dates (financial data date, valuation date) and, for the US, the current kit version (F앞값, 사이문서)"),
 
+    # ── engine (dcf엔진) assumption errors a new user meets first, and chain rows
+    (r"(?:^|(?<=error: )|(?<=오류 \u2014 ))(\s*- )?" + MG + MG + r"\.실적 = 공시 인데 " + MG + r"\(원가 줄 (\d+) 의 실적\)이 비었습니다\. 실적 열이 0 으로 읽힙니다\. "
+     r"공시 실적을 " + MG + r" 에 붓거나, 공시가 없으면 실적 = 잔여 로 바꿉니다",
+     lambda m: "%s`%s%s.실적 = 공시` (filed), but %s (actuals of cost line %s) is empty. The actual columns read as 0. Copy the "
+     "filed actuals to %s, or, with no filing, set `실적 = 잔여` (residual)" % (m.group(1) or "", m.group(2), m.group(3), m.group(4), m.group(5), m.group(6))),
+    (r"(?:^|(?<=error: )|(?<=오류 \u2014 ))(\s*- )?" + MG + r"\(원가 줄 (\d+) 의 기준 금액\)이 비었습니다 \u2014 산식 (\S+) 이 읽습니다",
+     lambda m: "%s%s (base amount of cost line %s) is empty; formula %s reads it" % (
+         m.group(1) or "", m.group(2), m.group(3), {"물가연동": "`물가연동` (inflation-linked)", "설비계수": "`설비계수` (capacity factor)",
+                                                    "물량단위원가": "`물량단위원가` (unit cost per volume)"}.get(m.group(4), "`%s`" % m.group(4)))),
+    (r"(?:^|(?<=error: )|(?<=오류 \u2014 ))(\s*- )?" + MG + r" = 부도스프레드차감 인데 " + MG + r" 이 없습니다",
+     r"\1\2 = `부도스프레드차감` (default spread deducted), but \3 is missing"),
+    (r"(?:^|(?<=error: )|(?<=오류 \u2014 ))(\s*- )?" + MG + r" = (\S+) 인데 " + MG + r" 이 없습니다$", r"\1\2 = `\3`, but \4 is missing"),
+    (r"^(\s*- )?인건비 배분율\(" + MG + r" · (\d+) · (\d+)\)의 합이 100% 가 아닙니다 \u2014 ",
+     r"\1labor cost allocation rates (\2, \3, \4) do not add up to 100%: "),
+    (r"(?:^|(?<=error: )|(?<=오류 \u2014 ))(\s*- )?" + MG + r" = 인원 \u2014 " + MG + r" \(1인당 평균급여 기준 수준\)이 없습니다",
+     r"\1\2 = `인원` (headcount), but \3 (base level of average pay per person) is missing"),
+    (r"^엔진을 돌리지 못했다 \u2014 가정 JSON 오류 (\d+)건$", r"The engine could not run: \1 errors in the assumptions JSON"),
+    (r"^(\s*)(%s)(\s+)(해당없음|건너뜀) \u2014 " % _d(STAGE),
+     lambda m: "%s`%s` (%s)%s%s: " % (m.group(1), m.group(2), STAGE[m.group(2)], m.group(3), {"해당없음": "n/a", "건너뜀": "skipped"}[m.group(4)])),
+    (r"같은 입력\((\w+) · ([\dT:\-]+)\)", r"same inputs (\1 · \2)"),
+    (r" · 둘째 돌기$", " · second pass"),
+    (r"대조한 워크북: ", "workbook cross-checked: "),
+    (r" · 파일 해시 ", " · file hash "),
+    (r"English export: 재계산본, ", "English export: recalculated copy, "),
+    (r"\(수식 칸 (\d+) · 값이 빈 칸 (\d+) · 오류 칸 (\d+)\)", r"(formula cells \1 · cells without a value \2 · error cells \3)"),
+    (r"지난 덤프 (\d+) 파일을 " + MG + r" 로 옮김", r"moved the last dump (\1 files) to \2"),
+    (r"판정: 미통과\. 이 관문은 막기만 한다\. 값은 고치지 않는다", "verdict: not passed. This gate only blocks; it changes no value"),
+    (r"판정: 통과\. 이 관문은 막기만 한다\. 값은 고치지 않는다", "verdict: passed. This gate only blocks; it changes no value"),
+    (r"(?<=rc=\d)(\s+[\d.]+s\s+)미결 (\d+) · 먼저 볼 것 (\d+)번 ", r"\1open \2 · first to review: no. \3 "),
+    (r"※ 콜 전사는 도구가 받지 않는다 \u2014 본선이 브라우저로 이번 · 직전 분기 전사 전문을 열어 글로 저장하고 " + MG +
+     r" 로 넣는다\(요약 · 기사 · 검색 요약은 전문이 아니다\)\. 콜이 없으면 " + MG,
+     r"※ No tool downloads the call transcript: the main session opens the full transcripts of this and the previous quarter "
+     r"in a browser, saves them as text and adds them with \1 (summaries, articles and search snippets are not the full text). "
+     r"Without a call, \2"),
+    (r"확인 불가 프로젝트 \u2014 공시 투자계획 표 · 투자 결정 · 발화가 없다 \u2014 F 갈래 CP1 손\(증권신고서 · IR\) · CP2",
+     "unverifiable projects: no disclosed investment plan table, investment decision or management statement; "
+     "branch F CP1 by hand (registration statement, IR) · CP2"),
+
+    # ── self-check ㉑ working capital and ㉔ cost stack prose
+    (r"^  \*\*(비관|기준|낙관) \u2014 실적과 추정치의 경계에서 순운전자본이 (.+?) 변동합니다\*\* \(실적 (.+?) \u2192 추정 (.+?),",
+     lambda m: "  **%s: net working capital moves %s at the boundary between actuals and forecast** (actual %s to forecast %s,"
+     % (SCEN[m.group(1)], m.group(2), m.group(3), m.group(4))),
+    (r"^    첫 추정 열 연환산 매출의 ([\d.\-]+)%(?:, 열 길이 ([\d.]+)년이라 문턱 ([\d.]+)%\. 기준일이 반기 · 분기 말이면 그 잔액과 연말 잔액의 계절 차가 이 낙차에 들었는지 본다)?\)\. ",
+     lambda m: "    %s%% of the annualized revenue of the first forecast column%s). " % (m.group(1), "" if not m.group(2) else (
+         ", column length %s years, so the threshold is %s%%. If F is a half-year or quarter end, check whether the seasonal "
+         "gap between that balance and the year-end balance is in this step" % (m.group(2), m.group(3))))),
+    (r"^    기타 순운전자본\(9번 13\) (.+?) 에서 (.+?) 로 (.+?)\(연환산 매출의 ([\d.\-]+)%\)가 따로 문턱을 넘습니다$",
+     r"    Other net working capital (sheet 9 row 13) goes from \1 to \2, a change of \3 (\4% of annualized revenue), and crosses the threshold on its own"),
+    (r"^  \*\*회전일수가 빈 항목 (\d+)개\*\* \u2014 실적에는 잔액이 있는데 예측에서 0 이 됩니다$",
+     r"  **\1 items with blank turnover days**: the actuals have a balance but the forecast becomes 0"),
+    (r"^      · (재고자산|매입채무|매출채권|기타 운전자본\(미지급·계약부채 등\)) \u2014 실적 (.+?) 인데 (\d+)행이 비어 예측에서 0 이 됩니다$",
+     lambda m: "      · %s: actual %s, but row %s is blank, so the forecast is 0" % (
+         {"재고자산": "inventories", "매입채무": "trade payables", "매출채권": "trade receivables",
+          "기타 운전자본(미지급·계약부채 등)": "other working capital (accrued, contract liabilities and so on)"}[m.group(1)], m.group(2), m.group(3))),
+    (r"^  (비관|기준|낙관) 경계 낙차 (.+?) \(첫 추정 열 연환산 매출의 ([\d.\-]+)%\. 문턱 ([\d.]+)%(?: = 판단값 경계낙차몫 x 열 길이 ([\d.]+)년)?\)$",
+     lambda m: "  %s boundary step %s (%s%% of the annualized revenue of the first forecast column; threshold %s%%%s)" % (
+         SCEN[m.group(1)], m.group(2), m.group(3), m.group(4), "" if not m.group(5) else " = setting `경계낙차몫` x column length %s years" % m.group(5))),
+    (r"^  미지급 항목 \u2014 첫 예측 열 증감\(2번 111\) (.+?) · 잔액\(9번 293\) (.+?) \u2192 (.+?)$",
+     r"  accrued items: change in the first forecast column (sheet 2 row 111) \1 · balance (sheet 9 row 293) \2 to \3"),
+    (r"^  기타 = 사용 \u2014 기준일 기타 운전자본 (.+?)\((.*)\)은 9번 13 으로 선다$",
+     lambda m: "  other = used: other working capital at F %s (%s) stands in sheet 9 row 13" % (m.group(1), _wc_items(m.group(2)))),
+    (r"^  ⑤ 보존: 기준일 순자산 (.+?) = 계산 시트가 읽은 몫의 합\(운전자본 (.+?) · 영업자산 (.+?) · 가치 조정 (.+?) · 명시적 제외 (.+?)\)$",
+     r"  ⑤ conservation: net assets at F \1 = the sum the calculation sheets read (working capital \2 · operating assets \3 · value adjustments \4 · explicit exclusions \5)"),
+    (r"\s*\u2192 15번 (R-\d+)\((S15R\d+)\) 가 판정", r"  (sheet 15 \1 (\2) decides)"),
+    (r"^  원가 스택\(5번 원가 줄 · (\w+)\) \u2014 ", r"  cost stack (sheet 5 cost lines · \1): "),
+    (r"(?<=\)) 100\.0% · 노무비 ", " 100.0% · labor "),
+    (r" · 감가상각비 (?=\S+ [A-Z]{3}$)", " · depreciation "),
+    (r"^  \*\*원가가 " + MG + r"\(원가 줄 (\d+) \u2014 (\S+)\) 한 칸에 ([\d.]+)% 몰려 있습니다\(R-61\)\.\*\*$",
+     lambda m: "  **Cost sits %s%% in one cell, %s (cost line %s, %s) (R-61).**" % (m.group(4), m.group(1), m.group(2), FORMULA.get(m.group(3), m.group(3)))),
+    (r"^  \*\*판관비가 " + MG + r"\(원가 줄 (\d+) \u2014 (\S+)\) 한 칸에 ([\d.]+)% 몰려 있습니다\(R-61\)\.\*\*$",
+     lambda m: "  **SG&A sits %s%% in one cell, %s (cost line %s, %s) (R-61).**" % (m.group(4), m.group(1), m.group(2), FORMULA.get(m.group(3), m.group(3)))),
+    (r"^  \*\*인건비를 따로 세우지 않았습니다\(" + MG + r" = 미분리\)\*\* \u2014 5번 노무비\(11\)·6번 인건비\(10 · 11\)가 0 입니다\.",
+     r"  **Payroll is not built separately (\1 = `미분리`)**: sheet 5 labor (11) and sheet 6 payroll (10, 11) are 0."),
+    (r"^  \*\*사유가 안 적혀 있습니다\*\* \u2014 15번 (R-\d+) 의 검토 의견\(가정의 " + MG + r"\)에 적습니다$",
+     r"  **No reason is written**: write it in the review comment for sheet 15 \1 (\2 in the assumptions)"),
+
+    (r"\(" + MG + r" = 미분리\)", r"(\1 = `미분리`)"),
+    (r"\*\* \u2014 5번 노무비\(11\)·6번 인건비\(10 · 11\)가 0 입니다\.", "**: sheet 5 labor (11) and sheet 6 payroll (10, 11) are 0."),
+    (r"\*\*사유가 안 적혀 있습니다\*\* \u2014 15번 (R-\d+) 의 (?:검토 의견|review comment) ?\(가정의 " + MG + r"\)에 적습니다",
+     r"**No reason is written**: write it in the review comment for sheet 15 \1 (\2 in the assumptions)"),
+    (r"^  판관 스택\(6번 원가 줄\) \u2014 ", "  SG&A stack (sheet 6 cost lines): "),
+    (r"(?<=[\w)])\((%s)\)(?= [\d.]+%%)" % _d(FORMULA), lambda m: " (%s)" % FORMULA[m.group(1)]),
+    (r" · 인건비 (?=\S+ [A-Z]{3} · )", " · payroll "),
+    (r"^  고정비 비중 \u2014 첫 예측 열 영업비용\(상각 뺀\) 가운데 매출 · 물량에 비례하지 않는 몫 ([\d.]+)% \(",
+     r"  fixed cost share: share of first forecast column operating costs (excl. D&A) not proportional to revenue or volume \1% ("),
+    (r"(?<=\)) (%s) (?=[\d.]+%%)" % _d(FORMULA), lambda m: " %s " % FORMULA[m.group(1)]),
+    (r"^  영업이익 탄력성\(DOL\) \u2014 판매량 \+10% 판 ([\d.\-]+)배 · 실적 DOL 중앙값 ([\d.\-]+)배\((\d+)쌍 \u2014 단가 · 믹스가 섞인 값\)",
+     r"  operating income elasticity (DOL): volume +10% case \1 times · actual DOL median \2 times (\3 pairs; unit price and mix are mixed in)"),
+
+    (r"^(\s*)엔진을 못 돌려 운전자본을 못 읽었습니다 \u2014 가정 JSON 오류 (\d+)건$", r"\1The engine did not run, so working capital was not read: \2 errors in the assumptions JSON"),
+    (r"^(\s*)엔진을 못 돌렸다 \u2014 가정 JSON 오류 (\d+)건$", r"\1The engine did not run: \2 errors in the assumptions JSON"),
+    (r"^(\s*)안정 성장 점검을 못 했다 \u2014 가정 JSON 오류 (\d+)건$", r"\1Stable growth check not run: \2 errors in the assumptions JSON"),
+    (r"^    첫 추정 열 연환산 매출이 실적 열 연환산의 ([\d.]+)배다 \u2014 실적 자의 회전일수를 첫 열에 그대로 두면 잔액이 매출 변화만큼 뛴다\. "
+     r"첫 열은 기준일 잔액과 잇는 일수\(매출채권이면 기준일 잔액 ÷ 첫 열 연환산 매출 × 365 = ([\d.]+)일 \u2014 최근 분기 연환산으로 잰 값이 대개 그 근처다\)로 두고 "
+     r"국면 · 중앙값 규칙은 다음 열부터 건다\(" + MG + r"\)$",
+     r"    The annualized revenue of the first forecast column is \1 times that of the actual column: turnover days measured on "
+     r"actuals, kept in the first column, make the balance jump with revenue. Set the first column to the days that join the "
+     r"balance at F (for receivables: balance at F ÷ annualized first-column revenue x 365 = \2 days; a value measured on the "
+     r"latest annualized quarter is usually close) and apply the phase or median rule from the next column (\3)"),
+
+    # ── delivery gate reasons and fixes (납품관문), commands kept copyable
+    (r"^(\s*Why:\s+)(%s) ([^:]*[가-힣][^:]*?)(?=: )" % _CHECK_SYMS,
+     lambda m: "%s%s %s" % (m.group(1), m.group(2), CHECK[m.group(2)])),
+    (r"(?<=: )가정 JSON 오류 \u2014 ", "assumptions JSON error: "),
+    (r"^(\s*Why: )확인 못 함: (?:모순|contradiction) 장부\(" + MG + r"\)를 못 찾았다$", r"\1not checked: contradiction ledger \2 not found"),
+    (r"^(\s*Fix: )장부를 짓는다: ", r"\1build the ledger: "),
+    (r"^(\s*Why: )넘긴 몫 미결 (\d+)건\(자체검사 조건과 겹치는 자체검사 몫은 빼고 셈\): ",
+     r"\1hand-off ledger open \2 (not counting self-check items that overlap the self-check condition): "),
+    (r"\)이고 미국 판은 지금 키트 판\(F앞값 · 사이문서\)", ") and the US file is the current kit version (values before F, between-dates documents)"),
+    (r"^(\s*Why: )워크북 마감 기록을 못 찾았다\(" + MG + r"\)$", r"\1workbook close record not found (\2)"),
+    (r"^(\s*Why: )워크북 마감 기록이 없어 어느 가정으로 지었는지 확인 못 함$", r"\1no workbook close record, so the assumptions it was built from cannot be checked"),
+    (r"^(\s*Why: )대조 결과를 못 찾았다\(" + MG + r"\)$", r"\1cross-check result not found (\2)"),
+    (r"^(\s*Fix: )어긋난 칸은 대조 결과\(" + MG + r"\)에 있다\. 고친 뒤 ", r"\1the mismatched cells are in the cross-check result (\2). After fixing, run "),
+    (r"^(\s*Why: )요약 글 파일이 없다\(" + MG + r"\)$", r"\1summary text file not found (\2)"),
+    (r"^(\s*Fix: )저자 글\(가정의 Narrative\)을 고치고 ", r"\1fix the author text (Narrative in the assumptions), then run "),
+    (r"^(\s*Why: )붓기 보고를 못 찾았다\(" + MG + r"\)\. 붓기를 " + MG + r" 와 함께 돌린다\(회차실행의 붓기 단계가 그렇게 돈다\)$",
+     r"\1fill report not found (\2). Run the fill with \3 (the chain's fill stage does)"),
+    (r"(?:(?<=: )|(?<=run )|(?<=List: ))(python " + M + r"(?: [^()\n]*?)?)(?=$| \(close with)", r"`\1`"),
+
+    # ── filing fill (공시채움) and between-dates not-filled bodies
+    (r"(주식 발행 · 전환 · 행사 · 자기주식 처분 유입 현금|자기주식 취득 현금|배당 지급 현금|주식수 증가\(발행 · 전환 · 행사 · 자기주식 처분\)|주식수 감소\(자기주식 취득\)): "
+     r"\(F, T\] 사건이 확인 불가라 비운다\(0 으로 메우지 않는다\)\. ?",
+     lambda m: "%s: the (F, T] event is unverifiable, so the cell is left blank (not filled with 0). " % BETWEEN_LINE[m.group(1)]),
+    (r"확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행 같은 주식 발행이 \(F, T\] 에도 이어졌을 수 있는데 금액 · 주식수를 공시에서 세우지 못했다\. ",
+     "unverifiable: share issues such as stock compensation exercises, ESPP or treasury share reissues may have continued into (F, T], "
+     "but the amount and share count could not be set from filings. "),
+    (r"확인 불가: 자기주식 매입이 \(F, T\] 에도 이어졌을 수 있는데 매입 금액 · 주식수를 공시에서 세우지 못했다\. ",
+     "unverifiable: share repurchases may have continued into (F, T], but the amount and share count could not be set from filings. "),
+    (r"확인 불가: (자기주식취득|배당) 꼴 글이 \(F, T\] 를 가리키는데 금액 · 주식수를 세우지 못했다",
+     lambda m: "unverifiable: %s wording points to (F, T], but the amount and share count could not be set" % {"자기주식취득": "repurchase", "배당": "dividend"}[m.group(1)]),
+    (r"(?<=[\s(])근거: ", "basis: "),
+    (r"XBRL (\w+) 분기 (유입|매입) (\d+)번\(끝 (\S+), 직전 분기 ([^)]+)\)",
+     lambda m: "XBRL %s quarterly %s %s times (last %s, previous quarter %s)" % (m.group(1), {"유입": "inflows", "매입": "repurchases"}[m.group(2)], m.group(3), m.group(4), m.group(5))),
+    (r"XBRL 누계 (\w+) ", r"XBRL year-to-date \1 "),
+    (r"(?<=\d) ([\d,]+)주(?=[.,)\s(]|$)", r" \1 shares"),
+    (r"(XBRL (?:year-to-date )?\w+ )(\d{4}-\d\d-\d\d) ~ (\d{4}-\d\d-\d\d)", r"\1\2 to \3"),
+    (r"10-Q (\S+) 매입 표 F 직전 줄 ", r"10-Q \1 repurchase table, line before F "),
+    (r"사람이 다음 10-Q 현금흐름표 · 자본변동표\(또는 Form 4\)로 131 · 134 를 적는다\(현금 없는 RSU 가득은 134 만, 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다\)\. ?",
+     "A person enters 131 and 134 from the next 10-Q cash flow statement and statement of equity (or Form 4) (a cashless RSU vesting goes "
+     "to 134 only; the previous quarter value is an estimate for reference, not a value to enter). "),
+    (r"사람이 회사 발표 · 다음 10-Q Part II Item 2 월별 매입 표로 132 · 135 를 적는다\(직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다\)\. ?",
+     "A person enters 132 and 135 from the company announcement or the monthly repurchase table in Part II Item 2 of the next 10-Q (the "
+     "previous quarter value is an estimate for reference, not a value to enter). "),
+    (r"미지급배당 자리 " + MG + r": F 재무상태표에 미지급배당이 없다\((\S+) 가 F 에 없거나 0\)\. 133 에는 F 뒤 선언 몫의 지급 현금만 적는다",
+     r"Placement of the dividends payable \1: the F balance sheet has no dividends payable (\2 absent at F or 0). Line 133 takes only the cash paid for dividends declared after F"),
+    (r"미지급배당 자리 " + MG + r": F 재무상태표에 미지급배당 태그가 없으나 앞 공시 (\w+) (\S+) 에 ([\d,]+) 이 있다\(분기에는 기타 유동부채 안에 두는 회사로 보인다\)\. "
+     r"F 잔액은 0 이 아니다\. 그 몫을 13번 브리지 차감 행\(42 · 52\)으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금\(F 앞 선언 몫 포함\)을 적을지 사람이 정한다",
+     r"Placement of the dividends payable \1: the F balance sheet has no dividends payable tag, but an earlier filing has \2 \3 of \4 (the "
+     r"company seems to keep it in other current liabilities in quarters). The balance at F is not 0. A person decides whether to move "
+     r"that amount to a sheet 13 bridge deduction line (42, 52), or to leave it in working capital and enter on 133 the cash paid after F "
+     r"(including amounts declared before F)"),
+    (r"확인 불가: XBRL 에 정기 배당 이력\(분기 (\d+) 번, 끝 (\S+)\)이 있는데 \(F, T\] 배당 선언을 8-K · 정기보고서에서 찾지 못했다\(보도자료로만 낼 수 있다\)\. "
+     r"사람이 회사 발표로 선언일 · 기준일 · 지급일 · 총액을 적는다\. ",
+     r"unverifiable: XBRL has a regular dividend history (\1 quarters, last \2), but no (F, T] dividend declaration was found in 8-K or "
+     r"periodic reports (it may be announced by press release only). A person enters the declaration date, record date, payment date "
+     r"and total from the company announcement. "),
+    (r"추정\(참고, 값으로 넣지 않음\): 직전 분기 주당 (\S+ [A-Z]{3})\((\w+) · (\S+) 분기\) · 표지 주식수 ",
+     r"estimate (reference, not entered as a value): previous quarter per share \1 (\2 · quarter \3) · cover share count "),
+    (r"후보\(참고, 값으로 넣지 않음\): ", "candidates (reference, not entered as values): "),
+    (r"(?:못 채움 원천|not filled: source lines) 131~135 (\w+) \u2014 사람이 볼 자본 · 부채 사건\((?:13번|line) 131~135 에 닿지 않으면 그대로 둔다\): ",
+     r"not filled: source lines 131 to 135 \1: capital and debt events for a person to review (left as is when they do not reach lines 131 to 135): "),
+    (r" · 참고\(사람이 볼 사건: ", " · note (event for a person to review: "),
+    (r"(\S+) 사채 공모(\(표지 증권 Notes · 통화 \$\))?\. 현금과 부채가 함께 늘어 (?:13번|line) 131~135 에 닿지 않는다\)",
+     lambda m: "%s note offering%s. Cash and debt rise together, so it does not reach lines 131 to 135)" % (m.group(1), " (cover securities Notes, currency $)" if m.group(2) else "")),
+    (r"8-K Item 8\.01 기타 사건\(자본 · 부채 글\)\. (?:13번|line) 131~135 에 닿지 않으면 그대로 둔다\)",
+     "8-K Item 8.01 other events (capital or debt wording). Left as is when it does not reach lines 131 to 135)"),
+    (r"8-K Item 5\.03 정관 · 내규 변경\(수권주식 · 주식분할 · 결산월\)\. (?:13번|line) 131~135 에 닿지 않으면 그대로 둔다\)",
+     "8-K Item 5.03 amendments to articles or bylaws (authorized shares, stock split, fiscal year). Left as is when it does not reach lines 131 to 135)"),
+    (r"등록 서류 S-4\. 발행은 424B 공모 서류 · 8-K 로 센다\)", "registration statement S-4. Issues are counted from 424B offering documents and 8-K)"),
+    (r"A2 77 이 상각 총액\((\w+)\)인데 무형 상각을 가를 재료가 없다 \u2014 companyfacts 무형 상각 태그에 (\w+) 값이 없다\(10-K 무형자산 주석의 상각액을 사람이 78 에 옮긴다 \u2014 공시에 있으나 API 에 없음\)",
+     r"A2 row 77 is total depreciation and amortization (\1) and nothing splits out amortization of intangibles: the companyfacts "
+     r"amortization tags have no \2 value (a person copies the amortization from the 10-K intangible assets note to 78; it is in the filing but not in the API)"),
+    (r"매출 구분이 (\d+)개 \u2014 부문 주석의 구분별 매출은 본선이 옮긴다\(한 줄이 아니다\)",
+     r"\1 revenue segments: the main session copies revenue by segment from the segment note (not a single line)"),
+    (r"\[공시\] ", "[Filing] "),
+    (r"A2 97 유통주식수 ([\d,]+) 를 발행으로 둠 ", r"A2 97 shares outstanding \1 taken as issued "),
+    (r"A2 95 발행주식총수 ([\d,]+) ", r"A2 95 shares issued \1 "),
+    (r"자기주식수 0\(A2 에 발행 · 자기주식 줄이 없어 유통주식수를 발행으로 둠\)",
+     "treasury shares 0 (A2 has no issued or treasury share line, so shares outstanding are taken as issued)"),
+    (r"A2 96 자기주식수 ([\d,]+) 계산: 95 발행 - 97 유통\(같은 날 재무상태표 (\S+) · (\S+)\. 자기주식 주식수 태그 없음\)",
+     r"A2 96 treasury shares \1 calculated: 95 issued - 97 outstanding (same-date balance sheet \2 · \3; no treasury share count tag)"),
+    (r"\(재무상태표\)", " (balance sheet)"),
+    (r"\((10-[KQ]) · 접수 (\S+) · (\S+) 기준\)", r"(\1 · filed \2 · as of \3)"),
+    (r"^(\s*)채움 시점가정 (\d+) 시점 = ", r"\1filled: timing assumption \2 = "),
+    (r"비지배지분 없음\((?:line|13번) (\d+) 줄 없음\)", r"no non-controlling interests (line \1 absent)"),
+    (r"이월 판\(재무기준일 (\S+) · 평가기준일 (\S+)\)인데 " + MG + r" 이 없다 \u2014 " + MG + r" 를 먼저",
+     r"roll-forward run (financial data date \1 · valuation date \2) but \3 is missing: run \4 first"),
+
+    # ── self-check 51 signal lines seen most
+    (r"^(\s*)읽은 신호 파일 \u2014 ", r"\1signal files read: "),
+    (r"(" + M + r")\(경보 (\d+) · 참고 (\d+) · ([\d\- :]+)\)", r"\1(warnings \2 · notes \3 · \4)"),
+    (r"근거 없는 축 \u2014 (A-\d+): ", r"axis without a basis: \1: "),
+    (r"매출 구분 (\d+) 판매량 증가율(?=\(A-)", r"revenue segment \1 volume growth"),
+    (r"매출 구분 (\d+) 판매단가 증가율(?=\(A-)", r"revenue segment \1 unit price growth"),
+    (r"경비 (\d+) \(매출액 대비\)(?=\(A-)", r"expense \1 (ratio to revenue)"),
+    (r"(?<= · )5번 노무비\(11\)·6번 인건비\(10 · 11\)가 0 입니다\.|(?<=\. )5번 노무비\(11\)·6번 인건비\(10 · 11\)가 0 입니다\.", "sheet 5 labor (11) and sheet 6 payroll (10, 11) are 0."),
+    (r"근거 없는 축 \u2014 (A-\d+): (.+?)\((A-\d+)\) \u2014 시나리오별로 갈렸거나 민감도 ±5% 넘는 칸인데 근거 칸에 출처 딱지가 없다\(값 · 출처 · 날짜가 한 몸이어야 한다\)",
+     r"axis without a basis: \1: \2 (\3): a cell that differs by scenario or moves value by more than 5% has no source tag in its basis (value, source and date belong together)"),
+    (r"표본 부족 \u2014 (.+?): 동종 (\S+) 탄력성 사전이 없다\(C2 운영 지표 재료가 없거나 셋 미만 · 패널 산업 사전도 없다\) \u2014 기존 규칙\(E 의 성격 사전 · 기능별 앵커\)을 그대로 쓴다",
+     r"sample too small: \1: no peer \2 elasticity prior (C2 operating metrics missing or fewer than three, and no panel industry prior); the existing rule (E behavior prior, functional anchor) stays"),
+    (r"표본 부족 \u2014 (.+?): 동종 (\S+) 사전이 없다\((\d+)곳 \u2014 최소 (\d+)\) \u2014 기존 규칙\(실적 범위\)을 그대로 쓴다",
+     r"sample too small: \1: no peer \2 prior (\3 peers, at least \4); the existing rule (actual range) stays"),
+    (r"변화점 후보를 받아들일지 정할 자리 \u2014 (\d{4}): 거친 바퀴는 변화점만으로 과거 해를 빼지 않는다\. (\d{4}) 에서 과거 창을 자를지 정해 " + MG +
+     r" 에 적는다\(비워 두면 자르지 않는다\)\. 자르면 매출 증가율 근거 범위가 어떻게 바뀌는지는 거친 바퀴 한 표의 비고 " + MG +
+     r" 가 나란히 싣는다\. 확률 ([\d.]+) 는 재검출 비율이고 거짓 양성을 거르지 못한다",
+     r"decide whether to accept the change point candidate: \1: the rough sensitivity does not drop past years on a change point "
+     r"alone. Decide whether to cut the history window at \2 and write it in \3 (blank means no cut). The rough sensitivity table "
+     r"note \4 shows how the revenue growth evidence range changes if cut. The probability \5 is a redetection rate and does not filter false positives"),
+    (r"경로상 손잡이가 딸린행 밖 \u2014 (bear|base|bull|비관|기준|낙관) driver (A-\d+): (?:bear|base|bull|비관|기준|낙관) 의 축 (.+?) 가 지나는 엣지의 손잡이 (A-\d+)\((.+?)\) 가 시나리오별로 갈렸는데 "
+     r"driver · 딸린행 선언에 없다 \u2014 축을 따라 같이 움직인 칸이면 딸린행으로 적는다\(㉕\)",
+     r"knob on the path outside the dependent rows: \1 driver \2: knob \4 (\5) on an edge that the \1 axis \3 passes differs by scenario "
+     r"but is not declared as driver or dependent row; if it moved with the axis, declare it as a dependent row (㉕)"),
+    (r"시장 변동 \u2014 (\d+)건\(([^)]*)\): 재무 자료 기준일 종가를 못 읽었다\(" + MG + r" 가 없거나 그 날 앞 거래일이 없다\) \u2014 F 갭을 셈하지 않았다",
+     r"market move: \1 (\2): the close at the financial data date was not read (\3 missing or no trading day before it); the F gap was not computed"),
+    (r"재료 없음 \u2014 가정 곁 " + MG + r" 에 기저율 · 이례 신호 파일이 없다\(",
+     r"no material: no base rate or anomaly signal files in \1 next to the assumptions ("),
+    (r"(?<=: )재료 없음 \u2014 라인\(" + MG + r"\)도 프로젝트\(" + MG + r"\)도 없다\. 기존 규칙\(㊷ 의 글자 일치 · " + MG + r" 칸\)을 그대로 쓴다\(능력 구분이 없으면 ㊷ 는 " + MG + r"\)",
+     r"no material: neither lines (\1) nor projects (\2). The existing rule (㊷ name match, \3 field) stays (without capacity segments ㊷ is \4)"),
+    (r"^(\s*)… (\S+\.json) 의 참고 신호 (\d+)개 더$", r"\1… \3 more notes in \2"),
+    (r"^(\s*)\(참고\) ", r"\1(note) "),
+
     # ── engine (dcf엔진) errors
     (r"^가정 JSON 오류 (\d+)건$", r"Assumptions JSON errors: \1"),
     (r"^가정 JSON 오류 \u2014 (\S+) 를 읽지 못했습니다: ", r"Assumptions JSON error: could not read \1: "),
@@ -721,3 +1073,72 @@ RULES = [
     (r"(?<![\w가-힣])낙관(?=[ .,·:)])", "bull"),
     (r"self-check (%s) (?:[^·]+? · )+?(?=review comment|self-check warning|self-check error|sheet 15 check|[a-z])" % _CHECK_SYMS, lambda m: "self-check %s %s · " % (m.group(1), CHECK[m.group(1)].split(":")[0].split(" (")[0])),
 ]
+
+# Whole lines (leading spaces kept) that carry no value: looked up before any rule runs.
+PROSE = {
+    # ㉔ cost and SG&A stack
+    "**고정비 비중이 0 입니다 \u2014 영업 레버리지가 없는 모형입니다.** 원가 줄 · 인건비가 전부 매출액비율 · 물량 연동이라":
+        "**The fixed cost share is 0: this model has no operating leverage.** All cost lines and payroll are ratios to revenue or volume-linked, so",
+    "매출이 15% 빠지면 비용도 정확히 15% 빠집니다. 비관이 실제보다 덜 나쁘고 낙관이 덜 좋습니다.":
+        "when revenue falls 15%, costs fall exactly 15%. The bear case is less bad and the bull case less good than reality.",
+    "고정 성격(임차 · 관리 · 연구개발 · 인건비)은 물가연동 · 설비계수 · 지표계수(인원 · 순장부) · 인원 × 단가로 세웁니다 \u2014":
+        "Build fixed-behavior costs (rent, administration, R&D, payroll) with `물가연동` (inflation-linked), `설비계수` (capacity factor), `지표계수` (indicator factor: headcount, net book value) or headcount x unit cost;",
+    "E(동인진단)의 성격 판정이 그 재료입니다. 정말 전부 매출을 따르는 회사면 근거를 검토 의견 R-61 에 적습니다":
+        "the behavior judgment of E (driver diagnosis) is the material. If every cost of the company really follows revenue, write the basis in review comment R-61",
+    "5번 매출원가는 **원가 동인별로** 쌓게 되어 있습니다(원가 줄 1~4 + 7번 인건비 + 8번 감가상각).":
+        "Sheet 5 cost of sales is built **by cost driver** (cost lines 1 to 4 + sheet 7 payroll + sheet 8 depreciation).",
+    "**한 칸에 넣어도 합계는 맞지만** 그 칸을 미는 것들을 **시나리오 축으로 가를 수 없습니다.**":
+        "**One cell gets the total right**, but what drives that cell **cannot be split into scenario axes.**",
+    "**쌓는 축은 「재료·노무·경비」가 아니라 「이 회사의 원가를 미는 것이":
+        "**The stacking axis is not \"materials, labor, overhead\" but \"what drives this company's cost\".**",
+    "무엇인가」입니다.** 제조업이면 재료(원자재가·환율)·외주(외주단가)·":
+        "A manufacturer splits into materials (raw material prices, exchange rates), outsourcing (outsourcing unit prices) and",
+    "인력(인원×임금)으로 갈리고, 소프트웨어·플랫폼이면 **인력 · 클라우드·호스팅":
+        "people (headcount x wages); software and platforms split into **people, cloud and hosting",
+    "(트래픽) · 결제 수수료(거래액) · 콘텐츠·라이선스**로 갈립니다.":
+        "(traffic), payment fees (transaction value), content and licenses**.",
+    "유통·물류면 매입원가(판매량)·운송비(중량·거리)·임차(면적)입니다.":
+        "Retail and logistics: purchase cost (volume), freight (weight, distance), rent (floor area).",
+    "**가르는 물음은 하나입니다 \u2014 이 칸을 미는 것이 매출인가, 물량인가,":
+        "**One question splits them: is this cell driven by revenue, volume,",
+    "단가인가, 인원인가, 설비인가.** 같은 것이 미는 비용은 묶고, 다른 것이 미는 비용은":
+        "unit price, headcount or capacity?** Costs driven by the same thing go together; costs driven by different things",
+    "가릅니다(산식 \u2014 물량단위원가 · 설비계수 · 물가연동). 갈래 수를 채우는 것이 목적이 아닙니다.":
+        "are split (formulas `물량단위원가` unit cost per volume, `설비계수` capacity factor, `물가연동` inflation-linked). The aim is not a number of lines.",
+    "제조업이면 **「비용의 성격별 분류」 주석**이 그 재료입니다.":
+        "For a manufacturer the **note on expenses by nature** is the material.",
+    "드라이버를 못 찾았으면 **그렇게 적으십시오** \u2014 아는 척하지 않습니다":
+        "If you did not find the driver, **write that**; do not pretend to know",
+    "6번 판매비와관리비도 원가와 같이 **동인별로** 쌓습니다 \u2014":
+        "Sheet 6 SG&A is also built **by driver**, like cost of sales:",
+    "인건비(7번 · 142) · 감가상각(8번 · 172) · 원가 줄 5~7(연구개발 · 매출·거래 연동분 · 고정·물가분).":
+        "payroll (sheet 7, row 142), depreciation (sheet 8, row 172), cost lines 5 to 7 (R&D, revenue and transaction linked, fixed and inflation linked).",
+    "가르는 물음은 원가와 같습니다 \u2014 **이 칸을 미는 것이 매출인가, 물가인가,":
+        "The question is the same as for cost of sales: **is this cell driven by revenue, inflation",
+    "인원인가.** 수수료·운반보관·판매수당은 **거래가 밀고**, 관리비·임차료·":
+        "or headcount?** Fees, freight and storage, and sales commissions are **driven by transactions**; administration, rent and",
+    "광고선전비는 **매출과 상관없이 물가로만 큽니다**":
+        "advertising **grow with inflation only, whatever revenue does**",
+    "그러면 인건비는 원가 줄 가운데 하나에 섞여 있는 것인데, **인원 × 1인당 급여로":
+        "Payroll is then mixed into one of the cost lines and, **not built as headcount x pay per person,",
+    "안 서므로 「매출이 주는데 인원이 는다」 같은 모순을 못 봅니다.**":
+        "it cannot show a contradiction such as \"revenue falls while headcount grows\".**",
+    "**인력이 원가의 큰 몫인 회사는 반드시 따로 세웁니다** \u2014 소프트웨어·서비스·조선·건설.":
+        "**A company whose cost is largely people always builds payroll separately**: software, services, shipbuilding, construction.",
+    "그 회사는 **인원이 곧 능력**이라 인원 없이는 아무것도 안 물립니다(산정방식 = 인원)":
+        "There **headcount is capacity**, and nothing is tied without it (`산정방식 = 인원`, headcount method)",
+    "가정 원천 대 동인원천(판단값 동인원천대조 줄 · 폭 2%): 어긋난 줄 없음":
+        "assumption sources vs driver source (setting `동인원천대조` lines, band 2%): no line differs",
+    # ㉑ working capital
+    "손익계산서에는 반영되지 않습니다. 운전자본의 계절성이나 구조 변화가 원인이면 그 사실을 적고,":
+        "does not reach the income statement. If seasonality or a structural change in working capital is the cause, write that;",
+    "아니면 회전기간을 실적과 연속하도록 조정하십시오":
+        "otherwise adjust the turnover days so that they continue from the actuals",
+    "그 낙차가 첫 예측 열에 **한 번의 현금**으로 섭니다. 정말 0 이면 그렇게":
+        "That step stands as **one-off cash** in the first forecast column. If it really is 0, write",
+    "적고, 아니면 회전일수를 채우십시오":
+        "that; otherwise fill in the turnover days",
+    "순운전자본이 실적에서 추정으로 연속합니다": "Net working capital continues from actuals into the forecast",
+    "매출의 20% 미만이라 수주업 운전자본 판정을 하지 않습니다":
+        "Under 20% of revenue, so the order-backlog working capital test is not run",
+}

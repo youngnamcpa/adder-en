@@ -31,6 +31,7 @@ NOTE_FULL = '  (untranslated kit message; see README "Reading Korean messages")'
 NOTE_SHORT = "  (untranslated)"
 
 HANGUL = re.compile(r"[가-힣ㄱ-ㆎ]")
+CHECK_ENGINE_RUN = "\u24ea-\uac00"   # self-check symbol of the engine run check, a label and not text
 
 # Spans never translated and not counted as Korean left over: code in backticks,
 # quoted text, ledger keys in brackets without spaces, paths, flags, dotted JSON keys,
@@ -83,20 +84,54 @@ def _mask(line: str):
     return _PROTECT.sub(keep, line), spans
 
 
+_SPAN_FORMS = None
+_PROSE_PARTS = None
+
+
+def _prose_parts(prose):
+    """Prose keys long enough to replace inside a longer line, longest first."""
+    global _PROSE_PARTS
+    if _PROSE_PARTS is None:
+        _PROSE_PARTS = sorted((k for k in prose if len(k) >= 20), key=len, reverse=True)
+    return _PROSE_PARTS
+
+
+def _span_text(span: str, q) -> str:
+    """A protected span as shown: a QUOTES entry, a SPANS form (whole span), or the span itself."""
+    global _SPAN_FORMS
+    if span in q:
+        return q[span]
+    if _SPAN_FORMS is None:
+        _SPAN_FORMS = [(re.compile(p), r) for p, r in getattr(_table(), "SPANS", [])]
+    for rx, rep in _SPAN_FORMS:
+        if rx.fullmatch(span):
+            return rx.sub(rep, span)
+    return span
+
+
 def _unmask(text: str, spans, quotes=None) -> str:
     # nested marks cannot occur; a replacement may drop or repeat a mark
     q = quotes or {}
-    return _MARK.sub(lambda m: q.get(spans[int(m.group(1))], spans[int(m.group(1))]), text)
+    return _MARK.sub(lambda m: _span_text(spans[int(m.group(1))], q), text)
 
 
 def korean_left(text: str) -> bool:
     """Korean outside the protected spans."""
     masked, _ = _mask(text)
-    return bool(HANGUL.search(_MARK.sub("", masked)))
+    return bool(HANGUL.search(_MARK.sub("", masked).replace(CHECK_ENGINE_RUN, "")))
 
 
 def translate_text(line: str) -> str:
     """Translate one line (no note). Text without Korean comes back unchanged."""
+    if not HANGUL.search(line):
+        return line
+    prose = getattr(_table(), "PROSE", {})
+    whole = prose.get(line.strip())
+    if whole is not None:
+        return line[:len(line) - len(line.lstrip())] + whole
+    for key in _prose_parts(prose):                      # prose lines joined into one line (ledger, gate)
+        if key in line:
+            line = line.replace(key, prose[key])
     if not HANGUL.search(line):
         return line
     masked, spans = _mask(line)

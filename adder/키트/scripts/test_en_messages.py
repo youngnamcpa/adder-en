@@ -71,6 +71,34 @@ SAMPLES = [
     ("가정 JSON 오류 3건", "Assumptions JSON errors: 3"),
 ]
 
+# Lines from the long-history, fill, engine, gate and self-check screens (sec_앵커, 이력판정, 공시채움, dcf엔진, 납품관문, 자체검사 ㉑ ㉔).
+SAMPLES += [
+    ('FY2016  매출 91,154,000,000  매출원가 32,780,000,000  총영업비용 32,296,000,000  영업이익 26,078,000,000      28.6%  10-K',
+     'FY2016  revenue 91,154,000,000  COGS 32,780,000,000  total opex 32,296,000,000  operating income 26,078,000,000      28.6%  10-K'),
+    ('부호 전환 0 회: [] | 멈춤: 상한',
+     'sign changes: 0 [] | stopped: year limit reached'),
+    ('관문 ② 재료: 전부 흑자(전환 0회) \u2014 관문 ② 에 안 걸린다. 영업이익률 12.6%~15.3%(최고 ÷ 최저 1.2배 < 2배) \u2014 평상시 구간이 넓다',
+     'Gate ② material: all years profitable (0 sign changes), so gate ② does not apply. Operating margin 12.6% to 15.3% (high ÷ low 1.2 times < 2 times): a normal range'),
+    ('  ※ 옛 사슬을 끊었다 \u2014 매출원가/CostOfGoodsSold (최신 CostOfRevenue 와 2016·2017 에서 0.94% 차) · 끊긴 해 2007~2015',
+     '  ※ old chain cut: COGS/CostOfGoodsSold (differs from the latest CostOfRevenue by 0.94% in 2016·2017) · years cut 2007 to 2015'),
+    ('  감사받은 연간 12해(2015 정기 · 2016 정기 · 2017 정기 · 2018 정기 · 2019 정기 · 2020 정기 · 2021 정기 · 2022 정기 · 2023 정기 · 2024 정기 · 2025 정기 · 2026 정기) \u2014 3해 이상이라 평소 경로',
+     '  audited annual years: 12 (2015 annual · 2016 annual · 2017 annual · 2018 annual · 2019 annual · 2020 annual · 2021 annual · 2022 annual · 2023 annual · 2024 annual · 2025 annual · 2026 annual); 3 or more, so the normal path'),
+    ('    2016 FY2016A    정기       12개월 매출 91154 · 영업이익 26078 · 28.6%',
+     '    2016 FY2016A    annual   12 months  revenue 91154 · operating income 26078 · 28.6%'),
+    ('  - 구조.원가줄[1].실적 = 공시 인데 원천.571(원가 줄 1 의 실적)이 비었습니다. 실적 열이 0 으로 읽힙니다. 공시 실적을 원천.571 에 붓거나, 공시가 없으면 실적 = 잔여 로 바꿉니다',
+     '  - `구조.원가줄[1].실적 = 공시` (filed), but 원천.571 (actuals of cost line 1) is empty. The actual columns read as 0. Copy the filed actuals to 원천.571, or, with no filing, set `실적 = 잔여` (residual)'),
+    ('    고칠 자리: 미완 항목(입력 빈칸 · 검토 의견)을 가정에서 채운 뒤 python 스크립트/회차실행.py 돌기 --가정 가정_MSFT.json --단계 붓기,마감,대조',
+     '    Fix: fill the unfinished items (blank inputs, review comments) in the assumptions file, then run `python 스크립트/회차실행.py 돌기 --가정 가정_MSFT.json --단계 붓기,마감,대조`'),
+    ('  못 채움 원천 131 9M27A \u2014 주식 발행 · 전환 · 행사 · 자기주식 처분 유입 현금: (F, T] 사건이 확인 불가라 비운다(0 으로 메우지 않는다). 확인 불가: 주식 보상 행사 · ESPP · 자기주식 재발행 같은 주식 발행이 (F, T] 에도 이어졌을 수 있는데 금액 · 주식수를 공시에서 세우지 못했다. 근거: XBRL ProceedsFromIssuanceOfCommonStock 분기 유입 5번(끝 2026-11-01, 직전 분기 14,000,000 USD) · XBRL StockIssuedDuringPeriodSharesShareBasedCompensation 2026-02-02 ~ 2026-11-01 2,000,000주. 사람이 다음 10-Q 현금흐름표 · 자본변동표(또는 Form 4)로 131 · 134 를 적는다(현금 없는 RSU 가득은 134 만, 직전 분기 값은 추정 참고일 뿐 값으로 넣지 않는다). 닫는 길: 13번 131 기준일 열(9M27A)에 회사 발표 · 다음 10-Q 의 값을 적고(사건이 없으면 0) 원천근거.131 셋째 칸을 「사람 확인: 출처」(사건이 없으면 「없음 확인: 출처」)로 적는다(예: 사람 확인: 10-Q 2026-09-30 p.12). 출처는 문서 종류 · 날짜 · 쪽 · 접수번호 · 공시 이름 가운데 하나를 담는다. 출처가 비었거나 자리표시(미확인 · 추후 · N/A · TBD 따위) · 미결 낱말(예정 · 검토 중 · pending 따위)이면 닫히지 않는다',
+     '  not filled: source line 131 9M27A: cash from share issues, conversions, exercises and treasury share sales: the (F, T] event is unverifiable, so the cell is left blank (not filled with 0). unverifiable: share issues such as stock compensation exercises, ESPP or treasury share reissues may have continued into (F, T], but the amount and share count could not be set from filings. basis: XBRL ProceedsFromIssuanceOfCommonStock quarterly inflows 5 times (last 2026-11-01, previous quarter 14,000,000 USD) · XBRL StockIssuedDuringPeriodSharesShareBasedCompensation 2026-02-02 to 2026-11-01 2,000,000 shares. A person enters 131 and 134 from the next 10-Q cash flow statement and statement of equity (or Form 4) (a cashless RSU vesting goes to 134 only; the previous quarter value is an estimate for reference, not a value to enter). To close: enter the company announcement or next 10-Q value in the valuation-date column (9M27A) of line 131 (0 if there was no event) and start the third entry of 원천근거.131 with 「Human confirmed: <source>」 (「Confirmed none: <source>」 if there was no event)(for example Human confirmed: 10-Q 2026-09-30 p.12). The source names a document type, date, page, accession number or filing name. An empty source, a placeholder (unconfirmed, later, N/A, TBD) or a pending word (planned, under review, pending) does not close it'),
+    ('  **고정비 비중이 0 입니다 \u2014 영업 레버리지가 없는 모형입니다.** 원가 줄 · 인건비가 전부 매출액비율 · 물량 연동이라',
+     '  **The fixed cost share is 0: this model has no operating leverage.** All cost lines and payroll are ratios to revenue or volume-linked, so'),
+    ('  **비관 \u2014 실적과 추정치의 경계에서 순운전자본이 651.9m USD 변동합니다** (실적 14.57bn USD \u2192 추정 15.22bn USD,  (검토 R-22 \u2014 `검토의견.R-22` 로 닫는다)',
+     '  **Bear: net working capital moves 651.9m USD at the boundary between actuals and forecast** (actual 14.57bn USD to forecast 15.22bn USD,  (review R-22, close it with `검토의견.R-22`)'),
+    ('사이         건너뜀 \u2014 같은 입력(8d7ef5044b · 2026-12-07T16:31:46)',
+     '`사이` (between)         skipped: same inputs (8d7ef5044b · 2026-12-07T16:31:46)'),
+]
+
 # Spans that must come through byte for byte (keys, flags, paths, JSON keys).
 KEEP = ["[사이확인불가:131]", "`넘긴몫정렬`", "_회차실행/로그/엔진.txt", "`넘긴몫사유.최소글자`", "사이확인불가:131"]
 

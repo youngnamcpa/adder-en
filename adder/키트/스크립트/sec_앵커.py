@@ -539,6 +539,7 @@ def 만들기(cf_path, 결산월=None, 최대=12, 단절이음=False):
 
 
 if __name__ == "__main__":
+    import en_screen; en_screen.on()  # English edition: English screen text (scripts/en_messages.py)
     ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--결산월", type=int, default=None)
     ap.add_argument("--최대", type=int, default=12)
