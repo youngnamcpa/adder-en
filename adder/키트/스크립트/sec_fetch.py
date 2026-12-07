@@ -429,4 +429,5 @@ def _결산월점검(가정=None):
 
 
 if __name__ == "__main__":
+    import en_screen; en_screen.on()  # English edition: English screen text (scripts/en_messages.py)
     main()
