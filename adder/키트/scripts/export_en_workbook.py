@@ -29,6 +29,9 @@ import openpyxl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLE_PATH = os.path.join(HERE, "en_workbook_bundle.json")
+# English for the assumption templates' own guidance (a row left as the template wrote it). First-user test (MSFT):
+# 42 cells of untouched template guidance, some naming Korean sources, failed the Korean-text check
+TEMPLATE_GUIDANCE_PATH = os.path.join(HERE, "en_template_guidance.json")
 
 KO_RE = re.compile(r"[가-힣「」『』]")
 # Kit file names and command flags are Korean identifiers in both editions (`스크립트/회차실행.py --종가`): they are
@@ -2430,6 +2433,11 @@ def load_bundle():
         B = json.load(f)
     B["kit_labels"], B["kit_rules"] = _kit_tables(B)
     B["norm_index"] = _norm_index(B["cells"], B["kit_labels"])
+    try:
+        with io.open(TEMPLATE_GUIDANCE_PATH, encoding="utf-8") as f:
+            B["template_guidance"] = json.load(f).get("map") or {}
+    except (OSError, ValueError):
+        B["template_guidance"] = {}
     return B
 
 
@@ -2568,6 +2576,9 @@ def translate_text(s: str, B: dict) -> str:
         return B["cells"][s]
     if s in B.get("kit_labels", {}):
         return B["kit_labels"][s]
+    tg = B.get("template_guidance") or {}
+    if s in tg or s.strip() in tg:
+        return tg.get(s) or tg[s.strip()]
     if s in B["sheets"]:
         return B["sheets"][s]
     if s in B.get("summary_pairs", {}):

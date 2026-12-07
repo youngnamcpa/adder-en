@@ -877,6 +877,47 @@ class TemplateCurrencyTests(unittest.TestCase):
             self.assertEqual((m["표시통화"], m["금액단위"], m["주당단위"], m["환산배율"]), ("USD", "백만달러", "달러", 1000000), p)
 
 
+class TemplateGuidanceTests(unittest.TestCase):
+    """First-user test (MSFT): guidance the templates ship (Korean sources such as the Korean tax law) reached sheets 12
+    and 13 untouched and failed the export's Korean-text check, text the user never wrote. Every Korean string of the
+    four templates outside `_` keys now has English in `en_template_guidance.json`."""
+
+    def _strings(self):
+        import glob  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        files = glob.glob(os.path.join(os.path.dirname(HERE), "가정_템플릿_*.json"))
+        if not files:
+            self.skipTest("kit layout only")
+        out = set()
+
+        def walk(x):
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    if not (isinstance(k, str) and k.startswith("_")):
+                        walk(v)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v)
+            elif isinstance(x, str) and E.KO_RE.search(x):
+                out.add(x)
+        for p in files:
+            with open(p, encoding="utf-8") as f:
+                walk(json.load(f))
+        return out
+
+    def test_every_template_string_translates(self):
+        B = E.load_bundle()
+        left = [t for t in self._strings() if E.KO_RE.search(E.IDENT_RE.sub("", E.translate_text(t, B)))]
+        self.assertEqual(left, [])
+
+    def test_guidance_names_us_sources(self):
+        tg = E.load_bundle()["template_guidance"]
+        for ko, en in tg.items():
+            self.assertNotRegex(en, r"[\u2014\u2013\u2192]|->", ko)
+            self.assertNotRegex(en, r"Bank of Korea|Corporate Tax Act|DART|KOSPI|KRX", ko)
+        self.assertIn("Federal Reserve", tg["(어디서) 한국은행 물가안정목표 · 소비자물가 전망"])
+
+
 class UpdateSkillTests(unittest.TestCase):
     def test_backup_folder_name_matches_the_tool(self):
         skill = os.path.join(os.path.dirname(os.path.dirname(HERE)), "skills", "update", "SKILL.md")
