@@ -2777,5 +2777,89 @@ class Sync50TextTests(unittest.TestCase):
             self.assertIsNone(re.search(r"[가-힣]", en), en)
 
 
+
+class US16Tests(unittest.TestCase):
+    """US fix 16 (US test 16). Verizon sheet 14 H35 and sheet 17 N19 had no English: the sensitivity knob names of
+    `엔진/민감도.py` must all be in the bundle, and the wage range (line 504) without a macro wage series is read item by
+    item. The Letter writes a refused closed-value reason the ledger keeps for the current value ({사유, 까닭, 시각})
+    and leaves out a refusal made for an earlier value."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+        cls.sync49 = Sync49TextTests("test_quarter_that_starts_before_f")
+        cls.sync49.setUpClass()
+
+    def test_every_sensitivity_knob_name_has_english(self):
+        src = os.path.join(os.path.dirname(HERE), "스크립트", "엔진", "민감도.py")
+        if not os.path.isfile(src):
+            self.skipTest("kit layout only")
+        with open(src, encoding="utf-8") as f:
+            names = sorted(set(re.findall(r'"이름": "([^"%]+)"', f.read())))
+        self.assertIn("비영업자산 할인율 (장부 대비)", names)
+        for n in names:
+            en = E.translate_text(n, self.B)
+            self.assertIsNone(re.search(r"[가-힣]", en), (n, en))
+
+    def test_wage_range_without_macro_series(self):
+        s = ("범위 끝 = 하한 물가 2.50%(가정 106 기준 4Q26E, 실질 임금 0, R-43) · 계리 가정 연결 3.00%(SEC companyfacts "
+             "us-gaap:DefinedBenefitPlanAssumptionsUsedCa, 승급 포함 개인 경로: 1인당 평균의 위 끝), 명목 임금, 평평하게 두지 "
+             "않는다. 엔진자 근거(이 회사 1인당 급여 추세 · 거시 명목 임금 · 하한 물가)로 범위를 세우고, 영구기간 열은 g")
+        en = E.translate_text(s, self.B)
+        self.assertTrue(en.startswith("Nominal wage growth bounds: CPI inflation floor 2.50% (assumption 106, 4Q26E basis; "
+                                      "real wage 0, R-43); actuarial salary increase, consolidated 3.00%"), en)
+        self.assertIn("Nominal wages, not held flat.", en)
+        self.assertIsNone(re.search(r"[가-힣]", en), en)
+        s2 = ("범위 끝 = 하한 물가 2.10%(가정 106 기준 FY27E \u2014 실질 임금 0, R-43) · 같은 범위 1인당 증가율 중앙값 3.40%"
+              "(543 직원 현황 · 4해) / 대조: 계리 가정 별도 4.00%(SEC \u2014 승급 포함 개인 경로: 1인당 평균의 위 끝) / "
+              "같은 범위 1인당 증가율은 넣지 않았다(성과급이 섞였다)")
+        en2 = E.translate_text(s2, self.B)
+        self.assertIn("median same-scope pay-per-employee growth 3.40% (543 employee disclosure; 4 yrs)", en2)
+        self.assertIn("cross-checks: actuarial salary increase, parent 4.00%", en2)
+        self.assertIn("left out (bonuses are mixed in)", en2)
+        self.assertIsNone(re.search(r"[가-힣]", en2), en2)
+        macro = "범위 끝 = 거시 3.02%(시장데이터) · 하한 물가 3.74%(가정 106 기준 2H27E, 실질 임금 0, R-43), 명목 임금"
+        self.assertEqual("Nominal wage growth bounds: BLS macro wage growth (3.02%) and CPI inflation floor (3.74%)",
+                         E.translate_text(macro, self.B))
+
+    WHY = ("사유가 재무기준일 2026-11-01 이하 기간만 적었다(분기 이름 「Q3」 은 (F, T] 표지가 아니다). 닫힘값 경보는 …")
+
+    def _text(self, row):
+        self.sync49.addCleanup = self.addCleanup            # the helper's temporary folder goes with this test
+        return self.sync49._closed("값 = F 전 누계: 899 는 누계와 같다", [row])
+
+    def test_refusal_kept_by_the_reason_path_is_written(self):
+        bad = {"사유": "Kept at 899: cash dividends paid in Q3 per the 10-Q", "까닭": self.WHY, "시각": "2026-12-07T15:42:10"}
+        text = self._text({"키": "사이닫힘값:132:899", "상태": "미결", "사유못닫음": bad})
+        self.assertIn('the kit refused it (the reason names only a period that ends on or before the financial data date '
+                      '(the quarter name "Q3"', text)
+        self.assertIn('Refused reason (refused 2026-12-07 15:42): "Kept at 899: cash dividends paid in Q3 per the 10-Q".', text)
+        self.assertIsNone(re.search(r"[가-힣]", text), text)
+        ko = dict(bad, 사유="10-Q 3분기 배당")
+        text = self._text({"키": "사이닫힘값:132:899", "상태": "미결", "사유못닫음": ko})
+        self.assertIn("Refused reason (refused 2026-12-07 15:42): not in English", text)
+        self.assertIsNone(re.search(r"[가-힣]", text), text)
+
+    def test_refusal_for_an_earlier_value_is_not_written(self):
+        old = "Kept at 2,316: cash dividends paid in Q3 per the 10-Q"
+        row = {"키": "사이닫힘값:132:899", "상태": "미결", "옛칸사유": True,
+               "글": "닫힘값 경보 ... [가정 바뀜 뒤 옛 사유: %s]" % old,
+               "사유못닫음": {"사유": old, "까닭": self.WHY}}
+        text = self._text(row)
+        self.assertIn("Hand-closed line 132 may not be a between-dates value", text)
+        self.assertNotIn("refused", text)
+        stale = dict(row, 사유못닫음={"사유": old, "까닭": "가정 칸 값이 바뀐 뒤 옛 사유. 바뀐 값을 보고 이 줄에 `--사유` 를 다시 적는다"})
+        self.assertNotIn("refused", self._text(stale))
+        other = {"키": "사이닫힘값:132:899", "상태": "미결", "사유못닫음": {"사유": old, "까닭": self.WHY, "값": 2316.0}}
+        self.assertNotIn("refused", self._text(other))
+        fresh = dict(row, 사유못닫음={"사유": "Kept at 899: the third quarter dividend", "까닭": self.WHY,
+                                     "시각": "2026-12-07T16:00:00"})
+        self.assertIn("Refused reason (refused 2026-12-07 16:00)", self._text(fresh))
+        self.assertNotIn("refused", self._text({"키": "사이닫힘값:132:899", "상태": "미결"}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

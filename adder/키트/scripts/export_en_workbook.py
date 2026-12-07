@@ -117,6 +117,112 @@ def _repl_peer_pct(m):
     return f"{grp}: start {p1}{t1_en}, end {p2}{t2_en}"
 
 
+# Sheet 17 N, wage line 504 (`동인진단.py` 범위출처): `범위 끝 = <item> · <item> ...` with optional ` / 대조: <items>`,
+# ` / <left-out note>` and the reason that follows it. The rule above keeps its one-line English when the macro wage leads;
+# this one covers every other mix (no macro wage series: floor inflation with actuarial, trend or same-scope items).
+# A parenthetical that still holds Korean is left out rather than shown half translated.
+_WAGE_ITEM_HEADS = [
+    ("거시", "macro nominal wage growth"),
+    ("하한 물가", "CPI inflation floor"),
+    ("계리 가정 연결", "actuarial salary increase, consolidated"),
+    ("계리 가정 별도", "actuarial salary increase, parent"),
+    ("엔진자 1인당 급여 추세", "pay-per-employee trend"),
+    ("1인당 급여 추세(급여 · 인원 범위 다름)", "pay-per-employee trend (payroll and headcount scopes differ)"),
+    ("같은 범위 1인당 증가율 중앙값", "median same-scope pay-per-employee growth"),
+]
+_WAGE_PAREN_SUBS = [
+    (re.compile(r"\s*(?:\u2014|,)\s*실질 임금 0, R-43"), "; real wage 0, R-43"),
+    (re.compile(r"\s*(?:\u2014|,)\s*승급 포함 개인 경로:\s*1인당 평균의 위 끝"), "; includes promotions, the top end of the per-employee average"),
+    (re.compile(r",\s*물가 아래라 대조만, R-43"), "; below inflation, cross-check only, R-43"),
+    (re.compile(r"가정 (\d+) 기준 (\S+?)(?=[;,)]|$)"), r"assumption \1, \2 basis"),
+    (re.compile(r"543 직원 현황"), "543 employee disclosure"),
+    (re.compile(r"547 ÷ 본사 인원"), "547 ÷ parent headcount"),
+    (re.compile(r"(\d+)해"), r"\1 yrs"),
+    (re.compile(r"시장데이터 평균임금 상승률"), "market data average wage growth"),
+    (re.compile(r"시장데이터 소비자물가"), "market data CPI"),
+    (re.compile(r"~"), " to "),
+    (re.compile(r" · "), "; "),
+]
+_WAGE_LEFT_OUT = {
+    "같은 범위 1인당 증가율은 넣지 않았다(성과급이 섞였다)":
+        "same-scope pay-per-employee growth left out (bonuses are mixed in)",
+    "같은 범위 1인당 증가율은 넣지 않았다(±20% 를 넘는 해가 있다 · 셋 미만)":
+        "same-scope pay-per-employee growth left out (a year moves more than ±20%, or fewer than three)",
+}
+_WAGE_REASON_EN = ("nominal wages, not held flat. The range is set from the model's own measures (this company's pay-per-employee "
+                   "trend, macro nominal wages, floor inflation), with actuarial assumptions (including promotions, the top end of the "
+                   "per-employee average) and parent-scope pay per employee kept as cross-checks (S5-02, S5-06). Year-to-year growth of "
+                   "consolidated payroll ÷ parent headcount is not used, because scope differences and bonuses are mixed in. The "
+                   "terminal column is g")
+
+
+def _wage_paren_en(inner: str) -> str:
+    for rx, rep in _WAGE_PAREN_SUBS:
+        inner = rx.sub(rep, inner)
+    inner = inner.strip()
+    return "" if (not inner or KO_RE.search(inner)) else f" ({inner})"
+
+
+def _wage_items(s: str, i: int):
+    """Read `<head> <value>(<paren>)` items joined by ` · ` from s[i:]. Returns (English items, end index) or None."""
+    out = []
+    while True:
+        head = next(((ko, en) for ko, en in sorted(_WAGE_ITEM_HEADS, key=lambda x: -len(x[0])) if s.startswith(ko, i)), None)
+        if head is None:
+            return None
+        m = re.compile(r"\s*([+-]?[\d.]+%)").match(s, i + len(head[0]))
+        if not m:
+            return None
+        j = m.end()
+        paren = ""
+        if j < len(s) and s[j] == "(":
+            depth, k = 0, j
+            while k < len(s):
+                depth += {"(": 1, ")": -1}.get(s[k], 0)
+                if depth == 0:
+                    break
+                k += 1
+            if depth:
+                return None
+            paren = _wage_paren_en(s[j + 1:k])
+            j = k + 1
+        out.append(f"{head[1]} {m.group(1)}{paren}")
+        if s.startswith(" · ", j):
+            i = j + 3
+            continue
+        return out, j
+
+
+def _tr_wage_range(s: str):
+    if not s.startswith("범위 끝 = "):
+        return None
+    got = _wage_items(s, len("범위 끝 = "))
+    if got is None:
+        return None
+    items, j = got
+    parts = ["Nominal wage growth bounds: " + "; ".join(items)]
+    if s.startswith(" / 대조: ", j):
+        cross = _wage_items(s, j + len(" / 대조: "))
+        if cross is None:
+            return None
+        parts.append("cross-checks: " + "; ".join(cross[0]))
+        j = cross[1]
+    rest = s[j:]
+    if rest.startswith(" / "):
+        note = next((ko for ko in _WAGE_LEFT_OUT if rest.startswith(ko, 3)), None)
+        if note is None:
+            return None
+        parts.append(_WAGE_LEFT_OUT[note])
+        rest = rest[3 + len(note):]
+    rest = rest.lstrip(" ,.\u2014")
+    if rest:
+        if not rest.startswith("명목 임금"):
+            return None
+        parts.append(_WAGE_REASON_EN[:1].upper() + _WAGE_REASON_EN[1:])
+    out = ". ".join(parts)
+    return None if KO_RE.search(out) else out
+
+
 # Structured regex translators for auto-generated strings across Sheets 1, 13, 14, 16, 17
 STRUCTURED_REGEXES = [
     # Sheet 1 & Sheet 14 terminal growth / WACC / Monte Carlo / sensitivity strings
@@ -244,6 +350,8 @@ STRUCTURED_REGEXES = [
      r"Inflation floor to historical log-trend rate: own level index used when cost trend exceeds CPI"),
     (re.compile(r"^범위 끝\s*=\s*거시\s*([\d.%+-]+).*?하한 물가\s*([\d.%+-]+).*$"),
      r"Nominal wage growth bounds: BLS macro wage growth (\1) and CPI inflation floor (\2)"),
+    (re.compile(r"^범위 끝\s*=\s*(?!거시).+$", re.S),
+     lambda m: _tr_wage_range(m.group(0)) or m.group(0)),
     (re.compile(r"^실적\s*(\S+)\s*국면별\s*[·;]\s*전체\(([^)]+)\)\s*[—:-]\s*사이클 회사.*$"),
      lambda m: f"Reported {_tr_var_code(m.group(1))} by cycle regime & overall ({m.group(2).replace('해', ' yrs').replace(' · ', ', ')}): cyclical company; scenarios vary by regime"),
     (re.compile(r"^실적\s*(\S+)\s*몇 개년\(([^)]+)\)\s*[—:-]\s*사이클이 아니다.*$"),
