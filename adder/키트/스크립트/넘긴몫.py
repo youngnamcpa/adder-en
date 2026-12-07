@@ -1189,6 +1189,9 @@ def 모으기(가정, 가정경로, 원천폴더=None, 자체검사포함=True):
                 상 = _원천물음행상태(가정, q, 조립)           # 미국시험 13회 새 3. 사유의 행 결정을 견줄 가정 13번 기준일 열 상태
                 if 상:
                     줄[-1]["행상태"] = 상
+            급 = _급변행값(가정, q)                           # 미국시험 16회 새 7(ABBV 34). 열간 급변 물음 사유의 금액을 견줄 지금 행 값
+            if 급:
+                줄[-1]["급변"] = 급
             continue
         번 = "%s" % q["번호"]
         닫 = None
@@ -3303,47 +3306,150 @@ def _줄이름들(x, 행들=(), t=None):
     for r in ((t or {}).get("행") or []) if isinstance(t, dict) else []:
         if isinstance(r, (list, tuple)) and len(r) > 1 and isinstance(r[1], str) and r[1]:
             이.add(_붙임(r[1]))
+    for n, ws in (_사유재료.get("행구성") or {}).items():
+        if ("%s" % n).lstrip("0") not in 내:
+            다.update(_붙임(w) for w in ws or [] if len(_붙임(w)) >= 2)   # 고침 51회(E37-1). 다른 행에 구획 자동 배치된 구성 이름도 다른 행 이름이다
+    다.update(w for w in _줄명세이름() if len(w) >= 2)    # 고침 51회(E37-1). 12번 칸 이름(재고자산회전일수)도 다른 이름이다. 이 줄 이름은 아래에서 뺀다
     이 = {w for w in 이 if len(w) >= 2}
     return 이, {w for w in 다 if len(w) >= 2} - 이
 
 
+def _영어대상이름(w, 설=None):
+    """고침 51회(E37-1). 영어 해소 마디의 계정 이름(「the dispute on trade payables · the other financial liabilities (current) dispute」).
+    판단값 `마디끝.영어대상이름꼴`(이름 묶음 n) · `영어대상아님꼴`(this row · auditor · company 따위 이름이 아닌 말). 없으면 None."""
+    설 = 설 if 설 is not None else _마디끝설정()
+    아님 = 설.get("영어대상아님꼴") if isinstance(설.get("영어대상아님꼴"), str) else None
+    for 꼴 in 설.get("영어대상이름꼴") or []:
+        try:
+            for m in re.finditer(꼴, w):
+                n = re.sub(r"\s+", " ", m.group("n")).strip()
+                if n and not (아님 and re.search(아님, n)):
+                    return n
+        except (re.error, IndexError):
+            continue
+    return None
+
+
+def _이름정규(n, 설=None):
+    """고침 51회(판정 37회차 E37-1). 계정 이름을 (바탕, 갈래 집합)으로 맞춘다. 띄어쓰기 · 「의」 를 빼고, 끝 괄호의 갈래 말과
+    앞말 갈래(판단값 `마디끝.이름갈래꼴`, 유동성 · 유동 · 비유동 · 장기 · 단기)를 속성으로 뗀다. 갈래 말이 아닌 괄호는 이름에 남긴다."""
+    설 = 설 if 설 is not None else _마디끝설정()
+    갈꼴 = 설.get("이름갈래꼴") if isinstance(설.get("이름갈래꼴"), dict) else {}
+    n = _붙임(n).replace("의", "")
+    갈 = set()
+
+    def 갈래(w):
+        for k, v in 갈꼴.items():
+            try:
+                if isinstance(v, str) and v and re.fullmatch(v, w):
+                    return k
+            except re.error:
+                continue
+        return None
+    for _ in range(3):
+        q = re.search(r"\(([^()]+)\)$", n)
+        g = 갈래(q.group(1)) if q else None
+        if not g:
+            break
+        갈.add(g)
+        n = n[:q.start()]
+    for _ in range(3):
+        m = next(((k, re.match(r"(?:%s)" % v, n)) for k, v in 갈꼴.items() if isinstance(v, str) and v and re.match(r"(?:%s)" % v, n)), None)
+        if not m or len(n) - m[1].end() < 2:
+            break
+        갈.add(m[0])
+        n = n[m[1].end():]
+    if not 갈:                                          # 이름 안의 갈래(「기타유동부채」 의 유동, 「기타비유동부채」 의 비유동)
+        안 = []
+        for k, v in 갈꼴.items():
+            try:
+                안 += [(len(m.group(0)), k) for m in re.finditer(v, n)] if isinstance(v, str) and v else []
+            except re.error:
+                continue
+        if 안:
+            return n, {max(안)[1]}                      # 긴 갈래 말이 먼저(「비유동」 안의 「유동」 을 갈래로 읽지 않는다)
+    return n, 갈
+
+
 def _이름판정(식, 행들=(), t=None):
-    """고침 50회(C36-2). 해소 마디의 다툼 꾸밈(`_다툼수식`)이 계정 이름이면 가정 행 이름 표와 맞대 「이 행」 · 「다른 행」 을 가른다. 못 가르면 None.
-    괄호 갈래(유동 · 비유동)가 다르면 다른 행이다. 끝의 일반말(분류 · 쟁점 · 관련 · 처리)과 앞의 이 줄 행 번호는 떼고 본다. 낱말 목록으로 가르지 않는다."""
+    """고침 50회(C36-2) · 51회(판정 37회차 E37-1). 해소 마디의 다툼 꾸밈(`_다툼수식`)이 계정 이름이면 가정 행 이름 표와 맞대 「이 행」 · 「다른 행」 을 가른다.
+    포함 관계로 맞대지 않는다. 띄어쓰기를 뺀 이름이 다른 행 이름 · 구성 이름과 같으면 다른 행, 이 줄 이름과 같으면 이 행이다. 그다음 갈래(유동 · 비유동,
+    괄호든 앞말이든)를 속성으로 뗀 바탕과 갈래가 이 줄 이름과 같고 다른 행 이름과 같지 않을 때만 이 행이다. 갈래를 적지 않은 이름은 바탕이 같은 다른 행이
+    있으면 이 행이 아니다. 이 줄 이름을 품고 더 붙은 이름(「기타유동부채 중 선수수익」)과 이 줄 이름의 일부(「급여부채」)는 이 행 전체가 아니라 다른 행으로 본다(미결 유지).
+    「이 약정 · 그 채무」 처럼 지시어 뒤 낱말이 이 줄 이름 안에 들면 이 행이다. 영어 이름은 영문 행 이름 표가 없어 이 행으로 보지 않는다. 못 가르면 None."""
     x = _마디줄.get("x")
     if not 식 or not isinstance(x, dict):
         return None
     이, 다 = _줄이름들(x, 행들, t if t is not None else _마디줄.get("t"))
+    설 = _마디끝설정()
     f = _붙임(식)
     if re.search(r"몫|일부|부분|(?i:portion|part)", f):
         return None                                     # 「선수수익 몫 이견」 은 이 행의 한 부분이다
     if f in 이:
         return "이 행"                                  # 줄 번호(R-161) · 이름 그대로
-    f = re.sub(r"(?:분류|쟁점|관련|처리|건|문제|판단)+$", "", f)
-    f = re.sub(r"^(?:13번)?\d{1,3}(?:번행|행)?(?=[가-힣A-Za-z])", "", f)
-    if len(f) < 2 or not re.search(r"[가-힣A-Za-z]{2}", f):
+    꼬 = 설.get("이름꼬리말꼴") if isinstance(설.get("이름꼬리말꼴"), str) and 설.get("이름꼬리말꼴") else r"(?:분류|쟁점|관련|처리|건|문제|판단)+"
+    f2 = re.sub(r"(?:%s)$" % 꼬, "", f)
+    f2 = re.sub(r"^(?:13번)?\d{1,3}(?:번행|행)?(?=[가-힣A-Za-z])", "", f2)
+    후보 = [w for w in dict.fromkeys((f, f2)) if len(w) >= 2]
+    if not 후보 or not re.search(r"[가-힣A-Za-z]{2}", f2):
         return None
-    q = re.search(r"\(([^()]+)\)$", f)
-    fb = f[:q.start()] if q else f
+    if any(w in 다 for w in 후보):
+        return "다른 행"
+    if any(w in 이 for w in 후보):
+        return "이 행"
+    tt = t if t is not None else _마디줄.get("t")
+    분 = {_붙임(r[1]) for r in ((tt or {}).get("행") or []) if isinstance(r, (list, tuple)) and len(r) > 1 and isinstance(r[1], str) and r[1]}
+    if f != f2 and len(f2) >= 2 and any(n.startswith(f2) for n in 분):
+        return "이 행"                                  # 「비영업 분류 이견」 은 이 행의 지금 분류(비영업자산)를 두고 한 다툼이다
+    조 = [w for w in re.split(r"\s*(?:와|과|및|,|·)\s+|\s+(?:및)\s+", 식.strip()) if w.strip()]
+    if len(조) > 1:
+        판 = [_이름판정(w, 행들, t) for w in 조]
+        if "이 행" in 판:
+            return "이 행"                              # 「매입채무회전일수와 재고자산회전일수 이견은 모두」 는 이 행 이름을 든 나열이다
+        return "다른 행" if "다른 행" in 판 else None
+    지 = re.match(r"^\s*(?:이|그|해당|본)\s+(\S.*)$", 식.strip())
+    if 지:
+        w = re.sub(r"(?:%s)$" % 꼬, "", _붙임(지.group(1)))
+        if len(w) >= 2 and re.search(r"[가-힣]", w) and any(w in n for n in 이) and not any(w in n for n in 다):
+            return "이 행"                              # 「이 약정 이견」 의 약정은 이 줄 이름(공급자금융약정) 안의 낱말이다
+    if not re.search(r"[가-힣]", f2):
+        return None                                     # 영어 이름은 영문 행 이름 표가 없다
+    판 = [_이름바탕판정(w, 이, 다, 설) for w in 후보]     # 꼬리말을 떼기 전 이름과 뗀 이름을 모두 맞댄다
+    return "이 행" if "이 행" in 판 else ("다른 행" if "다른 행" in 판 else None)
 
-    fb = fb.replace("의", "")
+
+def _이름바탕판정(f2, 이, 다, 설):
+    """고침 51회(E37-1). 갈래를 속성으로 뗀 바탕으로 이름 하나를 이 줄 이름 · 다른 행 이름과 맞댄다(`_이름판정` 의 뒤 절반)."""
+    qb, qg = _이름정규(f2, 설)
+    if len(qg) > 1:
+        return "다른 행"                                # 「유동성 장기금융리스채권」 처럼 갈래가 엇갈리면 이 행 이름이 아니다
 
     def 맞(n):
-        nq = re.search(r"\(([^()]+)\)$", n)
-        nb = (n[:nq.start()] if nq else n).replace("의", "")
-        if q and nq and q.group(1) != nq.group(1):
-            return "갈래다름" if fb == nb else False
-        return fb == nb or (len(fb) >= 3 and (fb in nb or nb in fb))
-    이맞 = [n for n in 이 if 맞(n) is True]
+        nb, ng = _이름정규(n, 설)
+        if nb != qb:
+            return False
+        if qg and ng:
+            return "같음" if qg == ng else "갈래다름"
+        if qg and not ng:
+            return "다른갈래없음"                       # 갈래를 적었는데 그 이름은 갈래가 없다
+        return "같음"
+    이맞 = [n for n in 이 if 맞(n) in ("같음", "다른갈래없음")]
     갈 = any(맞(n) == "갈래다름" for n in 이)
-    다맞 = [n for n in 다 if 맞(n) is True]
-    if 이맞 and not 갈:
-        같다 = any(re.sub(r"\(.*\)$", "", n).replace("의", "") == fb for n in 이맞)
-        if 다맞 and not 같다 and any(re.sub(r"\(.*\)$", "", n).replace("의", "") == fb for n in 다맞):
-            return "다른 행"
+    다맞 = [n for n in 다 if 맞(n) == "같음"]           # 갈래를 적지 않은 이름(「기타지급채무 · 차입금」)은 바탕이 같은 다른 행이 있으면 이 행이 아니다
+    if 이맞 and not 다맞:
         return "이 행"
-    if 갈 or 다맞:
+    if 이맞 or 다맞 or 갈:
         return "다른 행"
+    이바 = [nb for nb, _g in (_이름정규(n, 설) for n in 이)]
+    if len(qb) >= 2 and any(nb != qb and nb in qb for nb in 이바):
+        return "다른 행"                                # 이 줄 이름을 품고 더 붙은 이름(「기타유동부채 중 선수수익」)은 이 행의 일부다
+    if len(qb) >= 3 and any(qb in nb and (not qg or qg == ng) for nb, ng in (_이름정규(n, 설) for n in 이)):
+        다바 = [nb for nb, _g in (_이름정규(n, 설) for n in 다)]
+        if any(qb in nb for nb in 다바):
+            return "다른 행"                            # 이 줄 이름의 일부(「급여부채 · 회전일수」)를 다른 행 · 다른 칸 이름도 가진다
+        return "이 행"                                  # 이 줄만 가진 일부 이름(「장기종업원급여 · 공급자금융」)
+    if any(qb == _이름정규(n, 설)[0] for n in 이):
+        return "다른 행"                                # 바탕은 같으나 갈래를 다르게 적은 이름
     return None
 
 
@@ -3409,6 +3515,10 @@ def _마디규칙(w, 끝, 규칙들, 설, 완료=False):
             if r.get("사실받음") and _사실마디(w, 설):        # 고침 49회(A35-4). 사업 사실(매출 · 지급 · 보유 · 계약)의 진행 · 미래형은 까닭 사실이다
                 continue
             for m in re.finditer(r["꼴"], 글):
+                if r.get("사실받음"):
+                    앞잇 = list(re.finditer(r"(?:고|며|으며|지만|는데)\s+|,\s*", 글[:m.start()]))
+                    if 앞잇 and _사실마디(글[앞잇[-1].end():], 설):
+                        continue                        # 고침 51회(E37-6). 「동의 절차는 끝났고 계약은 이어지고 있다」 는 뒤 잇는 마디만 사업 사실로 본다
                 if 막 and re.match(막, 글[m.end():]):
                     continue
                 if r.get("앞막는꼴") and re.search(r["앞막는꼴"], 글[:m.start()]):
@@ -3451,10 +3561,20 @@ def _사실마디(w, 설):
     사, 막 = _마디꼴(설, "사실마디꼴"), _마디꼴(설, "사실막는결정꼴")
     try:
         주 = _마디꼴(설, "결정대상주어꼴")                # 고침 50회(C36-3). 서술어에 가장 가까운 주어가 결정 대상(분류 · 금액 · 처리 · 비율)이면 사실이 아니다
-        주들 = re.findall(r"([가-힣A-Za-z]+?)\s*(?:은|는|이|가|도)(?=\s|$)", w)
-        if 주 and 주들 and re.search(r"%s$" % 주, 주들[-1]):
-            return False
-        return bool(사 and re.search(사, w) and not (막 and re.search(막, w)))
+        주들 = list(re.finditer(r"([가-힣A-Za-z]+?)\s*(?:은|는|이|가|도)(?=\s|$)", w))
+        if 주 and 주들:
+            끝주 = 주들[-1]
+            앞글 = w[:끝주.end()]
+            꼬 = _마디꼴(설, "결정대상꼬리꼴")              # 고침 51회(E37-5). 「분류 기준은 · 원가율 판단 기준은」 의 복합 명사도 결정 대상이다
+            흐앞, 흐주 = _마디꼴(설, "사업흐름앞꼴"), _마디꼴(설, "사업흐름주어꼴")
+            if 흐앞 and 흐주 and re.search(r"(?:%s)\s*(?:%s)\s*(?:은|는|이|가|도)$" % (흐앞, 흐주), 앞글) and \
+                    not re.search(r"(?:%s)\s*(?:%s)\s*(?:은|는|이|가|도)$" % (주, 흐주), 앞글):
+                pass                                    # 고침 51회(E37-6). 「매입 금액 · 고객 수 · 처리 대수」 는 사업 흐름의 양이다(「분류 금액」 은 결정 대상)
+            elif re.search(r"%s$" % 주, 끝주.group(1)) or (꼬 and re.search(r"(?:%s)\s*(?:%s)\s*(?:은|는|이|가|도)$" % (주, 꼬), 앞글)):
+                return False
+        무 = _마디꼴(설, "사실무관구꼴")                  # 고침 51회(E37-6). 「분류와 별개로 매출은 늘 것이다」 의 분류는 결정 말이 아니다
+        w막 = re.sub(무, " ", w) if 무 else w
+        return bool(사 and re.search(사, w) and not (막 and re.search(막, w막)))
     except re.error:
         return False
 
@@ -3509,6 +3629,7 @@ def _다툼수식(w, 설):
     다 = _마디꼴(설, "다툼말")
     if not 다:
         return None
+    w = re.sub(r"(?<=[가-힣A-Za-z0-9])\s+(?=\([^()]{1,12}\))", "", w)   # 고침 51회(E37-1). 「기타금융부채 (비유동)」 의 띄운 괄호도 이름에 붙인다
     m = re.search(다, w)
     if not m:
         return None
@@ -3547,6 +3668,8 @@ def _해소이행(w, 설, 행들, 연수식, 연글=None):
         한 = _마디꼴(설, "해소한정꼴")
         if 한 and re.search(한, v):
             return False
+        if _영어대상이름(v, 설) and not 이행:
+            return False                                # 고침 51회(E37-1). 영어 계정 이름은 영문 행 이름 표가 없어 이 행으로 보지 않는다
         if 수 and 수 < 내 and len(내) > 1 and not 이행:      # 고침 49회. 행이 둘 이상인 줄에서 한 행만 해소했으면 열린 다툼이 그 행의 것일 때만 받는다
             연수 = {n.lstrip("0") for n in re.findall(r"(?:13번\s*|(?i:\brow\s+))(\d{1,3})(?!\d)", 연글 or "")} & 내
             return bool(연수) and 수 >= 연수
@@ -3662,6 +3785,9 @@ def _마디끝판별(s, t=None):
         이전문, 이전대상 = -1, None
         완료 = False
         열린, 최근 = [], [None]                          # 고침 50회(C36-1). 이 행에 열린 다툼들([마디, 꾸밈])과 가장 가까운 앞 다툼(("이" | "다른", 마디))
+        차례 = []                                       # 고침 51회(E37-2). 다툼이 적힌 차례(("이" | "다른", 마디)). 「전자 · 후자」 는 이 차례로 푼다
+        지앞 = _마디꼴(설, "지시앞꼴") or r"(?<![가-힣])(?:전자|앞의\s*(?:이견|것|다툼|쟁점)|앞서\s*적은|먼저\s*적은)|(?i:\bthe\s+former\b)"
+        지뒤 = _마디꼴(설, "지시뒤꼴") or r"(?<![가-힣])(?:후자|뒤의\s*(?:이견|것|다툼|쟁점)|나중에\s*적은)|(?i:\bthe\s+latter\b)"
         내행 = {("%s" % n).lstrip("0") for n in 행들}
 
         def 딴행다툼(w):
@@ -3670,20 +3796,74 @@ def _마디끝판별(s, t=None):
             이 = _마디꼴(설, "이행말꼴")
             return bool(수 - 내행) and not (수 & 내행) and not (이 and re.search(이, w))
 
+        def 두주체(w, 이쪽):
+            """고침 51회(E37-2). 한 다툼 마디에 이 행과 다른 행이 함께 적혔으면 적힌 차례대로 [("이" | "다른", w)], 아니면 [(이쪽, w)]."""
+            이꼴_ = _마디꼴(설, "지시이행꼴") or r"(?<![가-힣])(?:이|해당|본)\s*(?:행|계정|항목|줄)(?![가-힣]*\s*(?:과|와)\s*같)|(?i:\bthis\s+row\b)"
+            자 = [(m.start(), "이") for m in re.finditer(이꼴_, w)]
+            for m in re.finditer(r"(?:13번\s*|(?i:\brow\s+))(\d{1,3})(?!\d)", w):
+                자.append((m.start(), "이" if m.group(1).lstrip("0") in 내행 else "다른"))
+            자.sort()
+            종 = [k for _p, k in 자]
+            if "이" in 종 and "다른" in 종:
+                낸 = []
+                for k in 종:
+                    if not 낸 or 낸[-1][0] != k:
+                        낸.append((k, w))
+                return 낸
+            return [(이쪽, w)]
+
         def 홀로(w):
             """해소 마디가 행 번호 · 이 행 말 · 계정 이름 없이 홀로 선 주어(그 이견은 · 이견은 · 후자는 · 그것은 · 쟁점은)인가."""
-            v = re.sub(r"(?<![가-힣])(?:그것|이것|후자|전자)", " ", w)
+            v = re.sub(r"(?<![가-힣])(?:그것|이것|후자|전자)|%s|%s" % (지앞, 지뒤), " ", w)
             if re.search(r"13번\s*\d|(?i:\brow\s+\d)|(?<![가-힣])행\s*\d|\d{1,3}\s*(?:번\s*)?행|(?:^|(?<=\s))\d{1,3}\s*(?:은|는|이|가|도|만)(?![가-힣\d])", v):
                 return False
             이 = _마디꼴(설, "이행말꼴")
             if 이 and re.search(이, v):
                 return False
+            if _영어대상이름(w, 설):
+                return False                            # 고침 51회(E37-1). 「the dispute on trade payables was resolved」 는 계정 이름을 단 해소다
             식 = _다툼수식(w, 설)
-            return not 식 or bool(re.fullmatch(r"(?:그|이|그런|이런|앞의?|앞서|위|해당|후자|그것|(?i:that|the|this))", 식))
+            return not 식 or bool(re.fullmatch(r"(?:그|이|그런|이런|앞의?|앞서|위|해당|후자|그것|뒤의?|앞서\s*적은|먼저\s*적은|나중에\s*적은|두|세|네|모든|(?i:that|the|this|both|all|these|those|the\s+two|the\s+three))", 식))
+
+        def 반대(e):
+            """고침 51회(E37-3). 열린 다툼 e 가 지난 반대(「감사인이 동의하지 않았다」)인가."""
+            return bool(re.search(_지난반대꼴, e[0]))
+
+        def 반대받음(e, w):
+            """고침 51회(E37-3). 해소 마디 w 가 지난 반대 e 를 받는가. 같은 주체 · 이 행 대상이어야 한다. 다른 행 번호 · 다른 행 이름 ·
+            다른 주체(반대 주체가 감사인인데 「회사는 동의했다」)의 해소는 받지 않는다."""
+            수 = {n.lstrip("0") for n in re.findall(r"(?:13번\s*|(?i:\brow\s+))(\d{1,3})(?!\d)", w)}
+            수 |= {n.lstrip("0") for n in re.findall(r"(?:^|(?<=\s))(\d{1,3})\s*(?:번\s*행\s*)?(?:은|는|이|가|도|만)(?![가-힣\d])", w)}
+            if 수 - 내행:
+                return False
+            주 = _마디꼴(설, "해소수식주체꼴")
+            if 주:
+                d = {re.sub(r"\s+", "", m.group(0)).lower() for m in re.finditer(주, e[0])}
+                r = {re.sub(r"\s+", "", m.group(0)).lower() for m in re.finditer(주, w)}
+                if d and r and not (d & r):
+                    return False
+            if _영어대상이름(w, 설):
+                return False
+            식 = _다툼수식(w, 설)
+            if 식 and not re.fullmatch(r"(?:그|이|그런|이런|앞의?|앞서|위|해당|(?i:that|the|this))", 식) and not (주 and re.fullmatch(주, 식)):
+                return _이름판정(식, 행들) != "다른 행"
+            return True
 
         def 닫기(w):
             """해소 마디 w 가 닫는 열린 다툼을 지운다. 「모두 · 둘 다」 는 다 닫는다. 홀로 주어는 가장 가까운 앞 다툼만 닫는다
             (그것이 다른 행 · 다른 대상의 다툼이면 이 행 다툼은 남는다). 그 밖은 `_해소이행` 이 이 행이라 하면 다 닫는다."""
+            if not 열린:
+                return
+            if any(반대(e) for e in 열린):            # 고침 51회(E37-3). 지난 반대는 같은 주체 · 이 행 대상의 해소만 닫는다
+                남 = [e for e in 열린 if 반대(e) and not 반대받음(e, w)]
+                열린[:] = [e for e in 열린 if not 반대(e)]
+                if 열린 or not 남:
+                    닫기1(w)
+                열린[:] = 남 + 열린
+                return
+            닫기1(w)
+
+        def 닫기1(w):
             if not 열린:
                 return
             모 = bool(re.search(r"(?<![가-힣])(?:모두|둘\s*다|다\s+(?=해소|해결|정리)|전부)|(?i:\bboth\b|\ball\b)", w))
@@ -3691,6 +3871,13 @@ def _마디끝판별(s, t=None):
             if 홀로(w) and 한 and re.search(한, w):
                 return                                  # 고침 50회(미국시험 15 새 4). 「it was resolved only for FY2025A」 는 한정 해소다
             if 홀로(w):
+                앞 = bool(re.search(지앞, w))
+                뒤 = bool(re.search(지뒤, w))
+                if not 모 and (앞 or 뒤) and len(차례) >= 2:
+                    k, 마 = 차례[-2] if 앞 else 차례[-1]  # 고침 51회(E37-2). 전자는 앞선 두 다툼 가운데 먼저 적힌 것, 후자는 나중 것
+                    if k == "이":
+                        열린[:] = [e for e in 열린 if e[0] != 마] if any(e[0] == 마 for e in 열린) else 열린[:-1]
+                    return
                 if 모:
                     열린[:] = []
                 elif 최근[0] is None or 최근[0][0] == "이":
@@ -3700,6 +3887,7 @@ def _마디끝판별(s, t=None):
             elif _해소이행(w, 설, 행들, 열린[0][1], 열린[0][0]):
                 열린[:] = []
         뺄 = list(표지)
+        문번 = {w: i for i, w in 마디들}
         for k, (i, w) in enumerate(마디들):
             끝 = _마디끝글(w, 설)
             대상 = _마디대상(w, 설, 행들)
@@ -3709,12 +3897,12 @@ def _마디끝판별(s, t=None):
             열 = _마디규칙(w, 끝, 설.get("열림"), 설, 완료)
             if 열 is None and _마디꼴(설, "양태대상꼴") and re.search(설["양태대상꼴"], w):
                 열 = _마디규칙(w, 끝, 설.get("양태"), 설, 완료)
-            있다 = bool(다 and re.search(다, w))
+            있다 = bool(다 and re.search(다, w)) or bool(re.search(_지난반대꼴, w))   # 고침 51회(E37-3). 영어 지난 반대(did not agree)도 다툼 마디다
             있대 = bool(대 and re.search(대, w))
             해소 = _마디해소(w, 설)
             if 열 is None and 해소 == "막힘":
                 열 = ("해소 아님", w)                     # 「해소됐는지 확인되지 않았다 · 해소됐다고 믿는다 · 해소됐다면」 은 해소가 아니다
-            if 열 is not None and 있다 and 열[0] == "미완" and re.search(r"(?:않|못)았|못했", w) and \
+            if 열 is not None and 있다 and 열[0] == "미완" and re.search(r"(?:않|못)았|못했|(?i:\bdid\s+not\b|\bdidn't\b)", w) and \
                     any(_마디해소(x, 설) is True for _j, x in 마디들[k + 1:]):
                 열 = None                                # 고침 50회(C36-6). 지난 「동의하지 않았다」 뒤 해소 마디(해소됐다 · 동의했다)가 오면 다툼 길로 본다(「X 로 확정했다」 만으로는 받지 않는다)
             if 열 is None and 있다:
@@ -3736,7 +3924,7 @@ def _마디끝판별(s, t=None):
                     if q and not ((막 and re.match(막, w[q.end():])) or (앞막 and re.search(앞막, w[:q.start()]))):
                         열 = ("대기 없음", q.group(0))
                         break
-            if 열 is None and 남은다툼 is not None and not 있다 and 지금있음 and re.search(지금있음, 끝):
+            if 열 is None and 남은다툼 is not None and not 있다 and 지금있음 and re.search(지금있음, 끝) and not _사실마디(w, 설):
                 열 = ("다툼 지금 있음", 끝)                 # 고침 49회(A35-1). 「이견이 있었고 지금도 있다 · 아직 남아 있다」 는 뒤 확정과 무관하게 열림
             if 완료꼴 and re.search(완료꼴, w):
                 완료 = True
@@ -3761,34 +3949,46 @@ def _마디끝판별(s, t=None):
                 없음 = _마디꼴(설, "다툼없음꼴")
                 이해 = 남은다툼 is None or _해소이행(w, 설, 행들, 남은수식, 남은다툼)     # 고침 49회(A35-1). 다른 행 · 다른 쟁점 · 다른 주체의 해소는 이 행 이견을 닫지 않는다
                 if 해소 is True:
-                    if not 열린 and 대상 not in ("다른 행", "출처") and not 딴행다툼(w) and not _해소이행(w, 설, 행들, _다툼수식(w, 설), w):
+                    해자 = re.search(설["해소꼴"], w)
+                    머 = w[:해자.start()] if 해자 else w      # 고침 51회(E37-4). 「disagreed and it was resolved only for row 46」 의 다툼 대상은 해소 말 앞에서 본다
+                    대머 = _마디대상(머, 설, 행들) if 머 != w else 대상
+                    if not 열린 and 대머 not in ("다른 행", "출처") and not 딴행다툼(머) and re.search(다 or "(?!)", 머) and \
+                            not _해소이행(w, 설, 행들, _다툼수식(w, 설), w):
                         열린.append([w, _다툼수식(w, 설)])     # 고침 50회(미국시험 15 새 4). 한 마디의 「disagreed and it was resolved for row 37 · only for」 는 이 행 다툼이 남는다
                         최근[0] = ("이", w)
+                        차례.append(("이", w))
                     닫기(w)                             # 고침 50회(C36-1). 홀로 주어 해소는 가장 가까운 앞 다툼을 닫는다
                 elif 결해 and re.search(결해, 끝):
                     if 이해:
-                        열린[:] = []                    # 「쟁점이던 분류는 X 로 확정했다」 는 같은 마디에서 받는다
+                        열린[:] = [e for e in 열린 if 반대(e) and 문번.get(e[0]) != i]   # 「쟁점이던 분류는 X 로 확정했다」 는 같은 마디에서 받는다. 지난 반대는 남긴다(고침 51회 E37-3)
                 elif 없음 and re.search(없음, _다툼부정걷기(w, 설)) and not re.search(설.get("다툼겹부정꼴") or "(?!)", w):
                     if 이해:
                         열린[:] = []                    # 「이의 제기 기간이 지났고 이의는 없었다」
                 elif 대상 not in ("다른 행", "출처") and not (re.search(r"13번\s*\d{1,3}\s*(?:에서|으로|로|에)(?![가-힣])", w) and 대상 is None) \
                         and not 딴행다툼(w):
                     식 = _다툼수식(w, 설)
-                    딴 = bool(re.search(r"\S도\s+(?:\S+\s+){0,1}?$", w[:re.search(다, w).start()]) or re.search(r"(?:이견|쟁점|다툼|반대|이의)도", w)) or \
+                    딴 = bool(re.search(r"\S도\s+(?:\S+\s+){0,1}?$", w[:(re.search(다, w) or re.search(_지난반대꼴, w)).start()]) or re.search(r"(?:이견|쟁점|다툼|반대|이의)도", w)) or \
                         bool(식 and not re.fullmatch(r"(?:그|이|그런|이런|앞의?|앞서|위|해당|이\s*행(?:\s*분류)?|이\s*(?:계정|항목|줄))", 식))
                     if not 열린 or (딴 and not any(e[0] == w for e in 열린)):
                         열린.append([w, 식])            # 「이 행은 이견이 있었다. 회사도 이견이 있었다」 는 다툼 둘이다
                     최근[0] = ("이", 열린[-1][0])
+                    차례.extend((k, 열린[-1][0] if k == "이" else w) for k, _w in 두주체(w, "이"))
                 else:
                     최근[0] = ("다른", w)               # 고침 50회(C36-1). 다른 행 · 다른 대상의 다툼도 가장 가까운 앞 다툼이 된다
+                    둘 = 두주체(w, "다른")
+                    if any(k == "이" for k, _w in 둘) and not any(e[0] == w for e in 열린):
+                        열린.append([w, None])          # 고침 51회(E37-2). 「13번 46 과 이 행에 이견이 있었다」 는 이 행 다툼도 연다
+                    차례.extend(둘)
                 남은다툼, 남은수식 = (열린[0][0], 열린[0][1]) if 열린 else (None, None)
                 continue
             if 있대:
                 본 = True
+            if 해소 is True and not 열린 and not 차례 and not 있다 and _마디꼴(설, "대상없는해소꼴") and re.search(설["대상없는해소꼴"], w):
+                return "열림", re.sub(r"\s+", " ", w).strip()[:40], s    # 고침 51회(미국시험 16). 다툼을 적지 않은 「it was resolved」 는 무엇이 풀렸는지 모른다
             if 열린 and 해소 is True:
                 닫기(w)
             elif 열린 and 결해 and re.search(결해, 끝) and _해소이행(w, 설, 행들, 남은수식, 남은다툼):
-                열린[:] = []
+                열린[:] = [e for e in 열린 if 반대(e) and 문번.get(e[0]) != i]   # 고침 51회(E37-3). 「X 로 확정했다」 는 다른 문장의 지난 반대를 닫지 않는다(같은 문장 양보절 「않았으나 X 로 확정했다」 는 받는다)
             남은다툼, 남은수식 = (열린[0][0], 열린[0][1]) if 열린 else (None, None)
         if 남은다툼 is not None:
             return "미해소", re.sub(r"\s+", " ", 남은다툼).strip()[:40], s
@@ -3826,7 +4026,7 @@ def _마디닫힘걷기(s):
                     열린 = None
                 continue
             규 = _마디규칙(w, _마디끝글(w, 설), 설.get("열림"), 설)
-            if 규 and not (규[0] == "미완" and re.search(r"(?:않|못)았|못했", w)):   # 고침 50회(C36-6). 지난 「동의하지 않았다」 는 다툼 마디로 본다
+            if 규 and not (규[0] == "미완" and re.search(r"(?:않|못)았|못했|(?i:\bdid\s+not\b|\bdidn't\b)", w)):   # 고침 50회(C36-6). 지난 「동의하지 않았다」 는 다툼 마디로 본다
                 continue
             if _마디해소(w, 설) is True or (없음 and re.search(없음, _다툼부정걷기(w, 설)) and not re.search(설.get("다툼겹부정꼴") or "(?!)", w)):
                 # 마디의 값 · 결정 말은 남기고 다툼 구절(「이견이 없다 · 반대 의견은 제기되지 않았다」)만 걷는다. 고침 49회. 해소 말(철회했다)도 걷는다
@@ -3837,6 +4037,21 @@ def _마디닫힘걷기(s):
         return s
     except (re.error, IndexError, TypeError):
         return s
+
+
+def 마디열림판정(글, x=None, t=None):
+    """고침 51회(판정 37회차 F37-1 공용). 까닭 글 하나를 넘긴몫과 같은 차례(`_사유정규` 뒤 `_마디끝판별`)로 갈라 「이 마디들이 열림인가」 를 한 번에 낸다.
+    x 는 장부 줄(이 줄 이름 맞대기에 쓴다, 없으면 None), t 는 그 줄의 구조 대상(`_구조대상`, 없으면 None).
+    돌려주는 것 (열림, 판정, 조각): 열림은 판정이 「열림」 · 「미해소」 이면 참. 판정은 「열림」 · 「미해소」 · 「닫힘」 · None, 조각은 그 마디 글(앞 40자).
+    사람닫음 · ⑭ 처럼 다른 곳이 같은 글을 넘긴몫과 같게 가르려면 이 함수를 부른다(마디 함수를 따로 부르지 않는다). 미루기꼴 · 빈말 판별은 담지 않는다."""
+    s = _사유정규(re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", "%s" % (글 or "")).strip())
+    옛 = (_마디줄.get("x"), _마디줄.get("t"))
+    _마디줄["x"], _마디줄["t"] = x, t
+    try:
+        판, 조각, _뺀 = _마디끝판별(s, t)
+    finally:
+        _마디줄["x"], _마디줄["t"] = 옛
+    return 판 in ("열림", "미해소"), 판, 조각
 
 
 def _까닭글검사(사유, 설, x, t=None):
@@ -4806,11 +5021,11 @@ def _영어사유거절(s, 설, 구조=True, x=None):
                     "어느 공시 · 주석에서 그 값을 읽었는지 적습니다" % 초.group("n").strip())
         결 = re.search((_가림설정().get("영어값결정") or {}).get("꼴") or "(?!)", s2)
         줄일 = [float(v) for v in re.findall(r"(\d+(?:\.\d+)?)\s*일", "%s" % ((x or {}).get("글") or ""))]
-        if 결 and (결.group("u") or "").lower().startswith("day") and 줄일 and re.match(r"(?i)agreed", 결.group(0)):
+        if 결 and (결.group("u") or "").lower().startswith("day") and re.match(r"(?i)agreed", 결.group(0)):
             v = float(결.group("v").replace(",", ""))           # 고침 50회(미국시험 15 · 13회차 6 잔여). 「agreed with the auditor at 46 days」 의 값이 줄의 지금 일수와 다르면 받지 않는다
-            if not any(abs(v - w) <= max(0.5, 0.005 * w) for w in 줄일):
+            if not any(abs(v - w) <= max(0.5, 0.005 * w) for w in 줄일):   # 고침 51회(미국시험 16). 줄 글에 일수가 없는 줄(인건비 · 공사 중 자산)도 같게 거절한다(회사마다 판정 통일)
                 return ("영어 사유의 합의 값 「%s」 이 이 줄 글의 일수(%s)에 없습니다. The agreed value is not the current value. 가정 칸을 그 값으로 고치고 다시 돌리거나, "
-                        "지금 값을 둔 까닭과 출처를 적습니다" % (결.group(0).strip(), " · ".join("%g일" % w for w in 줄일[:4])))
+                        "지금 값을 둔 까닭과 출처를 적습니다" % (결.group(0).strip(), " · ".join("%g일" % w for w in 줄일[:4]) or "없음"))
         못 = [w for w in _영어사실못맞댐(s2, 설, x) if w.startswith(("출처에서", "원문에 없는", "원문에 있는", "원문에서 확인하지", "맞대 보지 못한", "무엇을 봤는지", "셈이 맞지", "결정 값과 다른"))]
         if 못:
             return "영어 사유의 %s. 원문에서 확인한 사실만 적습니다(The cited figure, note or absence claim does not match the filings)" % " · ".join(못)
@@ -5806,6 +6021,7 @@ def _사유재료짓기(줄, 폴더, 설=None):
     이름: 원천 조립의 태그 이름 · 못 찾은 이름 · 물음 이름 · 계정명, 가정 구조의 이름, 결합 · 거친 바퀴의 손잡이 이름, 판단값 `항목말`."""
     설 = 설 if 설 is not None else 정렬설정()[1]
     _사유재료["폴더"] = 폴더                              # 고침 43회(J29-9). 영어 사유의 출처 수를 맞댈 원문 자리
+    _사유재료["행구성"] = {}
     셈 = {}
     for x in 줄 or []:
         for w in set(_사유낱말들(x.get("글"), 설)):
@@ -5840,6 +6056,11 @@ def _사유재료짓기(줄, 폴더, 설=None):
                     이름더(y.get(이칸))
                     if 칸 == "물음" and "%s" % (y.get("번호") or "") and y.get(이칸):
                         행.setdefault("%s" % y["번호"], []).append(re.sub(r"\s+", "", "%s" % y[이칸]))
+        구성 = {}                                         # 고침 51회(E37-1). 구획 자동 배치 구성 이름(행마다). 다른 행 이름 맞대기에만 쓴다
+        for y in 원.get("구획자동") or []:
+            if isinstance(y, dict) and "%s" % (y.get("행") or "") and y.get("계정명"):
+                구성.setdefault("%s" % y["행"], set()).add(re.sub(r"\s+", "", "%s" % y["계정명"]))
+        _사유재료["행구성"] = 구성
         가 = _읽기(_가정파일(폴더))
 
         def 훑기(o):
@@ -5984,6 +6205,9 @@ def 사유검사할줄(x, 설):
     return bool(re.search(r"근거\.\d+", "%s" % (x.get("글") or ""))) or x.get("출처") in ("가정 근거", "동인 진단")
 
 
+_사이못닫음시각 = {}
+
+
 def _사유표(장부, 옛키로=False):
     """장부 파일의 {키: 사유}. 내용 없는 사유로 닫지 못한 줄(`사유못닫음`)의 사유도 실어 다시 잰다(판정 8회차 S8-4).
     옛키로 = True 면 {옛키: 사유}(판정 9회차 H9-5. 글에 묶인 줄의 표지 뺀 키로 잇는다)."""
@@ -5997,8 +6221,13 @@ def _사유표(장부, 옛키로=False):
         _옛칸사유키.clear()
         _옛묶임사유.clear()
         _확인표.clear()
+        _사이못닫음시각.clear()                            # 미국 고침 16회(미국시험 16 새 3)
     for x in ((장부 or {}).get("줄") or []) if isinstance(장부, dict) else []:
         if isinstance(x, dict):
+            # 미국 고침 16회(미국시험 16 새 3). `--사유` 로 거절된 사이닫힘값 사유를 장부 `사유못닫음` 에 남긴 시각(다시 잴 때 잇는다)
+            y = x.get("사유못닫음")
+            if not 옛키로 and isinstance(y, dict) and y.get("시각") and ("%s" % x.get("키") or "").startswith("사이닫힘값:"):
+                _사이못닫음시각[x["키"]] = (y.get("사유"), y["시각"])
             v = x.get("사유") or ((x.get("사유못닫음") or {}).get("사유") if isinstance(x.get("사유못닫음"), dict) else None)
             k = x.get("옛키") if 옛키로 else x.get("키")
             # 고침 31회. 사유와 함께 적은 확인 값(`--확인`). 닫히지 못한 줄은 `사유못닫음.확인` 에 남는다
@@ -6364,6 +6593,48 @@ def _원천물음행대조(글, x):
     return None, (" / ".join(경) if 경 else None)
 
 
+def _급변행값(가정, q):
+    """미국시험 16회 새 7(ABBV 34). 열간 급변 물음(sec_원천 `급변행`)의 13번 행 지금 값 {"행", "값": {열: 값}}. 물음이 아니거나 값이 없으면 None."""
+    r = (q or {}).get("급변행")
+    if r is None:
+        r = (q or {}).get("상쇄행")                        # 열마다 넓은 태그 상쇄 물음(sec_원천)도 열 값 물음이다
+    if not isinstance(r, int) or isinstance(r, bool):
+        return None
+    v = ((가정.get("원천") or {}).get("%d" % r)) if isinstance(가정.get("원천"), dict) else None
+    값 = {c: float(w) for c, w in (v.items() if isinstance(v, dict) else ()) if isinstance(w, (int, float)) and not isinstance(w, bool)}
+    return {"행": r, "값": 값} if 값 else None
+
+
+_급변금액꼴 = re.compile(r"(?<![\d.\-/])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?)(?![\d,\-/])")
+
+
+def _급변값대조(글, x):
+    """미국시험 16회 새 7(ABBV 34). 열간 급변 물음은 열마다 값을 확인해 적으라는 값 물음이다. 사유의 금액(쉼표 수 · 세 자리 넘는 수, 연도 · 문서 번호 뺌)
+    가운데 13번 그 행의 지금 값(어느 실적 열이든, 반올림 폭)과 맞는 것이 없으면 닫지 않는 까닭을 낸다. 금액이 없어도 닫지 않는다.
+    사유를 받은 뒤 행 값이 바뀌면 다음 판에서 같은 셈으로 다시 열린다. 해당 없으면 None."""
+    급 = (x or {}).get("급변")
+    if not (isinstance(급, dict) and isinstance(급.get("값"), dict) and 급["값"]):
+        return None
+    s = re.sub(r"\s+", " ", "%s" % (글 or ""))
+    수 = []
+    for m in _급변금액꼴.finditer(s):
+        t = m.group(1)
+        if "," not in t and re.fullmatch(r"(?:19|20)\d{2}", t):
+            continue
+        if re.search(r"(?i)(?:\brows?|\bnotes?|\bitem|행)\s*$", s[max(0, m.start() - 8): m.start()]):
+            continue                                         # 행 번호 · 주석 번호는 금액이 아니다
+        수.append((t, float(t.replace(",", ""))))
+    값 = 급["값"]
+    표 = " · ".join("%s %s" % (c, format(v, ",.0f")) for c, v in 값.items())
+    if not 수:
+        return ("이 줄은 열마다 값을 확인하는 물음입니다. 13번 %d 의 지금 값(%s) 가운데 확인한 열의 값을 출처와 함께 사유에 적습니다(예: 「%s per the balance sheet」). "
+                "값 없이 까닭만 적은 사유로는 닫지 않습니다" % (급["행"], 표, "%s %s" % (list(값)[-1], format(list(값.values())[-1], ",.0f"))))
+    if not any(abs(a - v) <= max(0.005 * abs(v), 1.0) for _t, a in 수 for v in 값.values()):
+        return ("사유의 금액 %s 이 13번 %d 의 지금 값(%s)과 맞지 않습니다. 사유를 적은 뒤 행 값을 바꿨거나 다른 값을 적었습니다. 지금 값을 출처와 함께 적거나, "
+                "사유의 값으로 13번 행을 고친 뒤 다시 돌립니다" % (" · ".join(dict.fromkeys(t for t, _a in 수)), 급["행"], 표))
+    return None
+
+
 def _원천물음결정글(글, x):
     """미국시험 14회 새 9(GM · CAT 「Added to row N」, DE README 「not put in any row」 단독). 원천 물음 줄의 영어 사유가 행 결정(원천물음행꼴)이나
     모델 밖 결정(원천물음행밖꼴)을 적었는데 영어 결정 말 꼴에 없어 거절되면, 그 결정 대목을 결정 말 꼴(placed in row N · left out of the model)로
@@ -6457,6 +6728,9 @@ def 사유붙이기(줄, 사유표, 건너뛸키=None, 옛키표=None, 폴더=No
             x["사유못닫음"] = {"사유": v, "까닭": 까}
             if 확 is not None:
                 x["사유못닫음"]["확인"] = 확
+            시 = _사이못닫음시각.get(찾키)                     # 미국 고침 16회(미국시험 16 새 3). 같은 사유의 거절 시각을 잇는다
+            if 시 and 시[0] == v:
+                x["사유못닫음"]["시각"] = 시[1]
         else:
             x["사유"] = v
             if 확 is not None:
@@ -7873,7 +8147,16 @@ def 사이미실행까닭(가정, 폴더):
     if d.get("재무기준일") != F or d.get("평가기준일") != T:
         return ("`_raw/사이자본거래.json` 의 날짜(%s · %s)가 가정(%s · %s)과 다르다(가정보다 낡은 파일)"
                 % (d.get("재무기준일"), d.get("평가기준일"), F, T))
-    return None
+    return _사이옛산출(d)
+
+
+def _사이옛산출(d):
+    """미국 고침 16회(미국시험 16 새 2). 미국 산출이 옛 키트로 지은 판(F앞값 · 사이문서 따위 없음)이면 까닭 글(`사이자본거래.옛산출까닭`), 아니면 None."""
+    try:
+        import 사이자본거래 as _사이                                  # noqa: PLC0415
+        return _사이.옛산출까닭(d)
+    except Exception:                                              # noqa: BLE001
+        return None
 
 
 def 사이미실행길(가정이름=None):
@@ -7883,14 +8166,24 @@ def 사이미실행길(가정이름=None):
             "`python 스크립트/공시채움.py %s --적기`). 그 뒤 자체검사 · 넘긴몫을 다시 돌린다" % (g, g, g))
 
 
-def _사이확인불가줄(가정, 폴더, 앞줄=None):
+def _사이확인불가줄(가정, 폴더, 앞줄=None, 옛봄=False):
     """us3 NIKE 133 · Adobe 132 · 135. `_raw/사이자본거래.json` 의 확인 불가가 닿은 13번 131~135 칸 가운데 사람이 닫지 않은 칸마다 critical 줄 하나
     (키 `사이확인불가:<번호>`). 빈칸 · 도구 0 은 엔진이 0 으로 읽어 이월 다리에서 그 거래가 빠진다. 판정은 `사이자본거래.열린칸`(공시채움 ⑦ · 자체검사와 같다).
     어떤 사유 · 확인으로도 닫지 않고(`엔진안닿음` 칸에 거절 글), 기준일 열에 값을 적고 원천근거 셋째 칸을 「사람 확인」 · 「없음 확인」 으로 적으면 사라진다.
     앞줄(이미 모은 줄)에 같은 칸의 자체검사 경보 줄이 있으면 빼서 한 줄로 보인다(자체검사 관문은 그 경보를 따로 센다)."""
     p = os.path.join(폴더, "사이자본거래.json")
     미실행 = 사이미실행까닭(가정, 폴더)
-    if 미실행:                                                     # 미국시험 4회차 새 결함 1. F ≠ T 인데 사이 파일이 없거나 낡았다
+    옛 = _사이옛산출(_읽기(p)) if 미실행 else None
+    if 미실행 and 옛 and not 옛봄:
+        # 미국 고침 16회(미국시험 16 새 2). 날짜는 맞는데 옛 키트로 지은 산출이다. 다시 돌리라는 줄을 세우고(관문이 막는다) 나머지 줄도 그대로 본다
+        길 = 사이미실행길()
+        if 앞줄 is not None:
+            앞줄[:] = [x for x in 앞줄 if not ("%s" % x.get("출처") or "").startswith("자체검사") or "사이 자본거래를 확인하지 않았다" not in ("%s" % x.get("글"))]
+        옛줄 = [{"키": "사이미실행", "출처": "사이자본거래", "종류": "critical", "번호": None,
+                "글": "사이 자본거래 산출이 옛 판이다: %s. 닫는 길: %s" % (옛, 길),
+                "상태": "미결", "닫힘까닭": None, "엔진안닿음": "이 줄은 사유나 확인으로 닫지 않는다. 닫는 길: %s" % 길, "닫는길": 길}]
+        return 옛줄 + _사이확인불가줄(가정, 폴더, 앞줄, 옛봄=True)
+    if 미실행 and not 옛봄:                                        # 미국시험 4회차 새 결함 1. F ≠ T 인데 사이 파일이 없거나 낡았다
         길 = 사이미실행길()
         if 앞줄 is not None:                                       # 같은 뜻의 자체검사 경보 줄은 빼서 한 줄로 보인다(자체검사 관문은 따로 센다)
             앞줄[:] = [x for x in 앞줄 if not ("%s" % x.get("출처") or "").startswith("자체검사") or "사이 자본거래를 확인하지 않았다" not in ("%s" % x.get("글"))]
@@ -8206,6 +8499,8 @@ def _닫음까닭엔진(사유, 설, x, 확인=None, 장부=False):
             까 = 닫음까닭(결글, 설, x, 확인, 장부)
     if not 까 and (x or {}).get("종류") == "원천 물음" and (x or {}).get("행상태"):
         까 = _원천물음행대조(사유, x)[0]                   # 미국시험 13회 새 3. 행 결정이 가정 13번 기준일 열과 어긋나면 닫지 않는다
+    if not 까 and (x or {}).get("종류") == "원천 물음" and (x or {}).get("급변"):
+        까 = _급변값대조(사유, x)                          # 미국시험 16회 새 7. 열간 급변 사유의 금액을 지금 행 값과 맞댄다
     if not 까 and _의견값물음(x) and not _값사유(_값사유글(사유)) and not re.search(_값물음설정().get("의견값말꼴") or "(?!)", "%s" % (사유 or "")):
         # 고침 46회(판정 32회차 V32-5). 검토 의견 줄도 이중 반영 · 겹침 · 두 번 셈을 말하면 값 물음이다. 분류만 적은 사유로 닫지 않는다
         return ("이 검토 의견은 분류와 함께 값을 묻습니다(이중 반영 · 겹침, 판단값 `넘긴몫사유.값물음.의견종류`). 분류만 적은 사유로는 닫지 않습니다. "
@@ -10650,11 +10945,25 @@ def _결정대상조각(s, t, 확인, x=None):
     return 낸, 셈, 지셈
 
 
+def _분류금액사실걷기(s, t):
+    """고침 51회(판정 37회차 헛 까닭경보). 분류 줄에서 잔액 · 한도 사실 문장(판단값 `넘긴몫까닭경보.가림.분류금액사실꼴`,
+    「장기종업원급여부채는 21억원이다 · 약정 한도는 50억이다」)은 결정 말 · 금액 값으로 읽지 않게 걷는다. 분류 줄이 아니면 그대로."""
+    if not (isinstance(t, dict) and t.get("갈래") == "분류" and not t.get("스위치")):
+        return s
+    꼴 = _가림설정().get("분류금액사실꼴")
+    if not (isinstance(꼴, str) and 꼴):
+        return s
+    try:
+        return re.sub(꼴, " ", s)
+    except re.error:
+        return s
+
+
 def _결정대상맞춤(낸, s, t, 확인, x=None):
     """종전 조각 목록 낸에 결정 대상 조각을 더한다. 결정 꼴이 있고 모두 지금 값을 가리키면 종전 숫자 조각(사실 숫자 · 값 말)을 뺀다.
     고침 35회(판정 21회차). 절마다 그 줄의 결정 자리와 같은 종류의 값이 지금 값과 다르게 나오면 동사가 무엇이든 경보(`_값먼저`).
     결정이 모두 지금 값을 가리키고 값 먼저 경보가 없으면 종전 분류 · 글수 · 부정 표지 조각(「다른 분류 「이자부부채」」 · 「어느 행인지 없음」)도 뺀다."""
-    결, 셈, 지셈 = _결정대상조각(_사실마디걷기(s), t, 확인, x)     # 고침 49회(헛 까닭경보). 사업 사실 마디(「잔액이 매출을 따른다」)의 동사는 결정 말이 아니다
+    결, 셈, 지셈 = _결정대상조각(_사실마디걷기(_분류금액사실걷기(s, t)), t, 확인, x)     # 고침 49회(헛 까닭경보). 사업 사실 마디(「잔액이 매출을 따른다」)의 동사는 결정 말이 아니다
     제행 = {("%s" % r[0]).lstrip("0") for r in ((t or {}).get("행") or []) if isinstance(r, (list, tuple)) and r}
     결 = [w for w in 결 if not (re.match(r"결정 말 「13번\s*(\d{1,3})\s*(?:에\s*)?넣", w) and re.match(r"결정 말 「13번\s*(\d{1,3})", w).group(1).lstrip("0") in 제행)]   # 고침 49회. 「13번 N 에 넣었다」 의 N 이 이 줄 행이면 지금 분류다
     try:
@@ -10966,7 +11275,7 @@ def _값먼저(s, t, 확인, x=None):
         머절 = bool(머 and 머.match(절))
         결있 = 머절 or bool(결 and 결.search(절)) or bool(isinstance(먼.get("수기준끝꼴"), str) and re.search(먼["수기준끝꼴"], 절))
         항목수 = bool(항목 and len(항목) >= 4 and any(len(w) >= 2 and 항목.startswith(w) for w in re.findall(r"([가-힣A-Za-z]+)\s*-?\d", 절)))
-        if 갈 == "분류":
+        if 갈 == "분류" and _분류금액사실걷기(절, t).strip():
             for 키, 말 in (("일부꼴", "일부 몫만 분류, 소비처는 행 전체에 걸린다"), ("분류줄값끝꼴", "분류 줄에 금액 값")):
                 try:                                   # 고침 36회. 「3.83조 가운데 1조만 비영업자산」 · 「…검토 결과 15억이다」(사실 꼴 절이어도 본다)
                     mq = re.search(먼[키], 절) if isinstance(먼.get(키), str) and 먼[키] else None
@@ -11050,6 +11359,13 @@ def _값먼저(s, t, 확인, x=None):
             elif 주:
                 지 = {_붙임((결정대조설정().get("별칭") or {}).get(주[1], 주[1]))}
             가림 = 절
+            try:                                        # 고침 51회(판정 37회차 헛 까닭경보). 이 줄 행 이름(기타유동금융부채 · 유동차입금) 안의 분류 말은 분류로 읽지 않는다
+                표붙 = {_붙임(k) for k in 표}
+                for n in sorted(_줄이름들(x, tuple("%s" % r[0] for r in t.get("행") or [] if r), t)[0], key=len, reverse=True):
+                    if len(n) >= 3 and n not in 표붙 and any(k and k in n for k in 표붙) and re.search(r"[가-힣]", n):
+                        가림 = re.sub(r"\s*".join(re.escape(c) for c in n), " ", 가림)
+            except (re.error, TypeError):
+                pass
             지0 = 지
             # 고침 38회(판정 24회차 B24-2). 여러 행 줄은 분류 이름마다 바로 앞 행 말(「37 은 · 35 도」)의 지금 값과 견준다(「37 은 이자부부채고 35 도 이자부부채」)
             머행 = [(q.start(), q.group(1)) for q in re.finditer(r"(?<![\d.,%A-Za-z-])(?:13번\s*)?(\d{1,3})\s*(?:은|는|도|행은|행도|을|를)(?=\s)", 절)
@@ -12468,6 +12784,22 @@ def main():
             if k in (x["키"], x.get("옛키")):
                 # 판정 15회차. 결정이 가정과 다르면 막는다(판정 16회차 엔진 안 읽음 행). 고침 31회: 구조 줄은 확인 값으로만 닫는다
                 까 = _닫음까닭엔진(글, 사설, x, a.확인)
+                if 까 and not a.보기 and ("%s" % x.get("키") or "").startswith("사이닫힘값:") and k == x.get("키"):
+                    # 미국 고침 16회(미국시험 16 새 3). 거절된 사이닫힘값 사유를 장부 그 줄의 `사유못닫음` {사유, 까닭, 시각} 에 남긴다(Letter 가 영어 까닭을 단다).
+                    # 이 키 줄에 이미 받힌 사유가 있으면 그 사유를 두고 남기지 않는다(옛 값의 사유 · 옛칸사유와 새 거절이 같은 글로 섞이지 않게 새 사유 글과 시각을 둔다)
+                    받힌 = next((y.get("사유") for y in (옛.get("줄") or []) if isinstance(y, dict) and y.get("키") == k and y.get("사유")), None)
+                    if not 받힌:
+                        x.pop("사유", None)
+                        x.pop("확인", None)
+                        x["사유못닫음"] = {"사유": "%s (%s)" % (글, datetime.date.today().isoformat()), "까닭": 까,
+                                       "시각": datetime.datetime.now().isoformat(timespec="seconds")}
+                        _사유옛글.clear()
+                        사유붙이기(줄, _사유표(옛), 건너뛸키=k, 옛키표=_사유표(옛, True), 폴더=폴)
+                        io.open(낼, "w", encoding="utf-8").write(json.dumps({"줄": 줄, "쉰줄": (옛 or {}).get("쉰줄") or []}, ensure_ascii=False))
+                        장부쓰기(줄, 낼, a.가정)
+                        sys.stderr.write("키 %s 인 줄(%s, %s)을 닫지 않았습니다: %s. 거절한 사유와 까닭을 장부 그 줄의 사유못닫음에 남겼습니다\n"
+                                         % (k, x.get("종류"), _무게글(x), 까))
+                        sys.exit(입력오류)
                 if 까:                                    # 판정 8회차 S8-4. 내용 없는 사유로는 다른 자 줄을 닫지 않는다
                     # 고침 34회(판정 20회차 한섬). 칸을 고쳐 다시 돌리라는 거절 글(원천 물음 빈 분류 · 분류칸글 따위) 끝에는 까닭 꼬리를 붙이지 않는다
                     sys.stderr.write("키 %s 인 줄(%s, %s)을 닫지 않았습니다: %s%s\n"

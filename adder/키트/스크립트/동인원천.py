@@ -3031,6 +3031,33 @@ def _연환산매출(해, 기간=None):
          "소프트웨어 · 구독": (r"소프트웨어|SaaS|구독|클라우드\s*서비스|유지\s*보수\s*(매출|수익)|사용료\s*(매출|수익)", 3)}
 미국낱말필수 = {"숙박 · 운송 · 통신": (r"(?i)\b(passengers?|available seat|hotel rooms?|RevPAR|wireless subscribers|load factor|freight rates?|charter|occupancy)\b", 3),
            "소비재 브랜드": (r"(?i)\b(consumer products?|beverages?|snacks?|apparel|footwear|cosmetics|household products|foods?|tobacco|beauty|personal care|spirits)\b", 3)}
+
+
+def _낱말더함(표, 키, 꼴=False):
+    """미국시험 16회 새 5(VZ). 미국 유형 낱말 · 필수 낱말 · 맥락 제외에 더할 낱말(판단값 `동인원천문턱.json` 의 「키」 = {유형: [정규식 조각]}).
+    기존 꼴에 「또는」 으로 붙인다(대소문자 무시 · 낱말 경계). 꼴=True 면 맥락 제외 꼴(낱말 경계 없이)로 붙인다."""
+    더 = 문턱(키, {}) or {}
+    for 유, 조각 in (더.items() if isinstance(더, dict) else ()):
+        조각 = [x for x in (조각 or []) if isinstance(x, str) and x]
+        if not 조각:
+            continue
+        붙 = ("(?i:%s)" if 꼴 else r"(?i:\b(?:%s)\b)") % "|".join(조각)
+
+        def 잇기(p):
+            m = re.match(r"\(\?[aiLmsux]+\)", p)                # 앞머리 전역 꼴(「(?i)」)은 앞에 그대로 둔다
+            머 = m.group(0) if m else ""
+            return "%s(?:%s)|%s" % (머, p[len(머):], 붙)
+        if 꼴:
+            표[유] = 잇기(표[유]) if 유 in 표 else 붙
+        elif 유 in 표:
+            p, n = 표[유]
+            표[유] = (잇기(p), n)
+
+
+# 통신사(무선 · 유선 · 광통신) 낱말이 미국 표에 「wireless subscribers」 · 「spectrum」 뿐이라 VZ 가 「소프트웨어 · 구독」(spectrum licenses 의 licenses)으로 갔다
+_낱말더함(미국유형낱말, "미국유형낱말더함")
+_낱말더함(미국낱말필수, "미국낱말필수더함")
+_낱말더함(미국낱말맥락제외, "미국낱말맥락제외더함", 꼴=True)
 # 위탁 생산 · 합작 생산 · 지주 문장(사업의 내용 · Item 1) — 유형 신호의 재료. 강한 문장(팹리스 · 생산 시설 없음)이면 제조 유형을 위탁 생산으로 바꾼다
 _외주강re = re.compile(r"팹리스|fabless|(생산|제조)\s*(시설|설비|공장)\s*(을|를)?\s*(보유|소유)\s*하?\s*(지\s*)?(않|없)|자체\s*(생산|제조)\s*(시설|설비|공장)\s*(이|가|은|는)?\s*없|"
                     r"(?i:do(?:es)? not own or operate (?:any )?(?:wafer )?(?:fabrication|manufacturing)|outsourc\w*\s+(?:all|substantially all)\s+(?:of\s+)?(?:our\s+)?(?:manufactur|fabricat|production))")
@@ -3309,7 +3336,12 @@ def 유형고르기(점수, 낱말표, 재무, 근거=None, 신호=None):
                 r, 점수.get("제조", 0), " · ".join(앞선[:3])))
     if not 판정:
         후 = 보류후보(점수, 낱말표, 재무, 신)
-        if 후 and 후[0].get("상대우세"):
+        # 미국시험 16회 새 5(VZ). 재무 비율로 뺀 유형(재고 · 설비가 큰 회사의 소프트웨어 낱말)을 상대 우세가 되살렸다. 같은 비율 조건이면 정하지 않는다
+        if (후 and 후[0].get("상대우세") and 후[0]["유형"] == "소프트웨어 · 구독" and "클라우드 · 데이터센터" not in 판정
+                and (재무.get("재고÷매출", 0) >= 0.05 or 재무.get("유형자산÷매출", 0) >= 0.6)):
+            근거.append("%s: 보류 후보 중 상대 우세이나 재고 · 유형자산 비율(재고÷매출 %.2f · 유형자산÷매출 %.2f)로 정하지 않았다" % (
+                후[0]["유형"], 재무.get("재고÷매출", 0), 재무.get("유형자산÷매출", 0)))
+        elif 후 and 후[0].get("상대우세"):
             판정.append(후[0]["유형"])
             근거.append("%s — 낱말 문턱 미달이나 다른 유형보다 크게 앞선다(문턱 비율 %.2f · 둘째의 %.1f배 — 보류 후보 중 상대 우세)" % (
                 후[0]["유형"], 후[0]["문턱비율"], 후[0].get("둘째대비") or 0))
@@ -5012,6 +5044,9 @@ _직원나눔re = re.compile(r"(?i)" + _직원주어 + r"\s+(?:had|employed)\s+"
                        + r")\s+(?:" + _직원명사 + r")")
 _직원이름re = re.compile(r"(?i)(?-i:[A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,3})\s+(?:had|employed)\s+" + _직원약 + _직원수
                        + r"\s+(?:full[- ]time\s+)?(?:" + _직원명사 + r")")
+# 미국시험 16회 새 5(VZ 「Verizon has approximately 89,900 employees」). 현재형 동사(has · have · employs · employ) 꼴은 위 꼴이 모두 못 읽을 때만 쓴다
+_직원현재re = re.compile(r"(?i)" + _직원주어 + r"\s+(?:has|have|employs|employ)\s+" + _직원약 + _직원수
+                       + r"\s+(?:full[- ]time\s+)?(?:" + _직원명사 + r")")
 
 
 def _직원나눔(창):
@@ -5194,7 +5229,7 @@ def 미국본문읽기(폴더):
                     break
                 m = next((r.search(창) for r in _직원re if r.search(창)), None)
                 if m is None and n is None:
-                    m = _직원이름re.search(창)
+                    m = _직원이름re.search(창) or _직원현재re.search(창)
             if m:
                 낸["직원"][y] = 짝 if 짝 is not None else float(m.group(1).replace(",", ""))
                 낸["직원출처"][y] = "%s 「%s」" % (os.path.basename(p), _문장조각(창, m) if 짝 is None else m.group(0)[:200])

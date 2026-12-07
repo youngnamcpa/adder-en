@@ -91,6 +91,8 @@ import 기준일인자 as _기인                                         # noqa
 칸종류 = {"131": 유입종류, "132": ("자기주식취득",), "133": ("배당",), "134": 유입종류 + 주식만종류, "135": ("자기주식취득",)}
 칸양 = {"131": "현금", "132": "현금", "133": "현금", "134": "주식수", "135": "주식수"}
 칸 = {"유입현금": "131", "취득현금": "132", "배당현금": "133", "주식증가": "134", "주식감소": "135"}
+# 미국 고침 16회. 칸마다 없음 주장이 인용한 8-K 의 주제 · 사건을 맞댈 무리(판단값 `없음<무리>주제꼴` · `없음<무리>사건꼴`)
+칸무리 = {"131": "발행", "132": "매입", "133": "배당", "134": "발행", "135": "매입"}
 
 # ── 제목 → (종류, 역할). 차례가 중요하다(위가 먼저). None 종류 = 다리 밖(기록도 안 한다)
 제목규칙 = [
@@ -264,6 +266,11 @@ def _F미지급상태(F미지급, 총액):
     v = F미지급.get("값") or 0.0
     글 = ("F 미지급배당 %s(%s · %s)" % (_글수(v), F미지급.get("태그"), F미지급.get("끝")) if v
           else "F 재무상태표에 미지급배당이 없다(문턱 미지급배당태그 %s 가 F 에 없거나 0)" % "/".join(문턱["미지급배당태그"]))
+    앞 = F미지급.get("앞값") if isinstance(F미지급.get("앞값"), dict) else None
+    if not v and 앞 and F미지급.get("값") is None:
+        # 미국 고침 16회(미국시험 16 새 5, Verizon). 연말 10-K 에만 태그를 쓰고 분기에는 기타 유동부채 안에 두는 회사다. 「없다」 고 적지 않는다
+        글 = ("F 재무상태표에 미지급배당 태그가 없다. 앞 공시 %s %s 에 미지급배당 %s 이 있어 분기에는 기타 유동부채 · 미지급비용 안에 두는 회사로 보인다"
+              "(F 잔액이 0 이 아니다. 운전자본에 남으면 F 앞 선언 몫의 지급 현금도 (F, T] 에 빠질 몫이다)" % (앞.get("태그"), 앞.get("끝"), _글수(앞.get("값"))))
     여 = 문턱["미지급배당여유몫"]
     if not 총액:
         return ("없음", 글) if v <= 0 else ("모름", 글 + ": 선언 총액을 못 세워 견주지 못했다")
@@ -390,6 +397,12 @@ def 자리머리(F미지급):
     if F미지급 is None:
         return "미지급배당 자리 「모름」: F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음). 133 은 사람이 F 재무상태표 · 다음 10-Q 로 정한다"
     v = _수값(F미지급.get("값"))
+    앞 = F미지급.get("앞값") if isinstance(F미지급.get("앞값"), dict) else None
+    if not v and 앞 and F미지급.get("값") is None:
+        # 미국 고침 16회(미국시험 16 새 5, Verizon). 앞 10-K 에 DividendsPayableCurrent 2,937 이 있는데 「F 잔액 없음」 으로 적어 F 앞 선언 몫이 빠졌다
+        return ("미지급배당 자리 「F 태그 없음」: F 재무상태표에 미지급배당 태그가 없으나 앞 공시 %s %s 에 %s 이 있다(분기에는 기타 유동부채 안에 두는 회사로 보인다). "
+                "F 잔액은 0 이 아니다. 그 몫을 13번 브리지 차감 행(%s)으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다"
+                % (앞.get("태그"), 앞.get("끝"), _글수(앞.get("값")), _행글(문턱["미지급배당차감행"])))
     if not v:
         return ("미지급배당 자리 「F 잔액 없음」: F 재무상태표에 미지급배당이 없다(%s 가 F 에 없거나 0). 133 에는 F 뒤 선언 몫의 지급 현금만 적는다"
                 % "/".join(문턱["미지급배당태그"]))
@@ -987,7 +1000,12 @@ def 사람닫음까닭(가정, 번호, 열):
     # 출처 꼴은 가리지 않은 글(정)에서 찾는다(「May 31, 2026」 은 날짜 출처다)
     양정 = _양태가림(정)
     # 고침 50회 D36-3. 따옴표 안 옛 표지 인용(「"검토 중" 표기는 지웠다」)과 확정 완료 뒤의 다시 볼 예정 마디는 넘긴몫과 같게 걷고 본다(`마디걷기`)
-    양정 = 마디걷기(양정)
+    # 고침 51회 F37-2. 지난 진행(「확인 중이던 건」, 사람닫음걷는꼴) · 부정 풀이(「지금은 검토 중인 건 없음 · no reply is pending · 잠정치 아님 · not a draft」, 사람닫음풀이꼴)를 걷고,
+    # 자본 사건 말이 없는 사업 사실 마디(「광고주 계약이 이어질 예정이다」, 넘긴몫 사실마디꼴. 사람닫음사실막는꼴이 서면 걷지 않음)도 넘긴몫과 같게 걷는다
+    양정 = re.sub(문턱["사람닫음풀이꼴"], lambda q: " " * len(q.group(0)), 양정)
+    양정 = 마디걷기(양정, 사실더=문턱["사람닫음사실더꼴"], 사실막더=문턱["사람닫음사실막는꼴"], 걷는꼴=문턱["사람닫음걷는꼴"])
+    # 고침 51회 F37-2. 출처 이름 · 문서 제목 속 yet · 아직(판단값 열림판별출처이름꼴: 'Not Yet Adopted' · 「미지급 배당(아직 지급 전)」 표)은 미결이 아니다
+    양정 = re.sub(문턱["열림판별출처이름꼴"], lambda q: " " * len(q.group(0)), 양정)
     미 = next((x for x in re.finditer(문턱["사람닫음미결꼴"], 양정) if not _부정묶임(양정, x)), None)
     if 미:
         return "표지 뒤 출처 「%s」 에 미결 낱말 「%s」 이 있어 출처로 받지 않는다" % (re.sub(r"^[\W_]+", "", 글).strip()[:40], 미.group(0))
@@ -998,6 +1016,10 @@ def 사람닫음까닭(가정, 번호, 열):
            or any(_부정묶임(양정, x) for x in re.finditer(문턱["사람닫음미결꼴"], 양정)))
     # 고침 50회 D36-1. 부정된 사건(사람닫음부정사건꼴: not approved · did not declare · 결의하지 않음)도 없음 주장이다(양태 검사가 걸린다)
     없음 = 없음 or re.search(문턱["사람닫음부정사건꼴"], 양정)
+    # 고침 51회 F37-2. 자본 사건을 적은 없음 주장(판단값 사람닫음값사건없음꼴: 자기주식 취득 없음 · no buybacks · 배당 결의 없음)인데 기준일 열 값이 0 이 아니면
+    # 없음 표지와 같게 거절한다. 「미결 사항 없음 · pending: none」 같은 사건 없는 없음은 보지 않는다
+    if v != 0 and re.search(문턱["사람닫음값사건없음꼴"], 양정):
+        return "표지 뒤 출처 「%s」 는 사건 없음을 적었는데 기준일 열 값이 %s 이다(사건이 없으면 0, 값이 있으면 그 값의 출처)" % (re.sub(r"^[\W_]+", "", 글).strip()[:40], _글수(v))
     양 = re.search(문턱["사람닫음글양태꼴"], 양정) if 없음 else None
     # 고침 50회 D36-1. 전언(as management says) · 끝나지 않은 확인(not finished · incomplete · yet) · 예외 · 앞날(other than · except · 다만 · is expected ·
     # for now · 당분간 · 없을 것)이 글 어디든 있으면(인용 속은 빼고) 사람이 확인해 닫은 글이 아니다
@@ -1031,14 +1053,20 @@ def 사람닫음까닭(가정, 번호, 열):
     # 고침 49회 B35-3. 없음 주장이 없는 마디의 서술어 끝이 열림(넘긴몫 마디끝 판단값 `넘긴몫까닭경보.가림.마디끝` 의 열림 규칙:
     # which remains open · is expected next week · 다고 한다 · 회신은 다음 주)이면 닫지 않는다. 인용 속 글은 보지 않는다
     열 = 마디끝열림(re.sub(문턱["사람닫음인용꼴"], " ", 양정), 뺄꼴=문턱["사람닫음없음꼴"])
+    if 열 and 마디판별(re.sub(문턱["사람닫음인용꼴"], " ", 양정), 뺄꼴=문턱["사람닫음없음꼴"])[0] == "닫힘":
+        열 = None                                     # 고침 51회 F37-1. 넘긴몫 마디 판별이 해소로 닫은 글(「동의하지 않았다. 이후 동의했다」)은 열림이 아니다
     if 열:
         return ("표지 뒤 출처 「%s」 의 마디 「%s」 끝이 열림(%s 「%s」, 판단값 `넘긴몫까닭경보.가림.마디끝`)이라 출처로 받지 않는다"
                 % (re.sub(r"^[\W_]+", "", 글).strip()[:40], 열[2][:40], 열[0], 열[1]))
     # 고침 50회 D36-3. 넘긴몫 마디 판별(`_마디끝판별`)이 열림 · 미해소로 보는 글(괄호 안 진행 「(감사인 검토는 진행 중)」 · 「one is expected next quarter」)은 닫지 않는다
-    판, 조 = 마디판별(re.sub(문턱["사람닫음인용꼴"], " ", 양정), 뺄꼴=문턱["사람닫음없음꼴"])
-    if 판 in ("열림", "미해소"):
-        return ("표지 뒤 출처 「%s」 의 마디 「%s」 가 끝나지 않은 서술(%s, 판단값 `넘긴몫까닭경보.가림.마디끝`)이라 출처로 받지 않는다"
-                % (re.sub(r"^[\W_]+", "", 글).strip()[:40], (조 or "")[:40], 판))
+    # 고침 51회 F37-1. 넘긴몫과 같은 열림 판별(`열림판별`: 넘긴몫 판별 차례 + 판단값 열림판별덧꼴)을 부른다. 따옴표 지금 상태(「상태: "미결"」)도 보므로 인용을 걷지 않는다
+    # 위에서 받은 미결 낱말(부정과 묶임 · 「no buybacks pending」)과 명사 쓰임(사람닫음열림가림꼴: 지급예정일 · preliminary proxy)은 가리고 넘긴다
+    열글 = re.sub(문턱["사람닫음열림가림꼴"], lambda q: " " * len(q.group(0)), 양정)
+    열글 = re.sub(문턱["사람닫음미결꼴"], lambda q: q.group(0) if re.fullmatch(r"아직", q.group(0)) else " " * len(q.group(0)), 열글)   # 「아직 … 없다」 는 넘긴몫이 본다
+    판 = 열림판별(열글, 뺄꼴=문턱["사람닫음열림뺄꼴"])
+    if 판:
+        return ("표지 뒤 출처 「%s」 의 「%s」 가 끝나지 않은 서술(%s, 넘긴몫 판별과 판단값 `열림판별덧꼴`)이라 출처로 받지 않는다"
+                % (re.sub(r"^[\W_]+", "", 글).strip()[:40], (판[1] or "")[:40], 판[0]))
     if re.search(문턱["사람닫음출처꼴"], re.sub(문턱["사람닫음안내꼴"], " ", re.sub(문턱["사람닫음출처뺌꼴"], " ", 정))):
         return None
     return ("표지 뒤 출처 「%s」 에 출처 꼴(문서 종류 · 날짜 · 쪽 · 접수번호 · 공시 이름)이 없어 출처로 받지 않는다"
@@ -1198,6 +1226,79 @@ def 마디판별(글, 뺄꼴=None):
         return None, None
 
 
+_넘설보관 = {}
+
+
+def _넘사유설정(넘):
+    """고침 51회 F37-1. 넘긴몫 사유 판단값(`넘긴몫사유`, `정렬설정()[1]`)을 한 번만 읽어 둔다. 못 읽으면 빈 사전."""
+    if "값" not in _넘설보관:
+        try:
+            v = 넘.정렬설정()[1]
+        except Exception:                                   # noqa: BLE001
+            v = {}
+        _넘설보관["값"] = v if isinstance(v, dict) else {}
+    return _넘설보관["값"]
+
+
+def 열림판별(글, 뺄꼴=None):
+    """고침 51회 F37-1. 넘긴몫이 까닭 글의 「이 마디는 열림인가」 를 가르는 판별(`_까닭글검사` 의 열림 몫)을 넘긴몫과 같은 차례로 부른다.
+    차례: `_마디끝판별` 다음 `_주어미루기`, 잠정꼴(`_잠정찾기`), `_의견미결` · `_이견미결기본`, `_강한미루기`, `_미루기찾기`(까닭 · 사실이 붙으면 받음), `_미루기결정자리`.
+    빈말 · 최소글자 · 동어반복 · 영어 사실 같은 내용 검사는 부르지 않는다(사람닫음 · ⑭ 글은 출처 · 까닭 글이다). 행 정보 없이(x, t 없음) 부른다.
+    그 뒤 넘긴몫에 아직 없는 열림 꼴(판단값 `열림판별덧꼴`: 전언 · 끝나지 않은 확인 · 일부 확인 · 다시 보기로 함 · 오는 중 · 따옴표 지금 상태 · 당분간)을 본다.
+    부르기 전에 자기 몫 가림 꼴(`마디끝열림가림꼴`), 출처 이름 속 yet · 아직(`열림판별출처이름꼴`), 끝난 검토(`열림판별완료꼴`: 검토 완료 · 확인 끝)를 가리고,
+    뺄꼴을 주면 그 꼴이 서는 마디는 뺀다.
+    사람닫음과 ⑭ 가 이 한 함수로 열림을 본다. 열림이면 (판정 이름, 조각), 아니면 None.
+    합칠 때 바꿀 자리: 넘긴몫이 같은 판별을 공개 함수로 두면 이 몸통의 넘긴몫 함수 부름을 그 함수 하나로 바꾼다."""
+    넘 = _넘긴몫()
+    설마 = _마디끝설정()
+    if 넘 is None or not 설마 or not isinstance(글, str) or not 글.strip():
+        return None
+    try:
+        s = re.sub(문턱["마디끝열림가림꼴"], lambda m: " " * len(m.group(0)), 글)
+        s = re.sub(문턱["열림판별출처이름꼴"], " ", s)
+        s = re.sub(문턱["열림판별완료꼴"], " ", s)
+        s1 = s
+        if 뺄꼴:
+            마디들, _원 = 넘._괄호마디(넘._마디나눔(s, 설마), 설마)
+            s = ". ".join(w.strip().rstrip(".;,") for _i, w in 마디들 if w.strip() and not re.search(뺄꼴, w))
+            if not s.strip():
+                덧 = re.search(문턱["열림판별덧꼴"], s1)
+                return ("열림 꼴", 덧.group(0).strip()) if 덧 else None
+        설 = _넘사유설정(넘)
+        마, 마조, s마 = 넘._마디끝판별(s, None)
+        if 마 in ("열림", "미해소"):
+            return 마, (마조 or "")
+        주미, s미 = 넘._주어미루기(s마, 설, None, None)
+        if 주미:
+            return "주어 미루기", 주미
+        for 꼴 in 넘.결정대조설정().get("잠정꼴") or []:
+            m = 넘._잠정찾기(꼴, s)
+            if m:
+                return "잠정", m.group(0).strip()
+        이 = 넘._의견미결(s) or 넘._이견미결기본(s, None)
+        if 이 and s마 != s and not (넘._의견미결(s마) or 넘._이견미결기본(s마, None)):
+            이 = None
+        if 이 and 마 == "닫힘" and any(넘._마디꼴(설마, k) and re.search(설마[k], 이) for k in ("다툼말", "대기말")):
+            이 = None
+        if 이:
+            return "이견 미결", 이
+        강 = 넘._강한미루기(s미)
+        if 강:
+            return "강한 미루기", 강
+        미 = 넘._미루기찾기(s미, 넘._미루기꼴들(설))
+        if 미 and not (넘._꼴있음(s, 설.get("까닭꼴")) and len(넘._사유사실(s, 설, None)) >= 넘._설정수(설, "까닭사실최소", 2)):
+            return "미루기", 미
+        미 = 넘._미루기결정자리(s미, 설)
+        if 미:
+            return "미루기 결정 자리", 미
+        덧 = re.search(문턱["열림판별덧꼴"], s1)
+        if 덧:
+            return "열림 꼴", 덧.group(0).strip()
+    except (re.error, TypeError, IndexError, AttributeError, KeyError):
+        return None
+    return None
+
+
 def 마디걷기(글, 사실더=None, 사실막더=None, 걷는꼴=None):
     """고침 50회 D36-2 · D36-3. 부정 · 미결 꼴을 보기 전에 판별할 몫이 아닌 마디를 걷은 글(같은 길이 아님, 빈칸으로 바꿈).
     걷는 것: 따옴표 안 옛 표지 인용(넘긴몫 `표지인용꼴`), 부른 쪽이 준 걷는꼴, 앞 마디 확정 완료 뒤의 완료뒤막음 마디(「확정했고 다음 분기에 다시 볼 예정」),
@@ -1288,13 +1389,101 @@ def _사이출처표지(글, F, T):
     return None
 
 
+def _인용문서들(글, 산출, F, T):
+    """미국 고침 16회(미국시험 16 새 1). 없음 주장 글이 인용한 문서를 산출 `사이문서` 에서 찾는다. 돌려줌 [(토막, 문서 | None, 이름 | None)] |
+    None(산출에 `사이문서` 가 없다: 옛 산출). 인용은 둘이다. (1) 접수번호(판단값 `없음인용접수꼴`). 이름은 그 앞 `없음사이문서앞자` 자 안 가장 가까운
+    문서 이름(`없음사이문서꼴`)이고, 없으면 바로 뒤 40자 안의 이름이다. (2) 접수번호 없이 8-K 이름(`없음8K이름꼴`) 뒤에 적은 (F, T] 날짜. 그 날에 내거나
+    그 날이 사건일인 8-K 를 찾는다(없으면 문서 None)."""
+    표 = 산출.get("사이문서") if isinstance(산출, dict) else None
+    if not isinstance(표, list):
+        return None
+    접 = {x.get("접수번호"): x for x in 표 if isinstance(x, dict)}
+    앞자 = 문턱["없음사이문서앞자"]
+    낸 = []
+    for m in re.finditer(문턱["없음인용접수꼴"], 글):
+        이름 = None
+        for x in re.finditer(문턱["없음사이문서꼴"], 글[max(0, m.start() - 앞자):m.start()], re.I):
+            이름 = x.group(0)
+        if 이름 is None:
+            x = re.search(문턱["없음사이문서꼴"], 글[m.end():m.end() + 40], re.I)
+            이름 = x.group(0) if x else None
+        낸.append((m.group(0), 접.get(m.group(0)), 이름))
+    for m in re.finditer(문턱["닫힘사이날꼴"], 글, re.I):
+        d = m.group(0)
+        d = d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else 영문날짜(d)
+        if not d or d <= F or (T and d > T):
+            continue
+        앞 = 글[max(0, m.start() - 앞자):m.start()]
+        문 = None
+        for x in re.finditer(문턱["없음사이문서꼴"], 앞, re.I):
+            문 = x
+        if not 문 or not re.search(문턱["없음8K이름꼴"], 문.group(0)):
+            continue
+        if re.search(문턱["없음인용접수꼴"], 앞[문.end():]) or re.search(문턱["없음인용접수꼴"], 글[m.end():m.end() + 40]):
+            continue                                                 # 접수번호로 이미 본 인용(「8-K filed 2026-10-30 (accession …)」)
+        맞 = [x for x in 표 if isinstance(x, dict) and re.fullmatch(r"8-K(?:/A)?", "%s" % x.get("양식")) and d in (x.get("제출일"), x.get("기간"))]
+        낸 += [(m.group(0), x, 문.group(0)) for x in 맞] or [(m.group(0), None, 문.group(0))]
+    return 낸
+
+
+def _인용판정(토막, 문서, 이름, 번호, 산출, F):
+    """미국 고침 16회(미국시험 16 새 1). 없음 주장이 인용한 문서 하나가 (F, T] 에 이 칸 사건이 없다는 근거인가. 돌려줌 (등급, 글).
+    등급: 「사건」(그 문서가 이 칸 사건을 적었다: 원문 사건 토막 · 도구가 그 문서에서 세운 확인 불가), 「아님」(근거가 아닌 8-K · 찾지 못한 접수번호 ·
+    8-K 라고 적은 다른 양식), 「중립」(8-K 밖 문서: F 분기 10-Q · 10-K 따위는 표지가 아니고 맞섬도 아니다), 「표지」(F 뒤 8-K 가 이 칸 주제를 다루는
+    Item(판단값 `없음8K표지항목꼴`)이고 실적 보도 Item(`없음8K기간항목꼴`)이 아니며 원문에 이 칸 사건이 없다)."""
+    무 = 칸무리.get(번호)
+    팔이름 = bool(이름 and re.search(문턱["없음8K이름꼴"], 이름))
+    if 문서 is None:
+        if re.fullmatch(문턱["없음인용접수꼴"], 토막):
+            if 이름 and not 팔이름:                                  # 창 밖에 낸 10-K · 10-Q 따위(F 앞 정기보고서)는 표지도 맞섬도 아니다
+                return "중립", "%s %s" % (이름, 토막)
+            return "아님", "접수번호 %s 를 제출 목록(submissions, F 앞 창 ~ 평가기준일)에서 찾지 못했다" % 토막
+        return "아님", "%s 에 낸 8-K 가 제출 목록에 없다" % 토막
+    양 = "%s" % (문서.get("양식") or "")
+    머리 = "%s %s(제출 %s%s%s)" % (양, 문서.get("접수번호"), 문서.get("제출일"), ", 사건일 %s" % 문서["기간"] if 문서.get("기간") else "",
+                                ", Item %s" % 문서["항목"] if 문서.get("항목") else "")
+    for x in 산출.get("확인불가") or []:
+        if x.get("접수번호") == 문서.get("접수번호") and x.get("종류") in (칸종류.get(번호) or ()):
+            return "사건", "%s: 도구가 이 문서에서 이 칸의 확인 불가 사건을 세웠다(「%s」)" % (머리, re.sub(r"\s+", " ", "%s" % (x.get("까닭") or ""))[:120])
+    팔 = bool(re.fullmatch(r"8-K(?:/A)?", 양))
+    if 팔이름 and not 팔:
+        return "아님", "%s: 8-K 라고 적었으나 이 접수번호는 %s 다" % (머리, 양 or "?")
+    if not 팔:
+        return "중립", 머리
+    if ("%s" % (문서.get("제출일") or "")) <= F:
+        return "아님", "%s: 재무기준일 %s 앞에 낸 8-K 다" % (머리, F)
+    건 = (문서.get("사건") or {}).get(무) if isinstance(문서.get("사건"), dict) else None
+    if 건:
+        return "사건", "%s: 원문이 %s 사건을 적었다(「%s」)" % (머리, 무, 건)
+    if not 문서.get("읽음") or not isinstance(문서.get("주제"), list):
+        return "아님", "%s: 받아 둔 원문이 없어 내용을 맞대지 못했다" % 머리
+    항 = "%s" % (문서.get("항목") or "")
+    if re.search(문턱["없음8K기간항목꼴"], 항):
+        끝 = 문서.get("기간끝")
+        if 끝 and 끝 > (datetime.date.fromisoformat(F) + datetime.timedelta(days=문턱["결산주차여유일"])).isoformat():
+            # 재무기준일 뒤에 끝난 기간(Deere 2026-11-01 회계연도)의 실적 보도는 (F, 기간 끝] 을 덮는다. 사건이 없으면 표지다(기간 끝 뒤는 사람이 본다)
+            return "표지", "%s: 기간 끝 %s" % (머리, 끝)
+        return "아님", "%s: 실적 보도(Item 2.02)는 재무기준일까지의 기간을 적는다(원문 기간 끝 %s)" % (머리, 끝 or "못 읽음")
+    if not re.search(문턱["없음8K표지항목꼴"], 항):
+        return "아님", "%s: 이 8-K 의 Item 은 자본거래를 알리는 Item(판단값 `없음8K표지항목꼴`: 7.01 · 8.01)이 아니다" % 머리
+    if 무 not in 문서["주제"]:
+        return "아님", "%s: 원문에 %s 말이 없다(다른 주제의 8-K)" % (머리, 무)
+    if 문서.get("기간") and 문서["기간"] <= F:
+        return "아님", "%s: 8-K 사건일이 재무기준일 %s 이하다" % (머리, F)
+    return "표지", 머리
+
+
 def 없음어긋남까닭(가정, 산출, 번호, 열):
     """미국 고침 15회(미국시험 15 새 1, Caterpillar 132 · 135 · General Motors 132 · Deere 132). 사람닫음으로 받힌 없음 주장(값 0 에
     없음 표지 `사람닫음없음표지꼴` 이거나 사건 없음 말 `사람닫음사건없음꼴`)이 도구 자신이 이 칸에 세운 확인 불가 사건과 맞서면 까닭 글, 아니면 None.
     맞섬 둘: (1) 도구가 (F, T] 에 이 칸의 양(현금 · 주식수, `칸양`)을 읽은 사건(반영 전)이 있다(Caterpillar 10월 ASR 400,000주).
     (2) 확인 불가 사건이 있는데 없음 글에 (F, T] 를 맞댄 표지(`_사이출처표지`)가 없다. F 분기 10-Q 의 「no repurchases after F」 는 F 까지만 본 글이다
     (General Motors 10월 한도 소진 · Deere XBRL 정기 매입 이력과 8-K 매입). 확인 불가가 닿지 않은 칸 · 값이 0 이 아닌 칸은 보지 않는다. 판단은 사람이 하고
-    이 함수는 없음 글이 도구가 본 (F, T] 근거를 맞댔는지만 본다."""
+    이 함수는 없음 글이 도구가 본 (F, T] 근거를 맞댔는지만 본다.
+    미국 고침 16회(미국시험 16 새 1, General Motors · Deere · AbbVie): (0) 도구가 (F, T] 에 이 칸 양을 반영한 사건([공시])이 있는데 0 으로 닫은 없음 주장도
+    맞섬이다(AbbVie 133 3,058 을 0 으로). (3) 없음 글이 인용한 문서(`_인용문서들`)를 산출 `사이문서` 와 맞댄다(`_인용판정`). 인용 문서가 이 칸 사건을
+    적었거나, 인용한 8-K 가 근거가 아니면(실적 보도 · 임원 · 다른 주제 · F 앞 · 찾지 못한 접수번호 · 8-K 라 적은 10-Q) 확인 불가가 없는 칸이어도 닫지 않는다.
+    근거가 되는 8-K 가 하나라도 있으면 표지다. (3) 은 손으로 바꾼 칸(`손바뀜까닭`)에도 건다."""
     if not isinstance(산출, dict):
         return None
     원 = ((가정 or {}).get("원천") or {}).get(번호)
@@ -1309,11 +1498,34 @@ def 없음어긋남까닭(가정, 산출, 번호, 열):
     if not (re.match(r"\s*(?:%s)" % 문턱["사람닫음없음표지꼴"], 확) or re.search(문턱["사람닫음사건없음꼴"], 글)):
         return None
     종들 = 칸종류.get(번호) or ()
-    불 = [x for x in 산출.get("확인불가") or [] if x.get("종류") in 종들 or x.get("종류") is None]
-    if not 불:
-        return None
     F, T = 산출.get("재무기준일"), 산출.get("평가기준일")
     if not F or not T:
+        return None
+    # 미국 고침 16회(미국시험 16 새 1, AbbVie 133). 도구가 (F, T] 에 이 칸 양을 읽어 반영한 사건([공시])을 0 으로 바꾼 없음 주장
+    for s in 산출.get("사건") or []:
+        양 = _수값(s.get(칸양[번호]))
+        if s.get("반영") is True and s.get("종류") in 종들 and 양 and F < "%s" % (s.get("날짜") or "") <= T:
+            return ("없음(0)으로 닫았는데 도구가 (F, T] 사건을 읽어 이 칸에 넣었다([공시]): %s %s %s %s(%s). 그 사건이 이 칸 값이면 값을 되돌리고, "
+                    "이 칸 값이 아니면 왜 아닌지와 그 출처를 「사람 확인: 출처」 로 적는다" % (s.get("날짜"), s.get("종류"), 칸양[번호], _글수(abs(양)), s.get("접수번호") or s.get("제목") or ""))
+    # 미국 고침 16회(미국시험 16 새 1). 없음 글이 인용한 문서를 산출 `사이문서` 와 맞댄다
+    인 = _인용문서들(글, 산출, F, T)
+    if 인:
+        판 = [_인용판정(토, 문, 이, 번호, 산출, F) for 토, 문, 이 in 인]
+        사 = [g for 등, g in 판 if 등 == "사건"]
+        if 사:
+            return ("없음 주장이 인용한 문서가 이 칸 사건을 적었다: %s. 그 사건이 (F, T] 사건이면 값과 「사람 확인: 출처」 를, 아니면 왜 아닌지와 그 출처를 "
+                    "「사람 확인: 출처」 로 적는다" % " / ".join(사)[:400])
+        아 = [g for 등, g in 판 if 등 == "아님"]
+        # 도구가 확인 불가를 세운 칸은 근거가 아닌 8-K 하나로도 닫지 않는다. 확인 불가가 없는 칸은 다른 인용(F 분기 10-Q 따위 · 근거가 되는 8-K)이 함께 있으면
+        # 근거가 아닌 8-K 를 곁들였다고 닫지 않지는 않는다(Home Depot 132 「10-Q MD&A 매입 중단 · 재개 계획 없음」 + 실적 8-K)
+        불있음 = any(x.get("종류") in 종들 or x.get("종류") is None for x in 산출.get("확인불가") or [])
+        if 아 and (불있음 or not any(등 in ("중립", "표지") for 등, _ in 판)):
+            return ("없음 주장이 인용한 8-K 가 (F, T] 에 사건이 없다는 근거가 아니다: %s. 8-K 는 이 칸 주제를 다루는 Item 7.01 · 8.01 문서이고 원문에 사건이 없을 때만 "
+                    "근거로 본다. 사건이 정말 없으면 (F, T] 를 덮는 출처(그런 8-K, 회사 확인과 그 날짜)를, 있으면 값과 「사람 확인: 출처」 를 적는다" % " / ".join(아)[:400])
+        if any(등 == "표지" for 등, _ in 판):
+            return None
+    불 = [x for x in 산출.get("확인불가") or [] if x.get("종류") in 종들 or x.get("종류") is None]
+    if not 불:
         return None
     for s in 산출.get("사건") or []:
         if s.get("반영") is True or s.get("종류") not in 종들:
@@ -1325,9 +1537,10 @@ def 없음어긋남까닭(가정, 산출, 번호, 열):
     if _사이출처표지(글, F, T):
         return None
     까 = re.sub(r"\s+", " ", "%s" % (불[0].get("까닭") or "")).strip()
-    return ("없음 주장이 도구가 세운 확인 불가 사건(「%s」)을 맞대지 않았다. 없음 글에 (F, T] 를 덮는 표지(F 뒤 시작 범위 · F 뒤 달 · 선언 · 지급 낱말 · "
-            "F 뒤 8-K · 보도자료 날짜)가 없다. F 분기 10-Q · 10-K 는 재무기준일 %s 까지를 적는다. 사건이 정말 없으면 (F, T] 를 덮는 출처를, "
-            "있으면 값과 「사람 확인: 출처」 를 적는다" % (까[:160], F))
+    # 미국 고침 16회(미국시험 16 새 1). 안내가 「F 뒤 8-K 날짜」 만 적어 실적 보도 · 임원 8-K 날짜로 닫는 길로 이끌었다
+    return ("없음 주장이 도구가 세운 확인 불가 사건(「%s」)을 맞대지 않았다. 없음 글에 (F, T] 를 덮는 표지(F 뒤 시작 범위 · F 뒤 달, 이 칸 주제를 다루고 "
+            "사건이 없다고 적은 F 뒤 8-K Item 7.01 · 8.01)가 없다. F 분기 10-Q · 10-K 는 재무기준일 %s 까지를 적고, 실적 보도(Item 2.02) · 임원 8-K 의 "
+            "날짜는 사건 없음의 근거가 아니다. 사건이 정말 없으면 (F, T] 를 덮는 출처를, 있으면 값과 「사람 확인: 출처」 를 적는다" % (까[:160], F))
 
 
 def 손바뀜까닭(가정, 산출, 번호, 열, 합=None):
@@ -1388,7 +1601,8 @@ def 열린칸(가정, 산출):
     for 번호, 까닭 in sorted(빈.items()):
         못닫음 = 사람닫음까닭(가정, 번호, 열)
         어긋 = None
-        if 못닫음 is None and 번호 not in 손:                          # 미국 고침 15회. 없음 주장이 도구의 확인 불가 사건과 맞서면 닫지 않는다
+        if 못닫음 is None:                                            # 미국 고침 15회. 없음 주장이 도구의 확인 불가 사건과 맞서면 닫지 않는다
+            # 미국 고침 16회(미국시험 16 새 1, AbbVie 133 [공시] 3,058 을 0 으로). 손으로 바꾼 칸의 없음 주장도 맞댄다
             못닫음 = 어긋 = 없음어긋남까닭(가정, 산출, 번호, 열)
         if 못닫음 is None:
             continue
@@ -1646,6 +1860,21 @@ def _F앞값같음(산출, 번호, a, 꼴):
             때 = ("%s ~ %s 누계" % (x.get("시작"), x.get("끝"))) if 꼴 == "누계" else ("%s 에 끝난 분기 값" % x.get("끝"))
             return ["값 = F 앞 기간 값: %s 는 XBRL %s %s %s 와 같다(재무기준일 앞에 끝난 기간의 값)" % (_글수(a), x.get("태그"), 때, _글수(b))]
     return []
+
+
+def 옛산출까닭(산출):
+    """미국 고침 16회(미국시험 16 새 2). 미국 이월 판(F ≠ T) 산출에 판단값 `미국산출필수키`(F전누계 · F분기값 · F앞값 · 사이문서)가 하나라도 없으면
+    까닭 글, 아니면 None. 옛 키트로 지은 `_raw/사이자본거래.json` 을 두면 사람이 닫은 값의 F 앞 기간 값 견줌 · 없음 주장의 인용 8-K 맞댐이 조용히 빠진다
+    (Caterpillar 6M 6,522 를 132 로 닫아도 경보 0). 국내 산출 · F = T 산출 · 꼴이 다른 산출은 보지 않는다(None). 네트워크 0."""
+    if not isinstance(산출, dict) or 산출.get("형식") != 형식 or 산출.get("국가") != "US":
+        return None
+    if not 산출.get("재무기준일") or 산출.get("재무기준일") == 산출.get("평가기준일"):
+        return None
+    없 = [k for k in 문턱["미국산출필수키"] if k not in 산출]
+    if not 없:
+        return None
+    return ("`_raw/사이자본거래.json` 이 옛 키트로 지은 판이다(키 %s 없음, 조회일 %s). 사람이 닫은 131~135 값의 F 앞 기간 값 견줌과 없음 주장이 인용한 "
+            "8-K 맞댐을 하지 못한다. 사이자본거래를 지금 키트로 다시 돌린다" % (" · ".join(없), 산출.get("조회일") or "?"))
 
 
 def 닫힘값경보(가정, 산출):
@@ -2111,10 +2340,10 @@ _기본문턱 = {
     "사람닫음없음표지꼴": "없음 확인|(?i:confirmed none)",
     "사람닫음예외앞날꼴": "(?i)(?<![a-z])(?:other\\s+than|except(?:\\s+for)?|excluding|apart\\s+from|aside\\s+from|besides|save\\s+for|for\\s+now|for\\s+the\\s+time\\s+being|at\\s+(?:this|the)\\s+moment|(?:is|are|was|were)\\s+expected|expected\\s+(?:next|later|in|by|to|soon))(?![a-z])|다만|(?<![가-힣])단\\s*,|당분간|일단은|현재로서는|없을\\s*것|않을\\s*것|(?:을|를)\\s*제외하고|외에는",
     "사람닫음전언꼴": "(?i)(?<![a-z])as\\s+(?:the\\s+)?(?:management|company|issuer|ir|cfo|ceo|treasurer|investor\\s+relations|they|he|she)\\s+(?:says|said|say|told\\s+(?:us|me)|tells\\s+(?:us|me)|indicated|indicates|claims?|claimed|advised)(?![a-z])|(?<![a-z])(?:management|ir|the\\s+cfo|the\\s+ceo|investor\\s+relations)\\s+(?:told|tells|advised|informed)\\s+(?:us|me)(?![a-z])",
-    "사람닫음미완꼴": "(?i)(?<![a-z])(?:not|never|isn't|aren't|wasn't|hasn't|haven't|(?:is|are|was|has|have)\\s+not)\\s+(?:yet\\s+|been\\s+|fully\\s+)*(?:finished|complete[d]?|done|concluded|final(?:i[sz]ed)?|over|closed)(?![a-z])|(?<![a-z])(?:incomplete|unfinished|ongoing|underway|under\\s+way)(?![a-z])|(?<![a-z])yet(?![a-z])",
+    "사람닫음미완꼴": "(?i)(?<![a-z])(?:not|never|isn't|aren't|wasn't|hasn't|haven't|(?:is|are|was|has|have)\\s+not)\\s+(?:yet\\s+|been\\s+|fully\\s+)*(?:finished|complete[d]?|done|concluded|final(?:i[sz]ed)?|over|closed)(?![a-z])|(?<![a-z])(?:incomplete|unfinished|ongoing|underway|under\\s+way)(?![a-z])",
     "사람닫음부정사건꼴": "(?i)(?<![a-z])(?:not|never)\\s+(?:been\\s+|yet\\s+|be\\s+)*(?:approv|declar|authori[sz]|announc|adopt|decid|resolv|repurchas|buy|issu|pa(?:y|id)|execut|launch|initiat)\\w*|n't\\s+(?:been\\s+|yet\\s+)*(?:approv|declar|authori[sz]|announc|adopt|decid|resolv|repurchas|buy|issu|pa(?:y|id)|execut|launch|initiat)\\w*|(?:결의|결정|승인|의결|취득|지급|발행|매입)\\s*(?:을|를)?\\s*(?:하지|되지)\\s*(?:는\\s*)?(?:않|못)",
-    "사람닫음사건결정꼴": "(?i)(?<![a-z])(?:buy-?backs?|repurchas\\w*|dividends?|distributions?|programs?|programmes?|plans?|authori[sz]ations?|splits?|offerings?|issuances?|tender\\s+offers?)\\s+(?:(?!(?:be|may|might|could|x+)(?![a-z]))[a-z]+\\s+(?:[a-z]+\\s+)?)??(?:(?:was|were|has\\s+been|have\\s+been|is|are|got)\\s+)?(?:approved|declared|authori[sz]ed|announced|adopted|resolved)(?![a-z])|(?<![a-z])(?:approved|declared|authori[sz]ed|announced|adopted)\\s+(?:a|an|its|our|one|another|new|special|additional|further|the\\s+(?:new|special|additional))\\s+(?:[a-z]+\\s+){0,2}?(?:buy-?backs?|repurchas\\w*|dividends?|distributions?|programs?|programmes?|plans?|authori[sz]ations?|splits?|offerings?)(?![a-z])|(?:결의|결정|승인|의결)\\s*(?:을\\s*|를\\s*)?(?:함|했|하였|됨|됐|되었|한다|하다)",
-    "마디끝열림가림꼴": "(?<![가-힣])(?:가|비|집|도|적|명|신|정|공|수|연|은연|무의식)중(?=이다|입니다|이고|이며|이라|이나|임|[^가-힣]|$)|\\(\\s*잠정\\s*\\)\\s*(?=실적)",
+    "사람닫음사건결정꼴": "(?i)(?<![a-z])(?:buy-?backs?|repurchas\\w*|dividends?|distributions?|programs?|programmes?|plans?|authori[sz]ations?|splits?|offerings?|issuances?|tender\\s+offers?)\\s+(?:(?!(?:be|may|might|could|x+)(?![a-z]))[a-z]+\\s+(?:[a-z]+\\s+)?)??(?:(?:was|were|has\\s+been|have\\s+been|is|are|got)\\s+)?(?:approved|declared|authori[sz]ed|announced|adopted|resolved)(?![a-z])|(?<![a-z])(?:approved|declared|authori[sz]ed|announced|adopted)\\s+(?:a|an|its|our|one|another|new|special|additional|further|the\\s+(?:new|special|additional))\\s+(?:[a-z]+\\s+){0,2}?(?:buy-?backs?|repurchas\\w*|dividends?|distributions?|programs?|programmes?|plans?|authori[sz]ations?|splits?|offerings?)(?![a-z])|(?:결의|결정|승인|의결)\\s*(?:을\\s*|를\\s*)?(?:함|했|하였|됨|됐|되었|한다|하다)|(?<![a-z])(?:approved|authori[sz]ed|resolved|voted)\\s+(?:to\\s+)?(?:maintain(?:ing)?|continu(?:e|ing)|keep(?:ing)?|hold(?:ing)?|rais(?:e|ing)|increas(?:e|ing)|pay(?:ing)?)\\s+(?:the\\s+|its\\s+|a\\s+|our\\s+)?(?:[a-z]+\\s+){0,2}?(?:dividends?|distributions?|buy-?backs?|repurchas\\w*|programs?)(?![a-z])|(?<![a-z])(?:dividends?|distributions?)\\s+of\\s+(?:US)?\\$\\s*[\\d.,]+\\s*(?:per\\s+(?:common\\s+)?share\\s+)?(?:(?:was|were|has\\s+been|have\\s+been|is|are)\\s+)?(?:approved|declared|authori[sz]ed|announced)(?![a-z])",
+    "마디끝열림가림꼴": "(?<![가-힣])(?:가|비|집|도|적|명|신|정|공|수|연|은연|무의식)중(?=이다|입니다|이고|이며|이라|이나|임|[^가-힣]|$)|\\(\\s*잠정\\s*\\)\\s*(?=실적)|임시\\s*투자\\s*세액\\s*공제",
     "사람닫음기준일뒤꼴": "(?i)^\\s*(?:as\\s+(?:of|at)|on|at)\\s+(?:[a-z]{3,9}\\.?[\\s-]+)?(?:\\d{1,2}(?:st|nd|rd|th)?[\\s,-]+)?(?:19|20)\\d{2}(?:[-./]\\d{1,2}(?:[-./]\\d{1,2})?)?\\s*$",
     "사람닫음관계절출처꼴": "(?i)(?<![a-z])(?:plans?|programs?|programmes?|authori[sz]ations?|provisions?|clauses?|charter|bylaws?|polic(?:y|ies)|agreements?|facilit(?:y|ies))\\s*,?\\s+(?:which|that)\\s+(?:may|might|could)\\s+(?:also\\s+)?(?:be\\s+)?(?:used|extended|renewed|exercised|amended|permit|allow|apply|applied|utili[sz]ed|reinstated)(?![a-z])(?![^,;.()]*?(?<![a-z])(?:next|later|future|soon|year|quarter|month|week|q[1-4]|20\\d\\d)(?![a-z]))",
     "사람닫음부정마디꼴": "(?i)(?<![a-z])(?:no|not|none|never|nor|without|zero|neither)(?![a-z])|n't|없|않|아니|아님",
@@ -2212,6 +2441,30 @@ _기본문턱 = {
     "닫힘사이괄호사건꼴": r"\bdeclar\w*|\bpa(?:id|y|yable|yment)\b|\brecord\b|\bannounc\w*|\bapprov\w*|\brepurchas\w*|\bsettle\w*|지급|기준일|결의|선언",
     "닫힘사이날주식앞꼴": r"(?:cover\s+(?:page\s+)?shares?|shares?\s+outstanding|outstanding\s+shares?|cover\s+page|표지\s*주식\s*수?)\s*(?:as\s+of|at|on|dated)?\s*[:(]?\s*$",
     "F앞값일": 370,
+    "없음인용접수꼴": "(?<![\\d-])\\d{10}-\\d{2}-\\d{6}(?![\\d-])",
+    "없음8K이름꼴": "(?i)(?<![\\w-])8-K(?:/A)?(?![\\w-])",
+    "없음8K표지항목꼴": "(?<![\\d.])(?:7\\.01|8\\.01)(?![\\d])",
+    "없음8K기간항목꼴": "(?<![\\d.])2\\.02(?![\\d])",
+    "없음매입주제꼴": "(?i)repurchas|buy-?back|(?<![a-z])treasury\\s+(?:stock|shares)|(?<![a-z])purchases?\\s+(?:of\\s+)?common\\s+stock",
+    "없음배당주제꼴": "(?i)(?<![a-z])dividends?(?![a-z])",
+    "없음발행주제꼴": "(?i)(?<![a-z])(?:issu\\w*|sales?|offerings?)\\s+of\\s+(?:[\\w-]+\\s+){0,2}?(?:common\\s+)?(?:stock|shares)(?![a-z])|(?<![a-z])common\\s+stock\\s+issued|at-the-market|(?:equity|stock|share)\\s+offering",
+    "없음매입사건꼴": "(?i)(?<![a-z])(?:repurchased|bought\\s+back)(?![a-z])|(?<![a-z])(?:completed|executed|finished|concluded)\\s+(?:the|its|our|a|an)?\\s*(?:\\$?\\s*[\\d.,]+\\s*(?:billion|million)?\\s+)?(?:accelerated\\s+)?(?:share\\s+|stock\\s+)?(?:repurchase|buy-?back)|(?<![a-z])(?:fully\\s+utili[sz]ed|exhausted)(?![a-z])|(?<![a-z])(?:repurchases?|purchases?)\\s+of\\s+(?:[A-Z][\\w&.-]*\\s+){0,2}(?:common\\s+)?(?:stock|shares)(?:\\s+for\\s+treasury)?\\s*\\(?\\s*\\$?\\s*\\d|(?<![a-z])payments?\\s+to\\s+purchase\\s+(?:common\\s+)?stock|(?<![a-z])(?:share\\s+)?repurchases\\s+of\\s+\\$?\\s*\\d|(?<![a-z])cash\\s+for\\s+(?:share\\s+)?repurchases|(?<![a-z])(?:received|delivered)\\s+(?:approximately\\s+)?[\\d.,]+\\s*(?:million\\s+)?shares",
+    "없음배당사건꼴": "(?i)(?<![a-z])declared\\s+(?:an?\\s+|its\\s+|the\\s+)?(?:[\\w'’-]+\\s+){0,4}?dividends?(?![a-z])|(?<![a-z])declares?\\s+(?:an?\\s+|its\\s+)?(?:[\\w'’-]+\\s+){0,3}?dividends?(?![a-z])|(?<![a-z])dividends?\\s+(?:increase|of\\s+\\$\\s*\\d)|(?<!net\\sof\\s)(?<![a-z])(?:cash\\s+)?dividends?(?:\\s+paid|\\s+declared)?\\s*\\(\\s*\\$?\\s*\\d|(?<![a-z])dividends?\\s+(?:paid|declared)\\s+\\$?\\s*\\d|(?<![a-z])dividend\\s+payments?\\s+of\\s+\\$",
+    "없음발행사건꼴": "(?i)(?<![a-z])(?:issued|sold)\\s+(?:approximately\\s+)?[\\d.,]+\\s*(?:million\\s+)?(?:shares|common)|(?<![a-z])(?:proceeds\\s+from\\s+(?:the\\s+)?(?:issuance|sales?)\\s+of\\s+common\\s+stock|common\\s+stock\\s+issued|issuances?\\s+of\\s+(?:common\\s+)?stock)[^()\\d]{0,60}\\(?\\s*\\$?\\s*\\d|(?<![a-z])(?:public|registered|underwritten)\\s+offering\\s+of\\s+[\\d.,]+\\s*(?:million\\s+)?shares|(?<![a-z])at-the-market\\s+(?:offering|program|sales?)",
+    "사이문서사건글자": 200,
+    "사이문서기간끝꼴": "(?i)(?<![a-z])(?:months?|years?|quarters?|weeks?)\\s+ended\\s+(?P<날>[a-z]{3,9}\\.?\\s+\\d{1,2},?\\s+\\d{4})",
+    "미국산출필수키": ["F전누계", "F분기값", "F앞값", "사이문서"],
+    "미지급배당앞값일": 400,
+    "열림판별출처이름꼴": "(?<![A-Za-z])'[^'\n]*?(?:(?i:(?<![a-z])yet(?![a-z]))|아직)[^'\n]*'(?![A-Za-z])|\"[^\"\n]*?(?:(?i:(?<![a-z])yet(?![a-z]))|아직)[^\"\n]*\"|‘[^’]*?(?:(?i:(?<![a-z])yet(?![a-z]))|아직)[^’]*’|“[^”]*?(?:(?i:(?<![a-z])yet(?![a-z]))|아직)[^”]*”|「[^」]*?(?:(?i:(?<![a-z])yet(?![a-z]))|아직)[^」]*」|『[^』]*?(?:(?i:(?<![a-z])yet(?![a-z]))|아직)[^』]*』|\\bNot\\s+Yet\\s+[A-Z][A-Za-z]+|(?i:(?<![a-z])not\\s+yet\\s+(?:effective|adopted|due|amended|applicable)(?![a-z]))|아직\\s*시행되지\\s*않은",
+    "열림판별덧꼴": "(?i:(?<![a-z])(?:as\\s+(?:the\\s+)?(?:management|company|cfo|ceo|ir|issuer)\\s+(?:says|said|indicated|indicates|claims?|told\\s+us)|per\\s+(?:the\\s+)?(?:management|cfo|ceo|ir)(?![a-z'’])|according\\s+to\\s+(?:the\\s+)?(?:management|company|cfo|ceo))(?![a-z]))|경영진\\s*(?:말|설명|에\\s*따르면)|회사\\s*측\\s*(?:말|설명)|담당자\\s*(?:에\\s*따르면|말로는|말에\\s*따르면)|(?i:(?<![a-z])(?:(?:is|are|was|were|has|have)\\s+not\\s+(?:yet\\s+)?(?:been\\s+)?(?:finished|complete[d]?|concluded)|not\\s+(?:yet\\s+)?(?:finished|complete[d]?|concluded)|incomplete|unfinished|being\\s+revisited)(?![a-z]))|(?i:(?<![a-z])(?:no|none|nothing|not|never)(?![a-z])[^,;.()\\n]*?(?<![a-z-])yet(?![a-z-]))|(?i:(?:^|[,;.(]\\s*)yet(?=\\s))|아직(?!까지)\\s*(?:[^\\s,;.()]+\\s*){0,2}?없|(?<![가-힣])일부(?:만)?\\s*(?:확인|검토|회신|반영|합의|동의)|한\\s*건\\s*(?:빼고|제외하고)\\s*확인|(?i:(?<![a-z])(?:partly|partially)\\s+(?:confirmed|reviewed|verified|checked|agreed)(?![a-z])|(?<![a-z])confirmed\\s+(?:except|other\\s+than|but\\s+for)(?![a-z]))|다시\\s*(?:보기로|검토하기로)\\s*(?:했|함|하였|한다)|(?i:(?<![a-z])(?:will|to)\\s+look\\s+(?:at\\s+it\\s+)?again(?![a-z]))|(?:들어)?오고\\s*있|오는\\s*중|(?:상태|표기|표지)\\s*(?:는|은|가|:)?\\s*[\\\"'“‘「]\\s*(?:대기|미결|미정|진행\\s*중|검토\\s*중|보류)\\s*[\\\"'”’」]|(?:검토|회신|확인)\\s*[\\\"'“‘「]\\s*(?:진행\\s*중|대기|미결|검토\\s*중)\\s*[\\\"'”’」]|[\\\"'“‘「]\\s*(?:대기|미결|진행\\s*중)\\s*[\\\"'”’」]\\s*(?:상태|이다|다|임)(?![가-힣])|(?i:status\\s*(?:is\\s*)?:?\\s*[\\\"'“‘]\\s*(?:pending|open|in\\s+progress)\\s*[\\\"'”’])|(?i:(?<![a-z])(?:for\\s+now|for\\s+the\\s+time\\s+being)(?![a-z]))|당분간|일단은|현재로서는",
+    "사람닫음걷는꼴": "(?:확인|검토|회신|협의|논의|반영|대기)\\s*중이(?:던|었던)(?:\\s*(?:건|것|사항|일))?",
+    "사람닫음풀이꼴": "아직(?:까지)?\\s*[^.;,()]{0,16}?없음\\s*확인|(?:대기|진행|검토|확인|회신|협의)\\s*중인\\s+(?:[가-힣]+\\s*){1,2}?(?:은|는|이|가)?\\s*없(?:음|다|고|습니다)|잠정치?\\s*(?:이|가|은|는)?\\s*아(?:님|니다|닌|니며)|(?i:(?<![a-z])(?:no|nothing|none)\\s+(?:[a-z]+\\s+){0,2}?(?:is|are)\\s+(?:pending|outstanding)(?![a-z])|(?<![a-z])not\\s+(?:an?\\s+)?drafts?(?![a-z]))",
+    "사람닫음사실막는꼴": "(?i)배당|자기\\s*주식|자사주|취득|처분|소각|증자|감자|발행|분할|병합|전환|행사|매입|결의|이사회|주주총회|지급|지불|납입|유입|상환|청약|현금|(?<![a-z])(?:dividends?|buy-?backs?|repurchas\\w*|issu\\w*|offerings?|splits?|conversions?|exercis\\w*|board|shareholders?|pa(?:y|id|ys|yable|yment|yments)|cash)(?![a-z])",
+    "사람닫음값사건없음꼴": "(?i)(?:자기\\s*주식|자사주|배당|증자|감자|유상|무상|신주|발행|소각|분할|병합|전환|행사|매입|취득|처분)\\s*(?:[가-힣]+\\s*){0,2}?(?:은|는|이|가|도)?\\s*(?:전혀\\s*)?없|(?<![a-z])(?:no|zero)\\s+(?:[a-z][\\w'-]*\\s+){0,2}?(?:buy-?backs?|repurchas\\w*|dividends?|distributions?|issuances?|offerings?|placements?|splits?|conversions?|exercises?|tender\\s+offers?|rights\\s+(?:issues?|offerings?)|reductions?|cancell?ations?|retirements?|warrants?|options?\\s+exercised|shares?\\s+(?:issued|repurchased|retired))(?![a-z])",
+    "사람닫음열림가림꼴": "(?i)예정[일액]|(?<![a-z])preliminary\\s+proxy(?![a-z])|(?<![a-z])pre\\s*14a(?![a-z0-9])",
+    "사람닫음사실더꼴": "감면|세액\\s*공제|설립|비중|결손금|진출|지점|사업장",
+    "열림판별완료꼴": "(?:검토|확인|회신|협의|감사인\\s*검토)\\s*(?:완료(?!\\s*(?:후|뒤|되|하면|하는|할|전|예정|까지|시(?![가-힣])))|끝남|끝났(?:다|음)?|끝(?![가-힣])|마침|마쳤(?:다|음)?)",
+    "사람닫음열림뺄꼴": "(?i)(?<!수 )(?<!수)없|(?<![a-z])(?:none|nothing|neither)(?![a-z])|(?<![a-z])(?:no|zero)\\s+[a-z][a-z-]*",
     "닫힘사유분기이름꼴": r"\b(?:first|second|third|fourth)\s+(?:fiscal\s+)?quarter\b|\bQ[1-4]\b|\b[1-4]Q\b|[1-4]\s*분기|\bquarter\s+(?:ended|ending)\b",
 }
 
@@ -2235,7 +2488,7 @@ def _문턱맞나(키, v):
         if 키 == "배당기준일꼴":
             return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x and re.compile(x) for x in v)
         if 키 in ("정기배당태그", "미지급배당태그", "정기매입태그", "정기발행태그", "정기베스팅태그", "베스팅원천징수태그", "사람닫음자리표시",
-                  "미지급배당차감분류", "우선주배당태그", "닫힘누계배당태그", "닫힘누계매입주식태그"):
+                  "미지급배당차감분류", "우선주배당태그", "닫힘누계배당태그", "닫힘누계매입주식태그", "미국산출필수키"):
             return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
         if 키 == "미지급배당차감행":
             return isinstance(v, list) and bool(v) and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in v)
@@ -2730,6 +2983,37 @@ def F분기값(cf, F):
     return 낸
 
 
+def 사이문서표(rec, 팔K, F, T):
+    """미국 고침 16회(미국시험 16 새 1). 없음 주장 글이 인용한 문서를 맞대려고 submissions 의 (F, T] 제출 문서(양식을 가리지 않는다)와
+    받아 둔 8-K(F 앞 창 포함)를 [{"접수번호", "양식", "제출일", "기간", "항목"}] 으로 남긴다. 받아 둔 8-K 원문에는 주제 무리(판단값
+    `없음<무리>주제꼴`: 매입 · 배당 · 발행)와 사건 토막(`없음<무리>사건꼴` 의 첫 맞음 앞뒤, 판단값 `사이문서사건글자` 자)을 붙인다. 네트워크 0 · 순수."""
+    글표 = {k.get("accession"): k for k in 팔K or [] if isinstance(k, dict)}
+    rd, 항 = rec.get("reportDate") or [], rec.get("items") or []
+    n = 문턱["사이문서사건글자"]
+    낸 = []
+    for i, f in enumerate(rec.get("form") or []):
+        acc, 제 = rec["accessionNumber"][i], rec["filingDate"][i]
+        if not (F < 제 <= T) and acc not in 글표:
+            continue
+        x = {"접수번호": acc, "양식": f, "제출일": 제, "기간": (rd[i] if i < len(rd) else "") or None, "항목": (항[i] if i < len(항) else "") or ""}
+        k = 글표.get(acc)
+        if k is not None:
+            g = re.sub(r"[\u200b\ufeff]", "", k.get("글") or "")
+            x["읽음"] = bool(g.strip()) and not k.get("못읽음")
+            x["주제"] = [무 for 무 in ("매입", "배당", "발행") if re.search(문턱["없음%s주제꼴" % 무], g)]
+            # 원문이 적은 기간 끝(「Years Ended November 1, 2026」, 판단값 `사이문서기간끝꼴`) 가운데 평가기준일 이하 가장 늦은 날
+            끝들 = [영문날짜(m.group("날")) for m in re.finditer(문턱["사이문서기간끝꼴"], g)]
+            끝들 = [e for e in 끝들 if e and e <= T]
+            x["기간끝"] = max(끝들) if 끝들 else None
+            x["사건"] = {}
+            for 무 in ("매입", "배당", "발행"):
+                m = re.search(문턱["없음%s사건꼴" % 무], g)
+                if m:
+                    x["사건"][무] = re.sub(r"\s+", " ", g[max(0, m.start() - n // 2):m.end() + n // 2]).strip()
+        낸.append(x)
+    return 낸
+
+
 def F앞값(cf, F):
     """미국 고침 15회(미국시험 15 새 3, Home Depot 2분기 누계 4,643 · 2분기 2,323 · Caterpillar 6개월 6,522 · 1분기 703 · Deere 6개월 500 · 878).
     13번 131~135 마다 재무기준일 앞에 끝난 기간 값(끝이 F − `F앞값일` 이후이고 F − `결산주차여유일` 앞)을
@@ -2941,7 +3225,21 @@ def F미지급배당(cf, F):
         if ys:
             m = max(ys)
             return {"값": m[2], "끝": m[0], "태그": 태그}
-    return {"값": None, "끝": None, "태그": None}
+    # 미국 고침 16회(미국시험 16 새 5, Verizon). F 에 태그가 없으면 F 앞 `미지급배당앞값일` 안 가장 늦은 값(연말 10-K 따위)을 「앞값」 으로 붙인다(판정은 그대로, 글만 바꾼다)
+    앞아래 = (Fd - datetime.timedelta(days=문턱["미지급배당앞값일"])).isoformat()
+    앞 = None
+    for 태그 in 문턱["미지급배당태그"]:
+        for vv in ((g.get(태그) or {}).get("units") or {}).values():
+            for y in vv:
+                e = y.get("end") or ""
+                if 앞아래 <= e < 아래 and isinstance(y.get("val"), (int, float)) and not isinstance(y.get("val"), bool) and y["val"] > 0:
+                    if 앞 is None or (e, y.get("filed") or "") > (앞["끝"], 앞["_filed"]):
+                        앞 = {"값": float(y["val"]), "끝": e, "태그": 태그, "_filed": y.get("filed") or ""}
+    낸 = {"값": None, "끝": None, "태그": None}
+    if 앞:
+        앞.pop("_filed")
+        낸["앞값"] = 앞
+    return 낸
 
 
 def _자리붙임(F미지급, raw, 가정=None):
@@ -3711,6 +4009,8 @@ def 미국(티커, F, T, raw, 오프라인=False, 가정=None):
     낸["F분기값"] = F분기값(cf, F)
     # 미국 고침 15회. F 앞에 끝난 다른 분기 · 누계 값(앞 10-Q 의 값을 옮겨 적었는지 견준다, 닫힘값경보)
     낸["F앞값"] = F앞값(cf, F)
+    # 미국 고침 16회(미국시험 16 새 1). 없음 주장이 인용한 8-K · 정기보고서의 양식 · Item · 기간 · 원문 주제 · 사건(없음어긋남까닭)
+    낸["사이문서"] = 사이문서표(rec, 팔K, F, T)
     return 낸
 
 
@@ -3797,8 +4097,11 @@ def main(argv=None):
         경 = 닫힘값경보(가 if isinstance(가, dict) else {}, 산)
         for y in 경:
             print("  닫힘 경보: 사람이 닫은 13번 %s %s(기준일 열 %s, 값 %s): %s" % (y["번호"], y["이름"], y["열"], _글수(y["값"]), y["까닭"]))
-        print("닫힘 견줌: 경보 %d" % len(경))
-        return 발견 if 경 else 통과
+        옛 = 옛산출까닭(산)                                          # 미국 고침 16회(미국시험 16 새 2). 옛 산출이면 견줌이 빠졌다고 알린다
+        if 옛:
+            print("  옛 산출 경보: %s" % 옛)
+        print("닫힘 견줌: 경보 %d%s" % (len(경), " · 옛 산출(다시 돌린다)" if 옛 else ""))
+        return 발견 if (경 or 옛) else 통과
     F = _기인.풀기(a.재무기준일, a.가정, _기인.재무, 인자="--재무기준일")
     T = _기인.풀기(a.평가기준일, a.가정, _기인.평가, 인자="--평가기준일")
     try:

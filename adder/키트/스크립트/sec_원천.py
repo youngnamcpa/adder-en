@@ -419,6 +419,10 @@ _기본문턱 = {
     "조건부대가부채꼴": ("(?i)contingentconsideration\\w*liabilit(?:y|ies)(?:current|noncurrent)?$",
                   "(?i)acquisitionrelated\\w*liabilit(?:y|ies)(?:current|noncurrent)?$"),
     "조건부대가곁축꼴": ("(?i):fairvalueby\\w*axis$",),
+    "넓은태그내역행": ((34, 35, 36), (37, 38), (45, 46), (10, 14)),
+    "유동화차입표지": ("SecuredDebt", "SecuredDebtCurrent", "SecuredLongTermDebt", "ProceedsFromIssuanceOfSecuredDebt", "RepaymentsOfSecuredDebt",
+                 "PrincipalAmountOutstandingOnLoansSecuritized"),
+    "할부채권제외꼴": ("^Accounts",),
 }
 
 
@@ -505,6 +509,8 @@ _상각포함꼴 = _꼴들("상각포함꼴")
 _금융부문멤버꼴 = _꼴들("금융부문멤버꼴")
 _미분류항목물음수 = max(0, int(_문턱("미분류항목물음수")[0]))
 _금융채권꼴 = _꼴들("금융채권꼴")
+_할부채권제외꼴 = _꼴들("할부채권제외꼴")
+_넓은내역행 = tuple(tuple(int(r) for r in g if isinstance(r, int) and not isinstance(r, bool)) for g in _문턱("넓은태그내역행") if isinstance(g, (list, tuple)))
 _표면차입꼴 = _꼴들("표면차입꼴")
 _표면차입제외꼴 = _꼴들("표면차입제외꼴")
 _갈래말 = {"금융채권": "금융채권 꼴 이름입니다(금융 자회사 채권이면 금융 차입과 짝으로 13번 행 · 소비처를 정합니다). ",
@@ -2277,6 +2283,49 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
             if not _맞나(소계, 합):
                 줄["미배분"] = _미배분(i, 소계, 행들, 소계 - 합)
             소계대조.append(줄)
+    # 열마다 넓은 태그 맞대기(2026-12-07 미국시험 16회 새 5, VZ · ABBV). 같은 행이 열마다 넓이가 다른 태그로 찼으면(앞 열 AccountsPayableCurrent ·
+    #   뒤 열 AccountsPayableAndAccruedLiabilitiesCurrent) 소계 차 하나로는 빠짐이 보이지 않는다. 다른 열의 두 번 셈이 같은 열의 빠짐과 상쇄되기 때문이다
+    #   (VZ F열 유동부채 차 276 = 계약부채 · 단기차입 두 번 셈 − 미지급 8,293 빠짐). 열 i 의 행 r 이 좁은 태그로 찼고 다른 열 j 가 넓은 태그로 찼으면
+    #   그 넓은 태그의 열 i 날 값에서 (r 의 열 i 값 + 같은 구획에서 열 j 에 비고 열 i 에 찬 행 값)을 뺀 남는 몫을 잰다. 값은 옮기지 않는다
+    열넓은 = []
+    _넓자총 = _값(33, n - 1) if n else None
+    if us and n > 1 and _넓자총 and _넓자총 > 0:
+        _구획들 = (tuple(range(7, 16)), tuple(range(17, 32)), tuple(range(34, 44)), tuple(range(45, 54)) + (110, 111))
+        _구획이름 = ("유동자산", "비유동자산", "유동부채", "비유동부채")
+        for 구, 구이름 in zip(_구획들, _구획이름):
+            for r in 구:
+                열t = 열태그.get(str(r)) or []
+                if len(열t) != n:
+                    continue
+                for i in range(n):
+                    a태, a값 = 열t[i]
+                    if not a태 or not a값 or a값 <= 0:
+                        continue
+                    for j in range(n):
+                        b태 = 열t[j][0]
+                        if j == i or not b태 or set(b태) == set(a태) or set(b태) & set(a태):
+                            continue
+                        b값 = sum((_잔(t, i) or 0.0) for t in b태)
+                        if not b값 or b값 <= a값:
+                            continue
+                        # 같은 구획에서 열 j 에 비고 열 i 에 찬 행 가운데 그 열 태그 이름 줄기(Current · Noncurrent · Net 뗌)가 넓은 태그 이름 안에 든 행만
+                        #   넓은 태그가 품은 내역으로 본다(VZ AccruedLiabilitiesCurrent 는 AccountsPayableAndAccruedLiabilitiesCurrent 안, ShortTermBorrowings 는 밖)
+                        #   판단값 sec_원천문턱.json 넓은태그내역행 의 같은 묶음 행도 내역으로 본다(PG DebtCurrent 는 37 상업어음을 품는다)
+                        흡 = [(q, _값(q, i)) for q in 구 if q != r and str(q) in 원천 and _값(q, i) and not _값(q, j)
+                             and (any(q in g and r in g for g in _넓은내역행)
+                                  or any(re.sub(r"(Net)?(Current|Noncurrent)$", "", tq) and re.sub(r"(Net)?(Current|Noncurrent)$", "", tq) in bt
+                                         for tq in ((열태그.get(str(q)) or [((), None)] * n)[i][0]) for bt in b태))]
+                        남 = b값 - a값 - sum(v for _q, v in 흡)
+                        if abs(남) < _넓자총 * _미배분항목물음몫:
+                            break
+                        차줄 = next((x for x in 소계대조 if x["열"] == 열글[i] and x["소계"] == 구이름), None)
+                        차 = 차줄["차"] if 차줄 else 0.0
+                        열넓은.append({"열": 열글[i], "열i": i, "행": r, "소계": 구이름, "좁은": list(a태), "좁은값": a값, "넓은": list(b태), "넓은값": b값,
+                                    "넓은열": 열글[j], "흡수": 흡, "남": 남, "차": 차, "상쇄": abs(남 - 차) >= _넓자총 * _미배분항목물음몫})
+                        if 차줄 is not None and 차줄["결과"] != "일치" and 차 * 남 > 0:
+                            차줄["미배분"] = (차줄.get("미배분") or []) + [{"태그": " + ".join(b태), "금액": b값, "행": r,
+                                                                       "뜻": "다른 열(%s)이 이 행에 쓴 넓은 태그. 남는 몫 %s" % (열글[j], format(int(남), ","))}]
+                        break
     # ── **법인세 부호** — 71 − 72 = 계속영업이익 (2026-10-16, S1 리뷰 — dart_원천 과 같은 줄) ─────────
     # 미국 표에는 73(순이익) 행이 없어 계속영업이익(없으면 순이익) 태그와 맞댄다. 71 의 표준 태그가 지분법손익 앞
     # 소계라 그 몫이 끼면 어긋날 수 있다 — 지분법손익을 더해 맞으면 일치로 본다. 「71 + 72 가 맞을 때」만 부호 반전으로 알린다.
@@ -2591,6 +2640,10 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                     엇.append("열 사이 태그가 섞였습니다: %s열 %s · %s열 %s" % (열글[i], " + ".join(열t[i][0]), 열글[i + 1], " + ".join(열t[i + 1][0])))
                 if not 엇:
                     continue
+                # 미국시험 16회 새 7(ABBV 34 F 3,398 = 좁은 태그 3,592 − 리스 194). 행 값이 처음 고른 태그 값과 다르면(리스 뺌 · 소계 보정 뒤) 그 사실을 적고,
+                #   넓은 태그로 바꿀 때 그 태그가 품은 다른 행 몫을 빼야 두 번 서지 않는다고 적는다
+                조정 = ["%s열 행 값 %s 은 태그 값 %s 에서 조정(리스 뺌 · 소계 보정)한 값" % (열글[j], format(int(_값(r, j)), ","), format(int(열t[j][1]), ","))
+                      for j in (i, i + 1) if len(열t) == n and 열t[j][1] and _값(r, j) is not None and abs(열t[j][1] - _값(r, j)) > max(1.0, 1e-4 * abs(열t[j][1]))]
                 _급변들.append("%d %s %s열 %s 에서 %s열 %s(%.1f배)" % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","),
                                                                max(a, b) / min(a, b)))
                 # 미국시험 15회 새 8(GM 19). 행 번호 물음은 A2 옮김(값 + 근거)으로 「값과 근거가 섰다」 며 저절로 닫혀 틀린 33,686 이 남았다.
@@ -2599,8 +2652,11 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
                           "%d %s 이 %s열 %s 에서 %s열 %s 로 %.1f배 뜁니다. 같은 날 사실이 공시마다 값이 다르거나 열 사이 태그가 섞였습니다(%s). 늦게 접수된 값이 섰거나"
                           "(뒤 10-Q 비교 열이 10-K 와 다른 줄을 같은 태그로 적은 꼴) 열마다 넓이가 다른 태그를 고른 꼴일 수 있습니다. "
                           "열마다 그 날 10-K · 10-Q 재무상태표 표면 줄로 값을 확인해 적고 근거에 출처를 적거나, "
-                          "지금 값이 맞으면 그 까닭을 사유로 적습니다. 행 값과 근거를 옮기는 것만으로는 닫히지 않습니다(값은 고치지 않았습니다, 판단값 sec_원천문턱.json 열간급변배)"
-                          % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","), max(a, b) / min(a, b), " / ".join(엇))})
+                          "지금 값이 맞으면 그 까닭을 사유로 적습니다. %s넓은 표면 줄 값으로 바꾸면 그 줄이 품은 다른 행 몫(리스 39 · 47, 조건부 대가 110 따위)을 빼야 "
+                          "두 번 서지 않습니다. 사유에는 확인한 열의 값을 적습니다(넘긴몫이 지금 행 값과 맞댄다). 행 값과 근거를 옮기는 것만으로는 닫히지 않습니다"
+                          "(값은 고치지 않았습니다, 판단값 sec_원천문턱.json 열간급변배)"
+                          % (r, 행이름.get(r, ""), 열글[i], format(int(a), ","), 열글[i + 1], format(int(b), ","), max(a, b) / min(a, b), " / ".join(엇),
+                             ("%s. " % " · ".join(조정)) if 조정 else "")})
                 break
     # 조건부 대가 · 인수 관련 부채(2026-12-07 미국시험 15회 새 7, ABBV): 재무상태표에 따로 줄이 없는 회사는 그 금액을 매입채무 · 미지급(34) · 기타
     #   비유동부채(53) 안에 둔다. 운전자본 · 명시적 제외로 두면 브리지에서 빠진다(ABBV 27,312, 53 명시적 제외 +7.9%). companyfacts(차원 없는 잔액)와
@@ -2677,6 +2733,93 @@ def 조립(cf, 기준일들, 흐름기간들, xbrl폴더=None):
     if _급변들:
         주의.append("**재무상태표 행 값이 이웃 열에서 크게 뛰고 같은 날 사실이 공시마다 다르거나 열 사이 태그가 섞였습니다**(%s). 원천 물음으로 올렸습니다(값은 고치지 않았습니다)"
                    % " / ".join(_급변들))
+    # 열마다 넓은 태그 상쇄 물음(2026-12-07 미국시험 16회 새 5, VZ). 위 열넓은 가운데 남는 몫이 그 열 소계 차로 설명되지 않으면(두 번 셈과 빠짐이 상쇄)
+    #   행마다 물음 하나를 세운다. 다른 열에서 「두 번 센 줄 의심」 으로 잡힌 행 · 태그가 이 열에도 쓰였으면 함께 적는다. 어느 행 · 값인지는 사람 몫
+    _두번 = {}
+    for x in 소계대조:
+        for m in (x.get("미배분") or []):
+            if m.get("뜻") == "두 번 센 줄 의심" and m.get("행"):
+                _두번.setdefault((x["소계"], m["행"], m["태그"]), []).append(x["열"])
+    _상쇄행 = {}
+    _설명됨 = []
+    for x in 열넓은:
+        if x["상쇄"]:
+            _상쇄행.setdefault(x["행"], []).append(x)
+        elif x["차"] * x["남"] > 0:
+            _설명됨.append(x)
+    if _설명됨:
+        # 미국시험 16회 새 7(ABBV F열 유동부채 31,142). 소계 차가 넓은 태그의 남는 몫과 같으면 「같은 금액의 태그도 없다」 가 아니라 태그 바꿈 하나가 닫는다.
+        #   그 짝을 한 줄로 적어 모순 장부 M-06 과 급변 물음을 잇는다
+        주의.append("**열마다 넓이가 다른 태그로 찬 행이 소계 차를 설명합니다**: %s. 그 열 행 값을 넓은 표면 줄로 다시 세되, 그 줄이 품은 다른 행 몫(리스 · 조건부 대가 따위)은 "
+                   "빼서 두 번 세지 않습니다(값은 고치지 않았습니다)"
+                   % " / ".join("%s열 %d %s: %s %s · 넓은 태그 %s %s(%s열이 쓴 태그), 남는 몫 %s(그 열 %s 소계 차 %s)"
+                                % (x["열"], x["행"], 행이름.get(x["행"], ""), " + ".join(x["좁은"]), format(int(x["좁은값"]), ","), " + ".join(x["넓은"]),
+                                   format(int(x["넓은값"]), ","), x["넓은열"], format(int(x["남"]), ","), x["소계"], format(int(x["차"]), ","))
+                                for x in _설명됨[:6]))
+    for r, xs in sorted(_상쇄행.items()):
+        각 = []
+        for x in xs:
+            i = x["열i"]
+            같두 = ["%d %s %s(%s열에서 두 번 센 줄 의심)" % (q, t, format(int(_잔(t, i) or 0), ","), " · ".join(cs))
+                   for (소, q, t), cs in sorted(_두번.items()) if 소 == x["소계"] and x["열"] not in cs and t in (태그.get(str(q)) or [])
+                   and t in ((열태그.get(str(q)) or [((), None)] * n)[i][0]) and _잔(t, i)]
+            각.append("%s열: %s %s 로 찼는데 %s열이 쓴 넓은 태그 %s 는 이 열 날 %s 이다. %s남는 %s 가 어느 행에도 없다. 이 열 %s 소계 차는 %s 뿐이다%s"
+                     % (x["열"], " + ".join(x["좁은"]), format(int(x["좁은값"]), ","), x["넓은열"], " + ".join(x["넓은"]), format(int(x["넓은값"]), ","),
+                        ("같은 구획 %s 를 빼고 " % " · ".join("%d %s" % (q, format(int(v), ",")) for q, v in x["흡수"])) if x["흡수"] else "",
+                        format(int(x["남"]), ","), x["소계"], format(int(x["차"]), ","),
+                        (". 같은 열에 %s" % " · ".join(같두)) if 같두 else ""))
+        기타물음.append({"번호": None, "종류": "원천", "이름": "열마다 넓은 태그 상쇄 %d %s" % (r, 행이름.get(r, "")), "금액": xs[-1]["남"], "기본": None,
+                      "미배분": True, "소계": xs[-1]["소계"], "상쇄행": r,     # 원문값은 싣지 않는다(기준일 열이 아닌 열의 물음이라 행 결정대조가 맞지 않다)
+                      "물음": "%d %s 이 열마다 넓이가 다른 태그로 찼습니다. %s. 소계 차가 작은 것은 다른 행의 두 번 셈이 이 빠짐을 가렸을 수 있습니다(소계 대조만으로는 "
+                              "보이지 않는 상쇄). 값 물음입니다. 열마다 그 날 재무상태표 표면 줄로 이 행과 같은 구획 행을 다시 세어 빠진 줄은 넣고 두 번 센 줄은 빼고, "
+                              "고친 값과 출처를 근거에 적거나 지금 값이 맞는 까닭을 금액과 함께 사유로 적습니다(값은 고치지 않았습니다, 판단값 sec_원천문턱.json 미배분항목물음몫)"
+                              % (r, 행이름.get(r, ""), " / ".join(각))})
+        주의.append("**%d %s 은 열마다 넓이가 다른 태그로 찼고 소계 차로 설명되지 않는 남는 몫이 있습니다**(%s). 원천 물음으로 올렸습니다"
+                   % (r, 행이름.get(r, ""), " · ".join("%s열 %s" % (x["열"], format(int(x["남"]), ",")) for x in xs)))
+    # 할부 · 대출 · 금융채권 소비처 물음(2026-12-07 미국시험 16회 새 5, VZ). 금융 부문(부문 축)이 없는 회사도 장비 할부채권 같은 금융채권을 매출채권 ·
+    #   기타자산 행 안에 둔다(VZ 유동 15,547 이 매출채권 26,365 안, 회전일 72일). 기준일 열 금융채권꼴 잔액 태그(유동 · 비유동 이름, 내역 · 충당금 태그 뺌)가
+    #   자산총계의 미배분항목물음몫 이상이면 그 금액이 든 행(태그 이름 줄기가 행 태그 안에 들면 그 행, 따로 행에 들었으면 그 행, 아니면 가리지 못함)과
+    #   유동화 · 담보 차입 표지(판단값 sec_원천문턱.json 유동화차입표지)를 적어 소비처 물음을 세운다. 운전자본 · 금융 짝 · 비영업 가운데 어느 쪽인지는 사람 몫
+    _할자총 = _값(33, n - 1) if n else None
+    if us and n and _할자총 and _할자총 > 0 and 금융부문 is None:
+        _할뽑 = 잔액뽑기(기준일들[n - 1])
+        _할행태그 = {r: ((열태그.get(str(r)) or [((), None)] * n)[n - 1][0]) for r in list(range(7, 16)) + list(range(17, 32)) if str(r) in 원천}
+        _할 = []
+        for t in sorted(us):
+            if (not re.search(r"(Current|Noncurrent)$", t) or not any(c.search(t) for c in _금융채권꼴) or any(w in t for w in _미배분제외말)
+                    or any(c.search(t) for c in _할부채권제외꼴)):
+                continue
+            v = _고르기(us, (t,), _할뽑, 통화)[0]
+            if not v or v < _할자총 * _미배분항목물음몫:
+                continue
+            줄기 = re.sub(r"(Net)?(Current|Noncurrent)$", "", t)
+            유동 = not t.endswith("Noncurrent")
+            구 = range(7, 16) if 유동 else range(17, 32)
+            든 = next((r for r in 구 if t in _할행태그.get(r, ())), None)
+            섞 = None if 든 is not None else next((r for r in 구 if any(줄기 in x and x != t for x in _할행태그.get(r, ())) and (_값(r, n - 1) or 0) >= v * (1 - _원천물음금액허용)), None)
+            _할.append((t, v, 든, 섞))
+        if _할:
+            _표지 = [t for t in _문턱("유동화차입표지") if isinstance(t, str) and t in us
+                   and any(x.get("val") for x in (((us.get(t) or {}).get("units") or {}).get(통화) or []) if (x.get("end") or "") >= 기준일들[0])]
+            각 = []
+            for t, v, 든, 섞 in _할:
+                if 든 is not None:
+                    자 = "13번 %d %s 에 이 태그로 들었다(행 값 %s)" % (든, 행이름.get(든, ""), format(int(_값(든, n - 1) or 0), ","))
+                elif 섞 is not None:
+                    자 = "13번 %d %s %s 안에 섞였다(행 태그 %s)" % (섞, 행이름.get(섞, ""), format(int(_값(섞, n - 1) or 0), ","), " + ".join(_할행태그.get(섞, ())))
+                else:
+                    자 = "어느 행 태그에도 이름이 없다(기타자산 행 안이거나 행 밖일 수 있다)"
+                각.append("%s %s: %s" % (t, format(int(v), ","), 자))
+            기타물음.append({"번호": None, "종류": "원천", "이름": "금융채권 소비처 %s" % " · ".join(t for t, *_r in _할), "금액": max(v for _t, v, *_r in _할), "기본": None,
+                          "갈래": "금융채권", "소계": "자산총계",
+                          "원문값": {"값": [v for _t, v, *_r in _할], "허용": _원천물음금액허용, "출처": ["%s %s" % (t, format(int(v), ",")) for t, v, *_r in _할]},
+                          "물음": "기준일 열에 할부 · 대출 · 금융채권 꼴 잔액이 있습니다(%s). 금융 부문 축이 없어 금융 비대칭 검사가 서지 않습니다. 매출채권 행에 두면 운전자본 "
+                                  "회전일에 할부 판매 금융이 섞이고, 기타자산 행의 기본 소비처(비영업자산)로 두면 주주가치에 더해집니다. %s"
+                                  "값 물음입니다(소비처). 원문 주석(할부 · 대출채권, 유동화)으로 운전자본 · 금융 짝(유동화 차입과 함께) · 비영업 가운데 어느 쪽인지 정해 "
+                                  "13번 행과 소비처, 까닭을 금액과 함께 적습니다(분류 · 소비처는 사람 몫, 판단값 sec_원천문턱.json 금융채권꼴 · 미배분항목물음몫)"
+                                  % (" / ".join(각), ("유동화 · 담보 차입 표지 태그(%s)가 있습니다. 그 차입이 이자부부채에 들었으면 채권도 짝으로 맞는지 봅니다. "
+                                                      % " · ".join(_표지)) if _표지 else "")})
+            주의.append("**할부 · 대출 · 금융채권 꼴 잔액이 있고 금융 부문 축이 없습니다**(%s). 소비처 물음으로 올렸습니다" % " / ".join(각))
     # 소계 미배분 물음(2026-12-06 미국시험 12회 새 2, CAT): 기준일 열 소계 차가 커도 같은 금액 태그가 없으면 주의 한 줄로만 남았다(금융채권 25,453 · 연금 3,610).
     #   기준일 열 소계 차가 자산총계의 미배분물음몫 이상이면, 어느 행에도 쓰이지 않은 잔액 태그 가운데 자산총계의 미배분항목물음몫 이상이고 차보다
     #   크지 않은 것(큰 차례로 미배분항목물음수)마다 값 · 소비처 물음을 세운다. 후보가 없으면 소계마다 하나. 어느 행 · 갈래인지는 사람 몫
