@@ -2001,6 +2001,9 @@ def _미국주가(판, 쓰기):
 #   (KO · MCD · PG c2~c6). 같은 날 같은 입력으로 한도에 걸렸으면 다시 부르지 않고 그 실패를 그대로 적는다. 날이 바뀌거나 입력이 바뀌면 다시 부른다.
 #   기록은 `_raw/` 맨 위가 아니라 아래 폴더에 둔다(맨 위 파일은 다른 단계의 `_raw/*` 입력 해시에 든다)
 지수실패기록 = "_raw/지수받기/한도실패.json"
+# 미국시험 15회 새 9. 성공도 기억하지 않아 같은 날 같은 입력으로 사슬마다 Alpha Vantage 를 다시 불러 무료 한도를 먼저 써 버렸다(CAT c2 · c3 성공 뒤 c4 한도).
+#   같은 날 같은 입력으로 받았고 그때 쓴 파일이 같은 줄 수로 남아 있으면 다시 부르지 않는다. 날 · 입력이 바뀌거나 파일이 없어지면 다시 부른다
+지수성공기록 = "_raw/지수받기/성공.json"
 _지수한도꼴 = r"하루 한도|25 requests per day|(?i:rate limit|daily limit|API call frequency)"   # 판단값은 회차실행설정.json 지수한도실패꼴. 이것은 파일에 없을 때 기본값
 
 
@@ -2030,7 +2033,25 @@ def _지수내부(판, 쓰기):
             쓰기("지수를 받지 못했다 \u2014 %s(오늘 %s 같은 입력으로 이미 한도에 걸려 다시 부르지 않았다. 날이 바뀌거나 입력이 바뀌면 다시 부른다. "
                "오늘 다시 부르려면 %s 를 치운다)" % (앞.get("까닭") or "한도", 앞.get("시각") or 오늘, 지수실패기록))
             return 발견
+        성 = _읽기(판.상(지수성공기록), {})
+        if isinstance(성, dict) and 성.get("날") == 오늘 and 성.get("입력") == 입력 and 성.get("파일"):
+            try:
+                with io.open(판.상(성["파일"]), encoding="utf-8-sig") as f:
+                    남은 = sum(1 for z in f if z.strip() and not z.startswith("#")) - 1        # 머리 date,close 를 뺀 줄 수
+            except OSError:
+                남은 = None
+            if 남은 is not None and 남은 == 성.get("줄"):
+                쓰기("레터_지수.csv: %d일(오늘 %s 같은 입력으로 이미 받아 다시 부르지 않았다. 날이 바뀌거나 입력이 바뀌면 다시 부른다. "
+                   "오늘 다시 받으려면 %s 를 치운다)" % (남은, 성.get("시각") or 오늘, 지수성공기록))
+                return 통과
         p, n = _G.지수받기(가, 판.상("."))
+        try:
+            os.makedirs(os.path.dirname(판.상(지수성공기록)), exist_ok=True)
+            with io.open(판.상(지수성공기록), "w", encoding="utf-8") as f:
+                json.dump({"날": 오늘, "시각": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "입력": 입력,
+                           "파일": os.path.relpath(p, 판.상(".")), "줄": n}, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
     except Exception as e:                                       # noqa: BLE001
         글 = "%s" % e
         if 입력 is not None and re.search(_설정(판, "지수한도실패꼴", _지수한도꼴), 글):

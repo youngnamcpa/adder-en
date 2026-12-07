@@ -380,6 +380,12 @@ _REFUSAL_KINDS = (
     ("에 대한 것이 아니라", "the no-event claim does not name an event (repurchase, dividend, issue and the like)"),
     ("없음 주장과 함께 사건", "the no-event claim also says an event took place"),
     ("끝이 열림", "a clause of the source ends open"),
+    # integration-50: hand close closes only a no-event claim or a source that confirms the value
+    ("가 사건 「", "the source says an event was decided or took place; write the no-event claim, or the source of the value"),
+    ("에 전언 「", "the source is hearsay (what management or the company said), not a document"),
+    ("에 끝나지 않은 확인 「", "the source says the check is not finished"),
+    ("에 예외 · 앞날 「", "the source carries an exception or a future condition (other than, except, for now, expected)"),
+    ("가 끝나지 않은 서술", "a clause of the source is unfinished"),
     ("기준일 열(", "no number in the valuation-date column"),
     ("출처가 비었다", "no source after the mark"),
     ("자리표시", "the source is a placeholder"),
@@ -397,18 +403,60 @@ def _refusal_en(why: str) -> str:
     return "the source is not accepted"
 
 
-def _hand_changed_lines(A: dict, root: str) -> set:
+def _hand_changed_lines(A: dict, root: str) -> dict:
     """integration-49 (US fix 14): lines 131 to 135 whose valuation-date value a person changed (value differs from the
     tool's between-dates output, a changed [Default] mark or a hand-close mark in the third entry) and that the kit's
-    hand-close check does not accept (사이자본거래.열린칸 rows marked 손바뀜). Empty when the check cannot be read."""
+    hand-close check does not accept (사이자본거래.열린칸 rows marked 손바뀜), each with the English reason when the kit
+    opened it because a no-event claim does not answer the tool's own unverifiable event (US fix 15, key 없음어긋남),
+    else "". Empty when the check cannot be read."""
     raw = _read_json(os.path.join(root, "_raw", "사이자본거래.json"))
     if not isinstance(raw, dict):
-        return set()
+        return {}
     try:
         S = importlib.import_module("사이자본거래")
-        return {"%s" % y.get("번호") for y in S.열린칸(A, raw) or [] if isinstance(y, dict) and y.get("손바뀜")}
+        out = {}
+        for y in S.열린칸(A, raw) or []:
+            if not isinstance(y, dict) or not y.get("손바뀜"):
+                continue
+            k = "%s" % y.get("번호")
+            why = ""
+            if y.get("없음어긋남"):
+                try:
+                    why = S.없음어긋남까닭(A, raw, k, y.get("열")) or ""
+                except Exception:                           # noqa: BLE001: the generic wording below
+                    why = ""
+                why = _none_conflict_en(why, raw)
+            out[k] = why
+        return out
     except Exception:                                       # noqa: BLE001: a note only
-        return set()
+        return {}
+
+
+# 사이자본거래.없음어긋남까닭 (US fix 15): a no-event claim against the tool's own unverifiable event, named in English
+_EVENT_KIND_EN = {"배당": "dividend", "자기주식취득": "share repurchase", "자기주식처분": "treasury share sale",
+                  "주식분할": "stock split", "증자": "share issue", "전환": "conversion", "행사": "exercise", "교환": "exchange"}
+_NONE_FIX_EN = ("if there was no event, cite a source that covers the period after the financial data date (a range or month "
+                "that starts after it, a declaration or payment date, an 8-K or press release dated after it); if there was, "
+                "enter the value with Human confirmed: <source>")
+
+
+def _none_conflict_en(why: str, raw: dict) -> str:
+    why = re.sub(r"\s+", " ", why or "").strip()
+    m = re.match(r"없음\(0\)으로 닫았는데 도구가 \(F, T\] 사건을 읽었다: (\d{4}-\d{2}-\d{2}) (\S+) (현금|주식수) ([\d,.]+)\(([^)]*)\)", why)
+    if m:
+        acc = m.group(5).strip()
+        return ("closed as none (0), but the tool read a between-dates event: %s %s on %s, %s %s%s; if it is this line's "
+                "value enter it with Human confirmed: <source>, if not say why with Human confirmed: <source>"
+                % ("a" if not _EVENT_KIND_EN.get(m.group(2), "event")[0] in "aeiou" else "an",
+                   _EVENT_KIND_EN.get(m.group(2), "capital transaction"), m.group(1),
+                   "cash" if m.group(3) == "현금" else "shares", m.group(4),
+                   (" (" + acc + ")") if acc and not KO_RE.search(acc) else ""))
+    if why.startswith("없음 주장이 도구가 세운 확인 불가 사건"):
+        F = (raw or {}).get("재무기준일") or "the financial data date"
+        return ("the no-event claim does not answer the unverifiable event the tool raised for this line, and nothing in it "
+                "covers the period after the financial data date (a quarterly or annual report for %s covers only up to %s); "
+                % (F, F) + _NONE_FIX_EN)
+    return "the no-event claim does not answer the unverifiable event the tool raised for this line; " + _NONE_FIX_EN if why else ""
 
 
 def _between_event_lines(A: dict, root: str) -> list:
@@ -458,7 +506,8 @@ def _between_event_lines(A: dict, root: str) -> list:
                 "financial data date even when it ends after it)"] if re.search(r"한 분기 기간 「[^」]*」 이 재무기준일 \S+ 앞", why) else []) \
             + (["the closing text names the quarter of the financial data date"] if "분기 이름" in why else []) \
             + (["the closing text names a year-to-date period or a period that ends on or before the financial data date"]
-               if re.search(r"기간 어긋남: 닫는 글(?:에 누계 기간 말|의 기간 끝)", why) else [])
+               if re.search(r"기간 어긋남: 닫는 글(?:에 누계 기간 말|의 기간 끝)", why) else []) \
+            + _before_f_value_en(why)
         reason = _closed_value_reason(root, y)
         if reason is not None:
             # the hand-off ledger line for this warning (넘긴몫 key 사이닫힘값:<line>:<value>) is closed with a written reason
@@ -471,6 +520,21 @@ def _between_event_lines(A: dict, root: str) -> list:
                    + ("; ".join(kinds) or "the kit's closed-value check warns")
                    + ". The line stays closed; a person checks that the value belongs to the period between the two dates."
                    + (f" A reason was written in the hand-off ledger but the kit refused it ({refused})." if refused else ""))
+    return out
+
+
+def _before_f_value_en(why: str) -> list:
+    """US fix 15 (사이자본거래 `F앞값`): the closed value equals a year-to-date or one-quarter value of a period that ended
+    before the financial data date (`값 = F 앞 기간 값: …`)."""
+    out = []
+    for m in re.finditer(r"값 = F 앞 기간 값: ([^ ]+) 는 XBRL (\S+) (?:(\d{4}-\d{2}-\d{2}) ~ (\d{4}-\d{2}-\d{2}) 누계|"
+                         r"(\d{4}-\d{2}-\d{2}) 에 끝난 분기 값) ([^ ]+) 와 같다", why or ""):
+        tag = m.group(2) if not KO_RE.search(m.group(2)) else "the filed tag"
+        per = (f"the year-to-date value from {m.group(3)} to {m.group(4)}" if m.group(3)
+               else f"the value of the quarter that ended {m.group(5)}")
+        out.append(f"it equals {per} ({tag}, {m.group(6)}), a period that ended before the financial data date")
+    if not out and "값 = F 앞 기간 값" in (why or ""):
+        out.append("it equals the value of a period that ended before the financial data date")
     return out
 
 
@@ -518,14 +582,56 @@ def _closed_value_refused(root: str, y: dict):
         bad = x.get("사유못닫음")
         if not isinstance(bad, dict):
             continue
-        why = "%s" % (bad.get("까닭") or "")
-        if why.startswith("다시 열림"):
-            return "the line was reopened; write the reason again"
-        if "재무기준일" in why and "이하 기간만" in why:
-            return ("the reason names only a period that ends on or before the financial data date; name the (F, T] period "
-                    "or date, or say that the earlier value stands in as a proxy or upper bound")
-        return "see the hand-off ledger"
+        return _closed_value_refusal_en("%s" % (bad.get("까닭") or ""))
     return None
+
+
+# US fix 15 (US test 15 new 9). The kit's refusal (`사유못닫음.까닭`) of a closed-value reason, read by its fixed phrases
+# (사이자본거래.F이하기간 · 닫힘사유까닭 and 넘긴몫 사유붙이기). Each quoted fragment 「…」 is the reviewer's own English.
+_CV_PERIOD_EN = [
+    (re.compile(r"누계 기간 말 「([^」]*)」"), lambda m: f'the year-to-date phrase "{m.group(1)}"'),
+    (re.compile(r"한 분기 기간 끝 「([^」]*)」"),
+     lambda m: f'the three-month period "{m.group(1)}", which ends on or before the financial data date'),
+    (re.compile(r"한 분기 기간 「([^」]*)」 이 재무기준일 \S+ 앞"),
+     lambda m: f'the three-month period "{m.group(1)}", which starts before the financial data date'),
+    (re.compile(r"(?<!분기 )기간 끝 「([^」]*)」"), lambda m: f'the period end "{m.group(1)}", on or before the financial data date'),
+    (re.compile(r"분기 이름 「([^」]*)」"), lambda m: f'the quarter name "{m.group(1)}", which is not a between-dates mark'),
+    (re.compile(r"범위 「([^」]*)」 가 재무기준일 이하에서 시작"),
+     lambda m: f'the date range "{m.group(1)}", which starts on or before the financial data date'),
+]
+_CV_FIX_EN = ("name the (F, T] period or date (declaration, record or payment date, or a range that starts after the financial "
+              "data date), or say that the earlier value stands in as a proxy or upper bound")
+
+
+def _closed_value_refusal_en(why: str) -> str:
+    """The refusal of one closed-value reason in English. A refusal the kit words in a way this table does not know is
+    named as such (its Korean text stays in the hand-off ledger), never quoted in Korean."""
+    why = re.sub(r"\s+", " ", why or "").strip()
+    if why.startswith("다시 열림"):
+        return "the line was reopened; write the reason again"
+    if "가정 칸 값이 바뀐 뒤 옛 사유" in why:
+        return ("the reason was written for an earlier value of this line; the value has changed, so write the reason "
+                "again for the current value")
+    found = []
+    for rx, en in _CV_PERIOD_EN:
+        for m in rx.finditer(why):
+            s = en(m)
+            if s not in found and not any(s in f or f in s for f in found):
+                found.append(s)
+    if "재무기준일" in why and ("이하 기간만" in why or "분기 이름" in why) and found and all(f.startswith("the date range") for f in found):
+        # US fix 15: a date range that starts on or before F is not an (F, T] mark even when it ends after F
+        return "the reason names only a date range that starts on or before the financial data date (" + "; ".join(found) + "); " + _CV_FIX_EN
+    if "재무기준일" in why and ("이하 기간만" in why or "분기 이름" in why):
+        return ("the reason names only a period that ends on or before the financial data date"
+                + (" (" + "; ".join(found) + ")" if found else "") + "; " + _CV_FIX_EN)
+    if found:
+        return "the reason names " + "; ".join(found) + "; " + _CV_FIX_EN
+    if re.search(r"기간[^.]{0,20}(?:없|적지 않)", why):
+        return "the reason names no period for the value; " + _CV_FIX_EN
+    if why and not KO_RE.search(why):
+        return '"' + why[:200] + ("..." if len(why) > 200 else "") + '"'
+    return ("the kit's reason check refused it for a reason this memo cannot word in English; the refusal is recorded in "
+            "the hand-off ledger")
 
 
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
@@ -550,6 +656,9 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
         if st.endswith("by hand") and why:
             # integration-46: the kit refuses a mark whose source negates it, is a test mark or hedges a no-event claim
             st = f"marked by hand but refused by the kit ({_refusal_en(why)}; see the hand-off ledger)"
+        elif k in changed and changed[k]:
+            # US fix 15: a no-event claim the kit accepts as a mark but opens because the tool read an event on this line
+            st = f"closed as none by hand but reopened by the kit ({changed[k]}; see the hand-off ledger)"
         elif k in changed:
             # integration-49: a value changed by hand is checked like a hand-closed line, whatever its first evidence mark
             st = ("changed by hand but not closed with a hand-close mark"

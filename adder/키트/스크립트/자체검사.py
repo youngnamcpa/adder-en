@@ -2500,8 +2500,18 @@ def _세율까닭(근글, 갈래):
         풀 = _문턱("세율까닭열림풀이꼴")
         열칸 = (["%s" % x for i_, x in enumerate(근글) if x and i_ >= 2 and not (i_ == 2 and _세상태칸(근글[2]))]
               if isinstance(근글, (list, tuple)) and len(근글) >= 3 else None)
+        # 고침 50회 D36-2 · D36-3. 부정 · 미결 꼴은 넘긴몫 마디 함수로 걷은 글(표지 인용 · 지난 진행 · 완료 뒤 다시 볼 예정 · 사업 사실 마디)에서 본다
+        try:
+            import 사이자본거래 as _사이                                    # noqa: PLC0415
+
+            def 걷(x):
+                return _사이.마디걷기(x, 사실더=_문턱("세율까닭사실마디꼴"), 사실막더=_문턱("세율까닭사실막는꼴"), 걷는꼴=_문턱("세율까닭걷는꼴"))
+        except ImportError:
+            def 걷(x):
+                return x
         # 고침 45회 R31-1. 묶음을 지운 칸에 부정 · 미결이 남으면(이중 부정 · 「not estimated yet」 · 「추정 아님이나 회신 대기」) 까닭이 아니다
-        if any(_세re.search(_문턱("세율까닭묶음뒤꼴"), _세re.sub(_문턱("세율까닭미결부정꼴"), " ", x, flags=_세re.I), _세re.I)
+        # 고침 50회 D36-2. 풀이꼴(대기 없이 · 대기 중인 회신 없음)은 이 검사 전에 푼다
+        if any(_세re.search(_문턱("세율까닭묶음뒤꼴"), 걷(_세re.sub(풀, " ", _세re.sub(_문턱("세율까닭미결부정꼴"), " ", x, flags=_세re.I))), _세re.I)
                for x in 칸들 if _세re.search(_문턱("세율까닭미결부정꼴"), x, _세re.I)):
             return False
         칸들 = [_세re.sub(풀, " ", _세re.sub(_문턱("세율까닭미결부정꼴"), " ", x, flags=_세re.I)) for x in 칸들]   # 「대기 없이 · 대기 중인 회신 없음」 은 풀어 둔다(B35-2)
@@ -2515,11 +2525,13 @@ def _세율까닭(근글, 갈래):
         머리 = bool(대) or any(_세re.search(_문턱("세율까닭사유머리"), x) for x in 칸들)   # 까닭 자리를 밝힌 글(대조 뒤 절 · 사유 머리, 어느 칸이든)
         칸들 = [_세re.sub(_문턱("세율까닭사유머리"), " ", x) for x in 칸들]
 
+        걷글 = " ".join(걷(x) for x in 칸들)   # 칸마다 걷는다(첫 칸 도구 표지의 「확정 전」 이 넷째 칸 사실 마디와 한 마디로 붙지 않게)
+        열글 = 걷(열글)
         def 부정(w_):
             if _세re.fullmatch(r"[\x00-\x7f]+", w_):                  # 낱말 경계는 낱말 글자 끝에만 둔다(「rate?」 의 「?」 도 잡는다, P30-1)
                 return _세re.search("%s%s%s" % ("(?<![A-Za-z0-9])" if w_[0].isalnum() else "", r"\s+".join(_세re.escape(x) for x in w_.split()),
-                                                "(?![A-Za-z0-9])" if w_[-1].isalnum() else ""), 글, _세re.I) is not None
-            return _세re.sub(r"[\s:：]+", "", w_) in _세re.sub(r"[\s:：]+", "", 글)
+                                                "(?![A-Za-z0-9])" if w_[-1].isalnum() else ""), 걷글, _세re.I) is not None
+            return _세re.sub(r"[\s:：]+", "", w_) in _세re.sub(r"[\s:：]+", "", 걷글)
         if any(부정(w_) for w_ in _문턱("세율까닭부정마디") or []):
             return False
         # 고침 48회 Y34-2. 서술어 끝이 열림(진행 · 기다림 · 미도달 · 조건 · 대기 · 확정 전)이거나 시험 표지면 까닭이 아니다(판단값 세율까닭열림꼴)
@@ -2529,6 +2541,8 @@ def _세율까닭(근글, 갈래):
         try:
             import 사이자본거래 as _사이                                    # noqa: PLC0415
             if _사이.마디끝열림(열글, 양태=True, 대상꼴=_문턱("세율까닭마디끝대상꼴")):   # 대상(회신 · 확인 · 검토)이 있는 마디만. 사업 사실 진행형은 까닭
+                return False
+            if _사이.마디판별(열글)[0] in ("열림", "미해소"):   # 고침 50회 D36-3. 넘긴몫 마디 판별 그대로(「이견이 있었고 지금도 있다」 · 「다시 볼 수 있음」)
                 return False
         except ImportError:
             pass
@@ -5658,8 +5672,10 @@ def _이월대조(가정, R들, 오류, 경보, 목록):
         경보.append("  사이 자본거래 확인 불가를 읽지 못했다(%s: %s). `_raw/사이자본거래.json` 을 다시 짓는다" % (type(e).__name__, ("%s" % e)[:120]))
     for y in 열린:
         # 미국 고침 14회. 손으로 바꾼 칸(`손바뀜`)은 머리 글이 다르다(`사이자본거래.열린칸머리`, 넘긴몫과 같은 글)
-        경보.append("  **%s%s(기준일 열 %s, 지금 %s).** 엔진은 빈칸을 0 으로 읽어 이월 다리에서 이 거래가 빠진다. "
-                    "닫는 길: %s. 까닭: %s" % (_사이.열린칸머리(y), y["이름"], y["열"], "빈칸" if y["값"] is None else ("%s, 닫는 표지 없음" % "{:,.6g}".format(y["값"])),
+        # 미국 고침 15회(미국시험 15 새 9). 지금 글 · 엔진 글은 `사이자본거래.열린칸지금`(값이 있으면 「빈칸을 0 으로 읽어」 라 적지 않는다)
+        지금, 엔진글 = _사이.열린칸지금(y)
+        경보.append("  **%s%s(기준일 열 %s, 지금 %s).** %s. "
+                    "닫는 길: %s. 까닭: %s" % (_사이.열린칸머리(y), y["이름"], y["열"], 지금, 엔진글,
                                                y["닫는길"], y["까닭"][:300]))
     # 고침 48회 Y34-3(us12 Coca-Cola). 사람이 닫은 13번 131~135 값이 F 전 누계와 같거나 닫는 글 기간이 재무기준일 이하인 칸(닫힘값경보)을 경보로 싣는다.
     # 넘긴몫 장부의 같은 키 줄(`넘긴몫.사이닫힘값키`)에 사람이 단 사유가 받혀 닫혔으면 목록으로 내린다(한 번 닫으면 두 곳이 같이 닫힌다)
@@ -13680,12 +13696,45 @@ def _의견낡음(의견, 닫을):
     return None
 
 
+# 미국시험 15회 새 6(GM · CAT · DE). 지문 요구(「제외지문 …」 · 「금융지문 …」)는 영어 의견의 같은 뜻 낱말(「Exclusion fingerprint …」 ·
+#   「Finance fingerprint …」)도 받는다. 판단값은 자체검사문턱.json 지문영어낱말 {한국어 낱말: [영어 낱말]}(칸이 없으면 아래 기본값)
+_지문영어기본 = {"제외지문": ["exclusion fingerprint"], "금융지문": ["finance fingerprint", "financial fingerprint"]}
+_지문요구꼴 = __import__("re").compile(r"^\s*(\S+지문)\s*([0-9a-fA-F]{6,40})\s*$")
+
+
+def _지문영어낱말():
+    try:
+        v = _문턱("지문영어낱말")
+    except (KeyError, OSError, ValueError):
+        v = None
+    return v if isinstance(v, dict) and v else _지문영어기본
+
+
+def _지문영어맞음(의견, 요구):
+    """요구가 「X지문 hex」 꼴이고 의견에 X 의 영어 낱말(대소문자 · 띄어쓰기 · 붙임표 · 쌍점 무관) 바로 뒤에 같은 hex 가 있으면 True."""
+    re = __import__("re")
+    m = _지문요구꼴.match("%s" % 요구)
+    if not m:
+        return False
+    for 낱 in _지문영어낱말().get(m.group(1)) or []:
+        if not isinstance(낱, str) or not 낱.strip():
+            continue
+        꼴 = r"(?i)\b%s\s*[:=]?\s*%s\b" % (r"[\s\-]*".join(re.escape(w) for w in 낱.split()), re.escape(m.group(2)))
+        if re.search(꼴, "%s" % (의견 or "")):
+            return True
+    return False
+
+
 def _요구빠짐(의견, x):
-    """경보 x 가 `(의견에 적을 수: X)` 를 달았는데 의견에 X 가 없으면 그 까닭 글, 아니면 None(5차 회차 29번 · 30번)."""
+    """경보 x 가 `(의견에 적을 수: X)` 를 달았는데 의견에 X 가 없으면 그 까닭 글, 아니면 None(5차 회차 29번 · 30번).
+    지문 요구는 영어 낱말로 적은 같은 지문도 받는다(미국시험 15회 새 6)."""
     붙임 = ("%s" % (의견 or "")).replace(" ", "")
     for 요구 in _적을수꼴.findall("%s" % x):
-        if 요구.replace(" ", "") not in 붙임:
-            return "경보가 의견에 적으라는 수 %s 가 의견에 없다" % 요구.strip()
+        if 요구.replace(" ", "") not in 붙임 and not _지문영어맞음(의견, 요구):
+            m = _지문요구꼴.match(요구)
+            영 = [w for w in (_지문영어낱말().get(m.group(1)) or []) if isinstance(w, str) and w.strip()][:1] if m else []
+            return "경보가 의견에 적으라는 수 %s 가 의견에 없다%s" % (
+                요구.strip(), ("(영어 의견은 「%s %s」 로 적어도 된다)" % (영[0][:1].upper() + 영[0][1:], m.group(2))) if 영 else "")
     return None
 
 

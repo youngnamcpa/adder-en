@@ -4998,6 +4998,32 @@ _직원짝re = re.compile(r"(?i)as of ([^.]{0,80}?)(?:we|(?:the|our) company)\s+
                      r"(?:" + _직원명사 + ")")
 
 
+# 미국시험 15회 새 9. 회사 이름을 주어로 쓴 꼴(ABBV 「AbbVie employed approximately 57,000 employees in over 70 countries as of December 31, 2025」)과
+#   구분 둘을 한 문장에 적는 꼴(GM 「we employed approximately 88,000 (56%) hourly employees and approximately 68,000 (44%) salaried employees」)을 놓쳤다.
+#   이름 주어는 대문자로 시작하는 낱말 1~4개(대소문자를 가린다)이고 다른 꼴이 못 읽을 때만 쓴다. 구분 둘은 구분 낱말(판단값 `동인원천문턱.json`
+#   직원구분낱말)이 서로 다를 때만 더한다(같은 구분이면 두 해 · 두 지역의 수일 수 있어 고르지 않는다)
+_직원구분 = "|".join(re.escape(w) for w in (문턱("직원구분낱말", ["hourly", "salaried", "full-time", "part-time", "full time", "part time"]) or [])
+                  if isinstance(w, str) and w) or "hourly|salaried"
+_직원수 = r"(\d{1,3}(?:,\d{3})+|\d{4,})"
+_직원약 = r"(?:approximately\s+|about\s+|over\s+|nearly\s+)?"
+_직원주어 = r"(?:we|(?:the|our) company|(?-i:[A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,3}))"
+_직원나눔re = re.compile(r"(?i)" + _직원주어 + r"\s+(?:had|employed)\s+" + _직원약 + _직원수 + r"\s*(?:\(\s*\d{1,3}\s*%\s*\)\s*)?(" + _직원구분
+                       + r")\s+(?:" + _직원명사 + r")\s*,?\s+and\s+" + _직원약 + _직원수 + r"\s*(?:\(\s*\d{1,3}\s*%\s*\)\s*)?(" + _직원구분
+                       + r")\s+(?:" + _직원명사 + r")")
+_직원이름re = re.compile(r"(?i)(?-i:[A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,3})\s+(?:had|employed)\s+" + _직원약 + _직원수
+                       + r"\s+(?:full[- ]time\s+)?(?:" + _직원명사 + r")")
+
+
+def _직원나눔(창):
+    """구분 둘 직원 수 문장에서 (합, 맞은 자리)를 낸다. 구분 낱말이 같으면 (None, 맞은 자리)."""
+    m = _직원나눔re.search(창)
+    if not m:
+        return None, None
+    if m.group(2).lower().replace(" ", "-") == m.group(4).lower().replace(" ", "-"):
+        return None, m
+    return float(m.group(1).replace(",", "")) + float(m.group(3).replace(",", "")), m
+
+
 def _직원짝(창):
     """두 해 직원 수 문장에서 (수 | None, 맞은 자리)를 낸다. 수가 None 이면 해 차례를 못 가린 것이다."""
     m = _직원짝re.search(창)
@@ -5161,7 +5187,14 @@ def 미국본문읽기(폴더):
                 낸.setdefault("직원물음", {})[y] = "%s 「%s」" % (os.path.basename(p), m.group(0)[:200])
                 continue
             if m is None:
+                나, n = _직원나눔(창)
+                if 나 is not None:
+                    낸["직원"][y] = 나
+                    낸["직원출처"][y] = "%s 「%s」(구분 둘 합 %s + %s)" % (os.path.basename(p), n.group(0)[:200], n.group(1), n.group(3))
+                    break
                 m = next((r.search(창) for r in _직원re if r.search(창)), None)
+                if m is None and n is None:
+                    m = _직원이름re.search(창)
             if m:
                 낸["직원"][y] = 짝 if 짝 is not None else float(m.group(1).replace(",", ""))
                 낸["직원출처"][y] = "%s 「%s」" % (os.path.basename(p), _문장조각(창, m) if 짝 is None else m.group(0)[:200])

@@ -2632,6 +2632,150 @@ class Sync49TextTests(unittest.TestCase):
         self.assertNotIn("closed by reviewer", text)
         self.assertIsNone(re.search(r"[가-힣]", text))
 
+    def test_refusal_kinds_are_named_in_english(self):
+        """US fix 15 (US test 15 new 9). Every refusal the ledger keeps for a closed-value reason has English, not
+        `see the hand-off ledger`: an old reason after a value change, the period it names, and an unknown refusal."""
+        cases = [
+            ("가정 칸 값이 바뀐 뒤 옛 사유. 바뀐 값을 보고 이 줄에 `--사유` 를 다시 적는다",
+             "the reason was written for an earlier value of this line"),
+            ("사유가 재무기준일 2026-10-02 이하 기간만 적었다(한 분기 기간 끝 「three months ended October 2, 2026」 이 재무기준일 "
+             "2026-10-02 이하다(F 분기 값)). 닫힘값 경보는 …",
+             'the three-month period "three months ended October 2, 2026", which ends on or before'),
+            ("사유가 재무기준일 2026-10-02 이하 기간만 적었다(닫는 글의 기간 끝 「through September 30, 2026」 이 재무기준일 "
+             "2026-10-02 이하다). 닫힘값 경보는 …", 'the period end "through September 30, 2026"'),
+            ("기간 어긋남: 닫는 글의 분기 이름 「the third quarter」 이 재무기준일 2026-10-02 의 분기다(F 분기 값)",
+             'the quarter name "the third quarter"'),
+            ("새로운 거절 글", "the kit's reason check refused it for a reason this memo cannot word in English"),
+        ]
+        for why, want in cases:
+            bad = {"사유": "Kept at 899: per the 10-Q", "까닭": why}
+            text = self._closed("값 = F 전 누계: 899 는 누계와 같다", [{"키": "사이닫힘값:132:899", "상태": "미결", "사유못닫음": bad}])
+            self.assertIn(want, text)
+            self.assertNotIn("see the hand-off ledger", text)
+            self.assertIsNone(re.search(r"[가-힣]", text), text)
+
+
+class US15DepreciationBreakTests(unittest.TestCase):
+    """US fix 15 (AbbVie sheet 17 N25). The 156 range source whose structural break note is the right-of-use base note
+    (동인진단 `기저근거`, 기저 「다른범위」) after an acquisition year was left out has English."""
+
+    def test_rou_break_after_acquisition_year(self):
+        B = E.load_bundle()
+        E._CURRENT_B = B
+        head = ("유형 몫 상각(유형자산 주석 종류별 상각 · 미국 us-gaap:Depreciation, 사용권 · 무형 상각 뺀) ÷ (기초 순장부 + 취득 ÷ 2). "
+                "FY2019A 14.7% · FY2020A 19.8% · FY2025A 13.3% · 편입 해 뺌: FY2024A 사업결합(현금 취득 17,493, 전년 매출의 5% 이상. "
+                "판단값 `거친범위.비현금편입문턱`), 156 은 관측 상각률을 넣는다(1 ÷ 내용연수가 아니다). 신규 투자가 큰 회사는 상각률 판이 "
+                "새 투자를 혼합 관측률로 상각해 앞당긴다, 빈티지를 본다, 구조 단절. ")
+        tails = {
+            "사용권 신규가 유형 상각의 28%(FY2025A), 엔진 156 의 밑은 유형 + 사용권(리스부채포함 = 포함)이다. 사용권 상각 · 잔액을 더해 다시 잰다":
+                "New right-of-use assets are 28% of PP&E depreciation (FY2025A)",
+            "FY2025A 사용권 신규를 모르나 사용권 잔액(원천 19)이 유형 잔액(원천 17)의 35%다(판단값 `동인검산.사용권비중` 10%). "
+            "엔진 156 의 밑은 유형 + 사용권(리스부채포함 = 포함)이다. 사용권 상각 · 잔액을 더해 다시 잰다":
+                "the right-of-use balance (source line 19) is 35% of the PP&E balance",
+        }
+        for tail, want in tails.items():
+            en = E.translate_text(head + tail, B)
+            self.assertIn("Structural break. ", en)
+            self.assertIn(want, en)
+            self.assertIn("acquisition years left out: FY2024A business combination", en)
+            self.assertFalse(E.KO_RE.search(E.IDENT_RE.sub("", en)), en)
+
+
+class Sync50TextTests(unittest.TestCase):
+    """integration-50 (US fix 15): the Letter names the new hand-close refusals, a no-event claim the kit reopens against
+    the tool's own event (열린칸 `없음어긋남`), a closed value equal to a period before F, and the new closed-value reason
+    refusals (a quarter name, a range that starts on or before F, no period) in English."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+        import importlib  # noqa: PLC0415
+        try:
+            cls.S = importlib.import_module("사이자본거래")
+        except Exception:                                   # noqa: BLE001
+            cls.S = None
+
+    def test_new_hand_close_refusals(self):
+        cases = [
+            ("표지 뒤 출처 「10-Q; dividend declared on」 가 사건 「dividend declared」 이 있다고 적어 출처로 받지 않는다(사건이 없으면 "
+             "없음을, 값이면 그 값의 출처를 적는다)", "says an event was decided or took place"),
+            ("표지 뒤 출처 「no buybacks, as management said」 에 전언 「as management said」 이 있어 출처로 받지 않는다", "hearsay"),
+            ("표지 뒤 출처 「no buybacks as yet」 에 끝나지 않은 확인 「yet」 이 있어 출처로 받지 않는다", "check is not finished"),
+            ("표지 뒤 출처 「no buybacks other than the ASR」 에 예외 · 앞날 「other than」 이 있어 출처로 받지 않는다",
+             "exception or a future condition"),
+            ("표지 뒤 출처 「10-Q」 의 마디 「x」 가 끝나지 않은 서술(열림, 판단값 `넘긴몫까닭경보.가림.마디끝`)이라 출처로 받지 않는다",
+             "clause of the source is unfinished"),
+            ("표지 뒤 출처 「no buybacks; dividend declared」 가 없음 주장과 함께 사건 「dividend declared」 이 있다고 적어 출처로 받지 않는다",
+             "also says an event took place"),
+        ]
+        for why, want in cases:
+            self.assertIn(want, self.L._refusal_en(why), why)
+
+    def test_none_conflict_reasons(self):
+        a = self.L._none_conflict_en("없음(0)으로 닫았는데 도구가 (F, T] 사건을 읽었다: 2026-10-31 자기주식취득 주식수 400,000"
+                                     "(0000018230-26-000057). 그 사건이 이 칸 값이면 값과 「사람 확인: 출처」 를, …", {})
+        self.assertIn("a share repurchase on 2026-10-31, shares 400,000 (0000018230-26-000057)", a)
+        b = self.L._none_conflict_en("없음 주장이 도구가 세운 확인 불가 사건(「확인 불가: 자기주식취득 꼴 글」)을 맞대지 않았다. 없음 글에 …",
+                                     {"재무기준일": "2026-09-30"})
+        self.assertIn("does not answer the unverifiable event", b)
+        self.assertIn("covers only up to 2026-09-30", b)
+        for x in (a, b):
+            self.assertIsNone(re.search(r"[가-힣]", x), x)
+
+    def test_none_conflict_in_the_bridge(self):
+        import types  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "_raw"))
+        with open(os.path.join(tmp, "_raw", "사이자본거래.json"), "w", encoding="utf-8") as f:
+            json.dump({"사건": [], "재무기준일": "2026-09-30"}, f)
+        fake = types.ModuleType("사이자본거래")
+        fake.열린칸 = lambda A, raw: [{"번호": "132", "열": "FY2026A", "손바뀜": True, "없음어긋남": True}]
+        fake.없음어긋남까닭 = lambda A, raw, k, col: "없음 주장이 도구가 세운 확인 불가 사건(「x」)을 맞대지 않았다. …"
+        fake.사람닫음까닭 = lambda A, k, col: None
+        fake.닫힘값경보 = lambda A, raw: []
+        saved = sys.modules.get("사이자본거래")
+        sys.modules["사이자본거래"] = fake
+        try:
+            A = {"메타": {"평가기준일": "2026-12-04", "재무기준일": "2026-09-30"}, "원천": {"132": {"FY2026A": 0.0}},
+                 "원천근거": {"132": ["[Filing] 10-Q", "", "Confirmed none: 10-Q 0000018230-26-000057, no repurchases after F", ""]}}
+            out = "\n".join(self.L._bridge_lines(A, {"기간": {"자리": {"기준일": "FY2026A"}}, "요약": {}}, tmp, "USD mn"))
+        finally:
+            if saved is None:
+                sys.modules.pop("사이자본거래", None)
+            else:
+                sys.modules["사이자본거래"] = saved
+        self.assertIn("132 closed as none by hand but reopened by the kit (the no-event claim does not answer", out)
+        self.assertNotIn("confirmed none by hand", out.split("Line status:")[1].split(";")[0] if "Line status:" in out else out)
+        self.assertIsNone(re.search(r"[가-힣]", out.split("\n")[0]))
+
+    def test_value_of_a_period_before_f(self):
+        kinds = self.L._before_f_value_en("값 = F 앞 기간 값: 4,643 는 XBRL us-gaap:PaymentsForRepurchaseOfCommonStock 2026-02-02 ~ "
+                                          "2026-08-02 누계 4,643 와 같다(재무기준일 앞에 끝난 기간의 값)")
+        self.assertEqual(["it equals the year-to-date value from 2026-02-02 to 2026-08-02 "
+                          "(us-gaap:PaymentsForRepurchaseOfCommonStock, 4,643), a period that ended before the financial data date"],
+                         kinds)
+        q = self.L._before_f_value_en("값 = F 앞 기간 값: 703 는 XBRL us-gaap:PaymentsForRepurchaseOfCommonStock 2026-03-31 에 끝난 "
+                                      "분기 값 703 와 같다(재무기준일 앞에 끝난 기간의 값)")
+        self.assertIn("the value of the quarter that ended 2026-03-31", q[0])
+
+    def test_new_closed_value_reason_refusals(self):
+        if self.S is None or not hasattr(self.S, "닫힘사유까닭"):
+            self.skipTest("kit layout only")
+        F, T = "2026-09-30", "2026-12-04"
+        cases = [("Kept at 899 per the 10-Q", "names no period for the value"),
+                 ("The 899 is the third quarter amount (Q3 2026)", 'the quarter name "Q3"'),
+                 ("covers August 3 to November 1, 2026", 'only a date range that starts on or before the financial data date')]
+        for r, want in cases:
+            why = self.S.닫힘사유까닭(r, F, T)
+            self.assertTrue(why, r)
+            en = self.L._closed_value_refusal_en(why)
+            self.assertIn(want, en)
+            self.assertNotIn("cannot word", en)
+            self.assertIsNone(re.search(r"[가-힣]", en), en)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
