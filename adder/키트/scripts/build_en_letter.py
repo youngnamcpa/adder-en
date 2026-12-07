@@ -519,7 +519,8 @@ def _between_event_lines(A: dict, root: str) -> list:
         out.append(f"- **Hand-closed line {y.get('번호')} may not be a between-dates value**: "
                    + ("; ".join(kinds) or "the kit's closed-value check warns")
                    + ". The line stays closed; a person checks that the value belongs to the period between the two dates."
-                   + (f" A reason was written in the hand-off ledger but the kit refused it ({refused})." if refused else ""))
+                   + (f" A reason was written in the hand-off ledger but the kit refused it ({refused[0]})."
+                      + (f" Refused reason{refused[2]}: {refused[1]}." if refused[1] else "") if refused else ""))
     return out
 
 
@@ -568,10 +569,16 @@ def _closed_value_reason(root: str, y: dict, cut: int = 160):
     return None
 
 
-def _closed_value_refused(root: str, y: dict):
+def _closed_value_refused(root: str, y: dict, cut: int = 160):
     """integration-49 (US fix 14): why the kit refused the reason written for this warning (`사유못닫음` in the hand-off
-    ledger), in English, or None when no reason was refused. The kit refuses a reason that names only periods ending on or
-    before the financial data date (사이자본거래.닫힘사유까닭)."""
+    ledger), or None when no reason was refused. The kit refuses a reason that names only periods ending on or before the
+    financial data date (사이자본거래.닫힘사유까닭).
+
+    US fix 16 (US test 16 new 3). Returns (refusal in English, refused reason quoted or a plain note, " (refused <time>)"
+    or ""). The ledger keeps a `--사유` refusal as {사유, 까닭, 시각} on the line of the current value. A refusal made for an
+    earlier value is stale and is not written: the line carries the old reason (`옛칸사유`, the kit reopened it after the
+    value changed), or the refusal names another key or value (`키`, `값`) than this warning. Without a refusal for the
+    current value the Letter keeps the open text."""
     ledger = _read_json(os.path.join(root, "_raw", "넘긴몫.json"))
     if not isinstance(ledger, dict):
         return None
@@ -582,7 +589,31 @@ def _closed_value_refused(root: str, y: dict):
         bad = x.get("사유못닫음")
         if not isinstance(bad, dict):
             continue
-        return _closed_value_refusal_en("%s" % (bad.get("까닭") or ""))
+        text = re.sub(r"\s+", " ", "%s" % (bad.get("사유") or "")).strip()
+        if x.get("옛칸사유") is True:
+            # the kit reopened the line after a value change and re-checked the reason written for the earlier value.
+            # A reason written since then (another text, or one the refusal path timed) is the current refusal
+            # (the kit quotes that old reason at the end of the line text, cut to 120 characters, and the reason may hold `]`)
+            old_m = re.search(r"\[가정 바뀜 뒤 옛 사유: (.*)\]", "%s" % (x.get("글") or ""), re.S)
+            old_text = old_m.group(1).strip() if old_m else None
+            same = old_text is not None and bool(text) and (old_text.startswith(text[:120]) or text.startswith(old_text))
+            if same or (old_text is None and not bad.get("시각")):
+                continue
+        if bad.get("키") not in (None, "", key):
+            continue
+        v, bv = y.get("값"), bad.get("값")
+        if isinstance(v, (int, float)) and isinstance(bv, (int, float)) and not isinstance(bv, bool) and abs(bv - v) > 1e-9:
+            continue
+        why_en = _closed_value_refusal_en("%s" % (bad.get("까닭") or ""))
+        if not text:
+            quoted = ""
+        elif KO_RE.search(text):
+            quoted = "not in English (kept in the hand-off ledger)"
+        else:
+            quoted = '"' + text[:cut] + ("..." if len(text) > cut else "") + '"'
+        t = re.match(r"(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?", "%s" % (bad.get("시각") or ""))
+        when = (" (refused " + t.group(1) + (" " + t.group(2) if t.group(2) else "") + ")") if t else ""
+        return why_en, quoted, when
     return None
 
 
