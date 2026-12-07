@@ -1,3 +1,34 @@
+# For readers: what Claude does with this kit (English summary)
+
+This file is the rule book Claude follows when you ask it to value a company in this folder. Most of it is in Korean, which Claude reads; this section tells you, the user, what to expect. The rules below it decide; this summary does not change them. The commands are listed in `README.md` (Quick Start).
+
+**What Claude does.** You type a request such as `Value MSFT for me`. Claude downloads the company's SEC filings once, assembles ten years of reported statements, runs research subagents in parallel (sources, revenue streams, peers and betas, external limits, cost drivers), fills the assumptions file `가정_<TICKER>.json` with a basis for every value, runs the calculation engine and the run chain, and builds the English workbook `짓기/<company>_DCF.xlsx` (18 sheets) and a Letter. It reuses only this folder's scaffold, rules and scripts, never workbooks made for other companies.
+
+**Steps.**
+1. Preflight: Python, packages, SEC contact email, write access (`/preflight`).
+2. Dates and template: valuation date T, financial data date F (the last 10-Q or 10-K period end before T), the company's fiscal year-end month, and a template that fits the business.
+3. Sources: SEC download, ten-year history, reported statements for sheet 13, rule fill of the rows the filings support.
+4. Research and a first rough model, then a rough sensitivity ranking of the inputs.
+5. One stop for your decisions (below), then the forecast, scenarios and narrative.
+6. Run chain: engine, workbook build and fill, self-check, workbook close and English export, cross-check against the engine, hand-off ledger, delivery gate.
+7. Hand-off items and review comments, the Letter.
+
+**Where you decide.** Claude gives candidates and evidence, not the answer, at these points:
+- the questions at the single stop: the credit rating basis for the cost of debt, whether to deduct non-controlling interests, the scenario axes (ranked by sensitivity, with the evidence range of each), and any value the model marks as a person's choice;
+- notices that go ahead unless you object (peer sample, driver map), and correction notices when a fix changes the numbers you were shown;
+- classifications of balances the tools could not place (operating, non-operating, debt);
+- lines no tool can verify: dividends, repurchases and share issues between F and T, closed only with `Human confirmed: <source>` or `Confirmed none: <source>`;
+- hand-off ledger items and review comments on warnings, and reading the earnings call transcript.
+
+**When Claude stops and tells you.**
+- A required preflight item is missing.
+- A step does not produce what it should; Claude says what failed before going on.
+- At the decision stop, until you answer. No research line changes what you were shown while it waits.
+- A value cannot be found in the filings: the cell stays blank and marked unverified. Claude does not make up a number or fill a gap to pass a check.
+- The delivery gate is not passed: Claude reports the open conditions; it does not change values to open the gate.
+
+---
+
 # ADDER (English Edition 1.2.1) — Mandatory US & English Operating Rules
 
 > **CRITICAL — READ THIS SECTION FIRST (OVERRIDES LANGUAGE DEFAULTS BELOW)**
