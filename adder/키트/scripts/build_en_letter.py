@@ -376,7 +376,10 @@ def _hand_close_refused(A: dict, line: str, col) -> str:
 
 # 사이자본거래.사람닫음까닭: the Korean refusal reasons named in English (integration-49 added the first three)
 _REFUSAL_KINDS = (
-    ("없음 표지", "a none mark on a nonzero value: enter 0 when there was no event, or use Human confirmed with the source"),
+    # integration-51 (F37-2): a no-event claim on a nonzero value, worded without a none mark
+    ("는 사건 없음을 적었는데 기준일 열 값이", "the source says there was no event but the valuation-date column holds a value: "
+     "enter 0 when there was no event, or name the source of the value"),
+    ("없음 표지","a none mark on a nonzero value: enter 0 when there was no event, or use Human confirmed with the source"),
     ("에 대한 것이 아니라", "the no-event claim does not name an event (repurchase, dividend, issue and the like)"),
     ("없음 주장과 함께 사건", "the no-event claim also says an event took place"),
     ("끝이 열림", "a clause of the source ends open"),
@@ -436,12 +439,85 @@ def _hand_changed_lines(A: dict, root: str) -> dict:
 _EVENT_KIND_EN = {"배당": "dividend", "자기주식취득": "share repurchase", "자기주식처분": "treasury share sale",
                   "주식분할": "stock split", "증자": "share issue", "전환": "conversion", "행사": "exercise", "교환": "exchange"}
 _NONE_FIX_EN = ("if there was no event, cite a source that covers the period after the financial data date (a range or month "
-                "that starts after it, a declaration or payment date, an 8-K or press release dated after it); if there was, "
-                "enter the value with Human confirmed: <source>")
+                "that starts after it, or an 8-K Item 7.01 or 8.01 filed after it on this line's subject that says there was "
+                "no event; the date of an earnings release or an officer 8-K is not such a source); if there was, enter the "
+                "value with Human confirmed: <source>")
+
+
+# integration-51 (US fix 16, 사이자본거래._인용판정): a document a no-event claim cites, matched to the between-dates
+# documents the tool saved (`사이문서`). Each Korean phrase is named in English; a fragment this table does not know is left out.
+_TOPIC_EN = {"매입": "repurchase", "배당": "dividend", "발행": "share issue"}
+_CITED_HEAD = re.compile(r"(?P<form>[\w/-]+) (?P<acc>\d{10}-\d{2}-\d{6})\(제출 (?P<filed>\d{4}-\d{2}-\d{2})"
+                         r"(?:, 사건일 (?P<event>\d{4}-\d{2}-\d{2}))?(?:, Item (?P<item>[\d., ]+))?\)")
+_CITED_WHY = (
+    (re.compile(r"도구가 이 문서에서 이 칸의 확인 불가 사건을 세웠다"),
+     lambda m: "the tool raised this line's unverifiable event from this document"),
+    (re.compile(r"원문이 (\S+) 사건을 적었다\(「([^」]*)」\)"),
+     lambda m: "the text records a %s event%s" % (_TOPIC_EN.get(m.group(1), "capital"),
+                                                  (' ("%s%s")' % (m.group(2)[:120], "..." if len(m.group(2)) > 120 else "")) if m.group(2) and not KO_RE.search(m.group(2)) else "")),
+    (re.compile(r"8-K 라고 적었으나 이 접수번호는 (\S+) 다"),
+     lambda m: "cited as an 8-K, but this accession number is a %s" % (m.group(1) if not KO_RE.search(m.group(1)) else "another form")),
+    (re.compile(r"재무기준일 (\d{4}-\d{2}-\d{2}) 앞에 낸 8-K 다"),
+     lambda m: "an 8-K filed before the financial data date %s" % m.group(1)),
+    (re.compile(r"받아 둔 원문이 없어 내용을 맞대지 못했다"), lambda m: "no saved text, so its content could not be matched"),
+    (re.compile(r"실적 보도\(Item 2\.02\)는 재무기준일까지의 기간을 적는다\(원문 기간 끝 ([^)]*)\)"),
+     lambda m: "an earnings release (Item 2.02) reports the period up to the financial data date (period end in the text: %s)"
+     % (m.group(1) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", m.group(1)) else "not read")),
+    (re.compile(r"Item 은 자본거래를 알리는 Item"),
+     lambda m: "its Item is not one that announces a capital transaction (7.01 or 8.01)"),
+    (re.compile(r"원문에 (\S+) 말이 없다"),
+     lambda m: "the text has no %s words (an 8-K on another subject)" % _TOPIC_EN.get(m.group(1), "capital transaction")),
+    (re.compile(r"8-K 사건일이 재무기준일 (\d{4}-\d{2}-\d{2}) 이하다"),
+     lambda m: "the 8-K event date is on or before the financial data date %s" % m.group(1)),
+    (re.compile(r"접수번호 (\d{10}-\d{2}-\d{6}) 를 제출 목록"),
+     lambda m: "accession number %s is not in the filing list (from before the financial data date to the valuation date)" % m.group(1)),
+    (re.compile(r"(\d{4}-\d{2}-\d{2}) 에 낸 8-K 가 제출 목록에 없다"),
+     lambda m: "no 8-K filed on %s is in the filing list" % m.group(1)),
+)
+
+
+def _cited_docs_en(part: str) -> str:
+    """The cited documents and why each one does or does not answer the line, joined with "; ". Empty when none reads."""
+    out = []
+    for item in part.split(" / "):
+        h = _CITED_HEAD.search(item)
+        head = ""
+        if h:
+            head = "%s %s (filed %s%s%s)" % (h.group("form") if not KO_RE.search(h.group("form")) else "filing", h.group("acc"),
+                                             h.group("filed"), ", event date " + h.group("event") if h.group("event") else "",
+                                             ", Item " + re.sub(r"\s*,\s*", ", ", h.group("item").strip()) if h.group("item") else "")
+        for rx, en in _CITED_WHY:
+            m = rx.search(item)
+            if m:
+                out.append((head + ": " if head else "") + en(m))
+                break
+    return "; ".join(out)
 
 
 def _none_conflict_en(why: str, raw: dict) -> str:
     why = re.sub(r"\s+", " ", why or "").strip()
+    m = re.match(r"없음\(0\)으로 닫았는데 도구가 \(F, T\] 사건을 읽어 이 칸에 넣었다\(\[공시\]\): (\d{4}-\d{2}-\d{2}) (\S+) "
+                 r"(현금|주식수) ([\d,.]+)\(([^)]*)\)", why)
+    if m:
+        # integration-51 (US fix 16): the tool had entered this (F, T] event on the line ([Filing]) and a person set it to 0
+        acc = m.group(5).strip()
+        kind = _EVENT_KIND_EN.get(m.group(2), "capital transaction")
+        return ("closed as none (0), but the tool had entered a between-dates event on this line from the filings: %s %s on %s, "
+                "%s %s%s; if it is this line's value put it back, if not say why with Human confirmed: <source>"
+                % ("an" if kind[0] in "aeiou" else "a", kind, m.group(1), "cash" if m.group(3) == "현금" else "shares",
+                   m.group(4), (" (" + acc + ")") if acc and not KO_RE.search(acc) else ""))
+    if why.startswith("없음 주장이 인용한 문서가 이 칸 사건을 적었다"):
+        docs = _cited_docs_en(why.split(": ", 1)[1] if ": " in why else "")
+        return ("a document the no-event claim cites records this line's event" + (" (" + docs + ")" if docs else "")
+                + "; if it is a between-dates event enter the value with Human confirmed: <source>, if not say why with "
+                "Human confirmed: <source>")
+    if why.startswith("없음 주장이 인용한 8-K 가"):
+        docs = _cited_docs_en(why.split(": ", 1)[1] if ": " in why else "")
+        return ("an 8-K the no-event claim cites is not evidence that there was no event between the two dates"
+                + (" (" + docs + ")" if docs else "")
+                + "; an 8-K counts only when it is an Item 7.01 or 8.01 document on this line's subject whose text records no "
+                "event. If there was no event, cite a source that covers the period after the financial data date (such an 8-K, "
+                "or the company's confirmation with its date); if there was, enter the value with Human confirmed: <source>")
     m = re.match(r"없음\(0\)으로 닫았는데 도구가 \(F, T\] 사건을 읽었다: (\d{4}-\d{2}-\d{2}) (\S+) (현금|주식수) ([\d,.]+)\(([^)]*)\)", why)
     if m:
         acc = m.group(5).strip()
@@ -665,6 +741,91 @@ def _closed_value_refusal_en(why: str) -> str:
             "the hand-off ledger")
 
 
+def _old_between_output(root: str) -> str:
+    """integration-51 (US fix 16, 사이자본거래.옛산출까닭): a US between-dates output built by an earlier kit lacks the values of
+    periods before the financial data date and the between-dates document list, so the closed-value comparison and the check of
+    8-Ks cited by no-event claims were not made; the kit raises an open item and the delivery gate stays closed. "" otherwise."""
+    raw = _read_json(os.path.join(root, "_raw", "사이자본거래.json"))
+    try:
+        why = importlib.import_module("사이자본거래").옛산출까닭(raw)
+    except Exception:                                       # noqa: BLE001: a note only
+        return ""
+    if not why:
+        return ""
+    m = re.search(r"조회일 (\d{4}-\d{2}-\d{2})", why)
+    k = re.search(r"키 (.+?) 없음", why)
+    keys = [x.strip() for x in k.group(1).split("·")] if k else []
+    names = [_OLD_KEY_EN[x] for x in keys if x in _OLD_KEY_EN]
+    lack = (", ".join(names[:-1]) + " and " + names[-1]) if len(names) > 1 else (names[0] if names else
+                                                                                "values the current kit needs")
+    return ("- **Between-dates output built by an earlier kit**: the between-dates output"
+            + (f" (read {m.group(1)})" if m else "") + f" has no {lack}, so "
+            + ("hand-closed lines 131 to 135 were not compared with the values of periods up to or before the financial "
+               "data date" if any(x != "사이문서" for x in keys) or not keys else "")
+            + (" and " if ("사이문서" in keys and (any(x != "사이문서" for x in keys) or not keys)) else "")
+            + ("8-Ks cited by no-event claims were not matched to the filings" if "사이문서" in keys or not keys else "")
+            + ". The hand-off ledger holds an open item and the delivery gate stays closed: run the kit's between-dates "
+            "stage and its sheet 13 fill again with the current kit.")
+
+
+_OLD_KEY_EN = {"F전누계": "year-to-date values up to the financial data date",
+               "F분기값": "values of the quarter that ends at the financial data date",
+               "F앞값": "values of periods that ended before the financial data date",
+               "사이문서": "list of the documents filed between the two dates"}
+
+
+def _check_lines(root: str, unit_en: str) -> list:
+    """integration-51 (US fix 16): two kit warnings that move the bridge or the cash flows, in English. DCF fit check 7
+    (`_raw/DCF적합성.json`, 금융부문.비대칭.차입누락): interest-bearing debt leaves out part of the non-finance debt when finance debt and
+    finance receivables are taken out of the bridge together. Self-check 28 (`_raw/자체검사.txt`): indefinite-lived intangible
+    assets seem to sit in the amortisation base of line 18. No line when the kit raised neither."""
+    out = []
+    fit = _read_json(os.path.join(root, "_raw", "DCF적합성.json"))
+    fin = (fit.get("금융부문") or {}) if isinstance(fit, dict) else {}
+    cands = [fin] + list((fit.get("항목") or []) if isinstance(fit, dict) else [])
+    for it in cands:
+        b = it.get("비대칭") if isinstance(it, dict) else None
+        if not isinstance(b, dict) or not isinstance(b.get("차입누락"), (int, float)) or not b.get("차입누락"):
+            continue
+        debt, short = b.get("이자부부채"), b["차입누락"]
+        txt = "%s" % (b.get("누락글") or "")
+        if isinstance(b.get("비금융바닥"), (int, float)):
+            rows = re.search(r"13번 ([\d · ]+) 의 명시적 제외", txt)
+            base = (f"the non-finance debt floor {_fmt_num(b['비금융바닥'], 0)} (surface debt lines {_fmt_num(b.get('표면차입'), 0)} "
+                    f"less {_fmt_num(b.get('따로둔차입'), 0)} set apart"
+                    + (" on sheet 13 line" + ("s " if "·" in rows.group(1) else " ") + rows.group(1).strip().replace(" · ", ", ")
+                       if rows else "") + " as explicit exclusion or debt-like amounts)")
+        elif "부문 축 금융 차입" in txt:
+            base = (f"the non-finance debt (surface debt lines {_fmt_num(b.get('표면차입'), 0)} less segment finance debt "
+                    f"{_fmt_num(b.get('금융차입'), 0)})")
+        else:
+            base = f"the surface debt lines {_fmt_num(b.get('표면차입'), 0)} (no segment axis separates finance and other debt)"
+        out.append(f"- **Possible missing debt** (DCF fit check 7): interest-bearing debt {_fmt_num(debt, 0)} ({unit_en}) is "
+                   f"{_fmt_num(short, 0)} short of {base}. Finance debt and finance receivables were taken out of the bridge "
+                   "together and part of the non-finance debt may have gone with them; a person checks which debt the bridge "
+                   "deducts.")
+        break
+    try:
+        with open(os.path.join(root, "_raw", "자체검사.txt"), encoding="utf-8") as f:
+            sc = f.read()
+    except OSError:
+        sc = ""
+    m = re.search(r"무기한 무형자산이 상각 범위\(18 무형자산\)에 든 것으로 보입니다\*\*\. 기준일 (\d{4}-\d{2}-\d{2}) 의 ([A-Za-z][\w:-]*) "
+                  r"([\d,.]+) 가 18 기준일 값 ([\d,.]+) 안에 있습니다\(유한 무형 순액 ([A-Za-z][\w:-]*)? ?([\d,.]+|없음)\)", sc)
+    if m:
+        fin = (f"finite-lived intangibles net {m.group(6)} ({m.group(5)})" if m.group(6) != "없음"
+               else "no finite-lived intangibles net filed")
+        out.append(f"- **Indefinite-lived intangibles in the amortisation base** (self-check 28): {m.group(2)} {m.group(3)} "
+                   f"({unit_en}) at {m.group(1)} appears to sit inside line 18 intangible assets {m.group(4)} ({fin}). The "
+                   "intangible amortisation rate then applies to assets that are not amortised (licenses, trademarks), which "
+                   "changes amortisation, taxes and FCFF. Move them out of line 18 or out of the amortisation base, or record "
+                   "why they stay in the review opinion with the amount.")
+    elif "무기한 무형자산이 상각 범위" in sc:
+        out.append("- **Indefinite-lived intangibles in the amortisation base** (self-check 28): the self-check warns that "
+                   "indefinite-lived intangible assets appear to sit in the amortisation base of line 18.")
+    return out
+
+
 def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
     """One line on capital transactions between the financial data date (F) and the valuation date (T)."""
     meta = A.get("메타") or {}
@@ -706,6 +867,9 @@ def _bridge_lines(A: dict, Ra: dict, root: str, unit_en: str) -> list:
              + "; ".join(f"{', '.join(v)} {k}" for k, v in status.items()) + "."
              + (f" Some of these entries are marked {TEST_ONLY_MARK}." if test else "")]
     if have:
+        old = _old_between_output(root)
+        if old:
+            lines.append(old)
         lines.extend(_between_event_lines(A, root))
     if not have:
         lines.append("- **Not checked**: `_raw/사이자본거래.json` is missing, so dividends, repurchases and share issues "
@@ -1106,6 +1270,7 @@ def build_english_memo(assump_path: str, workbook_path: str | None = None, out_m
     lines.append(f"- **Equity Value at Valuation Date**: {_fmt_num(s_sum.get('주주가치'), 1)} ({unit_en})")
     lines.append(f"- **Implied Fair Value per Share**: **{_fmt_num(s_sum.get('주당가치'), 2, sym)}**")
     lines.extend(_bridge_lines(A, Ra, root, unit_en))
+    lines.extend(_check_lines(root, unit_en))
     lines.append("")
 
     # 4. How to Inspect & Stress-Test the Workbook

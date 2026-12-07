@@ -1123,6 +1123,12 @@ _F_PAYABLE = [
     _O(_L("F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음)",
           "the dividends payable on the F balance sheet could not be read (no companyfacts)")),
     _O(_L("F 미지급배당 ", "dividends payable at F "), _V(_NUM), _L("(", " ("), _V(_TAG), _L(" · ", ", "), _V(_DATE), _L(")", ")")),
+    # integration-51 (US fix 16): no tag at F but a value in the prior filing
+    _O(_L("F 재무상태표에 미지급배당 태그가 없다. 앞 공시 ", "no dividends payable tag on the F balance sheet; the earlier filing "),
+       _V(_TAG), _L(" ", " at "), _V(_DATE), _L(" 에 미지급배당 ", " carries dividends payable of "), _V(_NUM),
+       _L(" 이 있어 분기에는 기타 유동부채 · 미지급비용 안에 두는 회사로 보인다(F 잔액이 0 이 아니다. 운전자본에 남으면 F 앞 선언 몫의 지급 현금도 (F, T] 에 빠질 몫이다)",
+          ", so the company appears to keep it in other current liabilities or accrued expenses in quarters (the balance at "
+          "F is not 0; if it stays in working capital, the cash paid for dividends declared before F also leaves in (F, T])")),
     _O(_L("F 재무상태표에 미지급배당이 없다(문턱 미지급배당태그 ", "no dividends payable on the F balance sheet (threshold tags "),
        _V(r"[\w/]+", lambda x: x.replace("/", ", ")), _L(" 가 F 에 없거나 0)", " absent at F or 0)")),
     _O(_L(": 선언 총액을 못 세워 견주지 못했다", ": the declared total could not be set, so it was not compared")),
@@ -1516,6 +1522,18 @@ CAPTX_REASONS += [
           _L("F 재무상태표 미지급배당을 읽지 못했다(companyfacts 없음). 133 은 사람이 F 재무상태표 · 다음 10-Q 로 정한다",
              "the dividends payable on the F balance sheet were not read (no companyfacts). A person sets line 133 from the "
              "F balance sheet and the next 10-Q")),
+    # integration-51 (US fix 16, Verizon): no dividends payable tag at F, but the prior annual report carried one
+    _head("F 태그 없음", "no tag at F",
+          _L("F 재무상태표에 미지급배당 태그가 없으나 앞 공시 ",
+             "the F balance sheet has no dividends payable tag, but the earlier filing carries "), _V(_TAG), _L(" ", " at "),
+          _V(_DATE), _L(" 에 ", ", "), _V(_NUM),
+          _L(" 이 있다(분기에는 기타 유동부채 안에 두는 회사로 보인다). F 잔액은 0 이 아니다. 그 몫을 13번 브리지 차감 행(",
+             " (the company appears to keep it in other current liabilities in quarters). The balance at F is not 0. A person "
+             "decides whether to move it to a sheet 13 bridge deduction line ("),
+          _V(_ROWS, lambda x: x.replace(" · ", ", ")),
+          _L(")으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다",
+             ") or to leave it in working capital and enter on line 133 the cash paid after F (including dividends declared "
+             "before F)")),
     _head("F 잔액 없음", "no balance at F",
           _L("F 재무상태표에 미지급배당이 없다(", "the F balance sheet carries no dividends payable ("),
           _V(r"[A-Za-z][\w:-]*(?:/[A-Za-z][\w:-]*)*", lambda x: x.replace("/", " or ")),

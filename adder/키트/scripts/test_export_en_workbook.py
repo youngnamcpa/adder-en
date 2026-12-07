@@ -2861,5 +2861,101 @@ class US16Tests(unittest.TestCase):
         self.assertNotIn("refused", self._text({"키": "사이닫힘값:132:899", "상태": "미결"}))
 
 
+class Sync51TextTests(unittest.TestCase):
+    """integration-51 (US fix 16). The line 133 note for a dividends payable tag missing at F but present in the earlier
+    annual report, the no-event claim matched to the documents it cites, the no-event refusal on a nonzero value and the
+    old between-dates output are written in English."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.B = E.load_bundle()
+        E._CURRENT_B = cls.B
+        import build_en_letter as L  # noqa: PLC0415
+        cls.L = L
+
+    def test_dividends_payable_no_tag_at_f(self):
+        s = ("확인 불가: 빈칸(엔진은 0 으로 읽는다). 까닭: 미지급배당 자리 「F 태그 없음」: F 재무상태표에 미지급배당 태그가 없으나 앞 공시 "
+             "DividendsPayableCurrent 2025-12-31 에 2,937,000,000 이 있다(분기에는 기타 유동부채 안에 두는 회사로 보인다). F 잔액은 0 이 "
+             "아니다. 그 몫을 13번 브리지 차감 행(42 · 52)으로 가를지, 운전자본에 남기고 133 에 F 뒤 지급 현금(F 앞 선언 몫 포함)을 적을지 사람이 정한다. 닫는 길: 13번 133 기준일 열(9M26A)에 회사 발표 · 다음 10-Q 의 값을 적고(사건이 없으면 0) 원천근거.133 셋째 칸을 "
+             "「사람 확인: 출처」(사건이 없으면 「없음 확인: 출처」)로 적는다")
+        en = E.translate_text(s, self.B)
+        self.assertIn('Placement of the dividends payable "no tag at F": the F balance sheet has no dividends payable tag, but '
+                      'the earlier filing carries DividendsPayableCurrent at 2025-12-31, 2,937,000,000', en)
+        self.assertIn("bridge deduction line (42, 52)", en)
+        self.assertIsNone(re.search(r"[가-힣]", en), en)
+
+    def test_none_claim_cites_documents(self):
+        raw = {"재무기준일": "2026-09-30"}
+        put = ("없음(0)으로 닫았는데 도구가 (F, T] 사건을 읽어 이 칸에 넣었다([공시]): 2026-10-15 배당 현금 3,058(0001551152-26-000040). "
+               "그 사건이 이 칸 값이면 값을 되돌리고, 이 칸 값이 아니면 왜 아닌지와 그 출처를 「사람 확인: 출처」 로 적는다")
+        en = self.L._none_conflict_en(put, raw)
+        self.assertTrue(en.startswith("closed as none (0), but the tool had entered a between-dates event on this line from "
+                                      "the filings: a dividend on 2026-10-15, cash 3,058 (0001551152-26-000040)"), en)
+        rec = ("없음 주장이 인용한 문서가 이 칸 사건을 적었다: 8-K 0001467858-26-000201(제출 2026-10-20, 사건일 2026-10-20, Item 8.01): "
+               "원문이 매입 사건을 적었다(「completed the accelerated share repurchase」). 그 사건이 (F, T] 사건이면 값과 「사람 확인: 출처」 를, "
+               "아니면 왜 아닌지와 그 출처를 「사람 확인: 출처」 로 적는다")
+        en = self.L._none_conflict_en(rec, raw)
+        self.assertIn('8-K 0001467858-26-000201 (filed 2026-10-20, event date 2026-10-20, Item 8.01): the text records a '
+                      'repurchase event ("completed the accelerated share repurchase")', en)
+        bad = ("없음 주장이 인용한 8-K 가 (F, T] 에 사건이 없다는 근거가 아니다: 8-K 0000018230-26-000150(제출 2026-10-28, Item 2.02): "
+               "실적 보도(Item 2.02)는 재무기준일까지의 기간을 적는다(원문 기간 끝 2026-09-30) / 접수번호 0000018230-26-999999 를 제출 목록"
+               "(submissions, F 앞 창 ~ 평가기준일)에서 찾지 못했다 / 8-K 0000018230-26-000160(제출 2026-11-02, Item 5.02): 이 8-K 의 Item 은 "
+               "자본거래를 알리는 Item(판단값 `없음8K표지항목꼴`: 7.01 · 8.01)이 아니다. 8-K 는 이 칸 주제를 다루는 Item 7.01 · 8.01 문서이고 "
+               "원문에 사건이 없을 때만 근거로 본다")
+        en = self.L._none_conflict_en(bad, raw)
+        self.assertIn("an earnings release (Item 2.02) reports the period up to the financial data date (period end in the "
+                      "text: 2026-09-30)", en)
+        self.assertIn("accession number 0000018230-26-999999 is not in the filing list", en)
+        self.assertIn("Item 5.02): its Item is not one that announces a capital transaction", en)
+        for t in (en, self.L._none_conflict_en(put, raw), self.L._none_conflict_en(rec, raw)):
+            self.assertIsNone(re.search(r"[가-힣]", t), t)
+
+    def test_none_refusal_on_a_nonzero_value(self):
+        why = "표지 뒤 출처 「no buybacks after September 30, 2026 per the 10-Q」 는 사건 없음을 적었는데 기준일 열 값이 5 이다(사건이 없으면 0, 값이 있으면 그 값의 출처)"
+        self.assertTrue(self.L._refusal_en(why).startswith("the source says there was no event but the valuation-date column"))
+
+    def test_old_between_output_line(self):
+        import tempfile, json  # noqa: PLC0415,E401
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        os.makedirs(os.path.join(d, "_raw"))
+        raw = {"형식": "사이자본거래/1", "국가": "US", "재무기준일": "2026-09-30", "평가기준일": "2026-12-04", "조회일": "2026-12-01"}
+        with open(os.path.join(d, "_raw", "사이자본거래.json"), "w", encoding="utf-8") as f:
+            json.dump(raw, f, ensure_ascii=False)
+        try:
+            line = self.L._old_between_output(d)
+        except Exception as e:                              # noqa: BLE001
+            self.fail(e)
+        if not line:
+            self.skipTest("kit layout only")
+        self.assertIn("Between-dates output built by an earlier kit", line)
+        self.assertIn("(read 2026-12-01)", line)
+        self.assertIsNone(re.search(r"[가-힣]", line.replace("사이자본거래", "")), line)
+
+
+    def test_missing_debt_and_indefinite_intangibles_lines(self):
+        import tempfile, json  # noqa: PLC0415,E401
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        os.makedirs(os.path.join(d, "_raw"))
+        self.assertEqual([], self.L._check_lines(d, "USD mn"))
+        fit = {"금융부문": {"비대칭": {"차입누락": 5825.0, "이자부부채": 3500.0, "비금융바닥": 9325.0, "표면차입": 63836.0,
+                                     "따로둔차입": 54511.0, "누락글": "차입 누락: 이자부부채 3,500 가 비금융 차입 바닥 9,325(표면 차입 줄 합 "
+                                     "63,836 − 따로 둔 차입 54,511, 13번 52 의 명시적 제외 · 부채성차감 값)에 5,825 모자란다."}}}
+        with open(os.path.join(d, "_raw", "DCF적합성.json"), "w", encoding="utf-8") as f:
+            json.dump(fit, f, ensure_ascii=False)
+        with open(os.path.join(d, "_raw", "자체검사.txt"), "w", encoding="utf-8") as f:
+            f.write("  **무기한 무형자산이 상각 범위(18 무형자산)에 든 것으로 보입니다**. 기준일 2026-09-30 의 IndefiniteLivedLicenseAgreements "
+                    "161,417 가 18 기준일 값 173,419 안에 있습니다(유한 무형 순액 FiniteLivedIntangibleAssetsNet 12,002). 무형상각 = 상각률이라\n")
+        out = self.L._check_lines(d, "USD mn")
+        self.assertEqual(2, len(out), out)
+        self.assertIn("interest-bearing debt 3,500 (USD mn) is 5,825 short of the non-finance debt floor 9,325 (surface debt "
+                      "lines 63,836 less 54,511 set apart on sheet 13 line 52", out[0])
+        self.assertIn("IndefiniteLivedLicenseAgreements 161,417 (USD mn) at 2026-09-30 appears to sit inside line 18 intangible "
+                      "assets 173,419", out[1])
+        for t in out:
+            self.assertIsNone(re.search(r"[가-힣]", t), t)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
