@@ -6,7 +6,7 @@ ADDER runs inside **Claude Code** on your computer. It gathers primary **SEC EDG
 
 ADDER never picks a target price on its own: every reported figure carries its SEC accession number and filing date, every forecast input sits on a single sheet (`12. Assumptions_scenarios`) with its basis and historical/peer range, and every economic judgment stays in your hands.
 
-Version `1.2.1` · `2026-12-07` · changes: [CHANGELOG.md](CHANGELOG.md)
+Version `1.2.1` · `2026-12-07` · changes: [CHANGELOG.md](CHANGELOG.md) (in the repository next to this README; `/adder:init` does not copy it into company folders)
 
 ---
 
@@ -165,7 +165,7 @@ Then fill the rows the copy leaves empty, by rule:
 python3 -X utf8 스크립트/공시채움.py 가정_MSFT.json --적기
 ```
 
-It fills shares issued and treasury shares (rows 95 and 96), depreciation (77, 78), leases (39, 47), single-segment revenue (86) and the non-controlling interest rate (220). If you use one revenue segment, set `구조.매출구분` to one segment before this step, or row 86 stays empty.
+It fills shares issued and treasury shares (rows 95 and 96), depreciation (77, 78), leases (39, 47), single-segment revenue (86) and the non-controlling interest rate (220). If you use one revenue segment, set `구조.매출구분` to one segment before this step, or row 86 stays empty. The line `못 채움 원천 131~135` (rows 131 to 135 not filled) is expected here: the chain fills them in step 9.
 
 ### 9. First pass of the run chain
 
