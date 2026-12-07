@@ -90,6 +90,14 @@ Open Claude Code and enter these two commands in order:
 - Only kit file names, command flags and setting keys (`공시채움.py`, `--종가`) stay in Korean, and the check lists them by cell address. Any other Korean word left in a cell fails the check: text you write in Korean in the assumptions file, template guidance you leave unchanged and quotes from Korean source documents too (the failure names the kind). Write the assumptions file's prose in English.
 - The kit itself is not fully translated. Script names, command flags, assumption-file keys and most tool console messages are in Korean, and so is most of the kit's `CLAUDE.md`.
 
+### Reading Korean messages
+
+- The tools you run from the run chain (`회차실행.py`, `넘긴몫.py` with `--보기` or `--사유`, `자체검사.py`, `납품관문.py`, `사이자본거래.py --닫힘견줌`, `sec_원천.py`, `sec_fetch.py`, `공시채움.py`, `IR묶음.py`, `dcf엔진.py`) print English on the screen through a table of the kit's Korean message forms (`scripts/en_messages_table.py`). Exit codes, ledgers, result files and workbook values are the same as before; only the screen text changes.
+- Keys, file names, command flags, assumption keys and text in backticks, brackets or 「」 stay as they are, so you can copy them into the next command. A stage name is shown as `` `원천` (sources) ``: type the Korean name in `--단계`.
+- A line the table does not cover keeps its Korean text and ends with `(untranslated kit message; see README "Reading Korean messages")`, then `(untranslated)`. Read the English lines around it first: the line key, the sheet 13 line and the command to run are usually there. To translate a saved log, run `python -X utf8 scripts/en_messages.py <log file>`. Logs under `_회차실행/로그/` and the JSON files under `_raw/` stay in Korean.
+- Common words in untranslated lines: `미결` open, `닫힘` closed, `사유` reason, `확인` confirmed value, `경보` warning, `오류` error, `목록` list, `통과` passed, `미통과` not passed, `기준일 열` valuation-date column, `재무기준일` financial data date, `평가기준일` valuation date, `13번 N` sheet 13 line N, `검토의견` review comments.
+- `ADDER_SCREEN=ko` shows the original Korean text.
+
 ---
 
 ## Reference Workbook Included
