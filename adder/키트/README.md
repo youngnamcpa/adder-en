@@ -1,109 +1,275 @@
-# ADDER (English Edition) — DCF Stock Valuation Kit for Claude Code
+# ADDER (English Edition): DCF Stock Valuation Kit for Claude Code
 
- Companion valuation kit for ***Value Your Own Stocks: Calculate Any Stock's Fair Value Yourself with an AI-Powered DCF Model* (Second Edition)** by **Youngnam Kim**.
+Companion valuation kit for ***Value Your Own Stocks: Calculate Any Stock's Fair Value Yourself with an AI-Powered DCF Model* (Second Edition)** by **Youngnam Kim**.
 
-ADDER runs inside **Claude Code** on your computer. It gathers primary **SEC EDGAR** filings (`10-K`, `10-Q`, `8-K` earnings releases, XBRL `companyfacts`), **US Treasury** par yield curves, **Bureau of Labor Statistics** wage data, and **Damodaran** risk-premium datasets to build an auditable **17-sheet English Excel DCF workbook** (`1. Value_per_share` through `17. Driver_map_and_evidence`).
+ADDER runs inside **Claude Code** on your computer. It gathers primary **SEC EDGAR** filings (`10-K`, `10-Q`, `8-K` earnings releases, XBRL `companyfacts`), **US Treasury** par yield curves, **Bureau of Labor Statistics** wage data, and **Damodaran** risk-premium datasets to build an auditable **18-sheet English Excel DCF workbook** (`0. Summary`, then `1. Value_per_share` through `17. Driver_map_and_evidence`).
 
 ADDER never picks a target price on its own: every reported figure carries its SEC accession number and filing date, every forecast input sits on a single sheet (`12. Assumptions_scenarios`) with its basis and historical/peer range, and every economic judgment stays in your hands.
 
-Version `1.2.1` · `2026-11-24`
+Version `1.2.1` · `2026-12-07` · changes: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
 ## Requirements
 
 - **Claude Code** installed on your computer (terminal CLI, desktop app Code tab, or VS Code extension; browser-only cloud sessions cannot load local plugins)
-- **Python 3.11 or later** ([python.org](https://www.python.org/) — on Windows, check **"Add python.exe to PATH"** during installation)
+- **Python 3.11 or later** ([python.org](https://www.python.org/); on Windows, check **"Add python.exe to PATH"** during installation). On macOS and Linux the command is usually `python3`, not `python`: type `python3` wherever this README or the kit prints `python`
 - **Git** ([Git for Windows](https://git-scm.com/download/win) on Windows; preinstalled or via Xcode Command Line Tools on macOS)
 - **A formula recalculation engine**: Microsoft Excel on Windows with `pywin32` (recommended for live formula editing), LibreOffice, or the `formulas` Python package. `openpyxl` builds the linked `.xlsx` workbook without any of them, but workbook close and the engine cross-check need one (`/preflight` item ③). The English export check recalculates both workbooks with LibreOffice or Excel; with only `formulas` that comparison is skipped with a warning
+- **A contact email for SEC EDGAR** (no account or API key; the SEC asks automated tools to name a contact in request headers)
+- Optional: a free **Alpha Vantage** key for the valuation-date close and the beta regression
 
 ---
 
-## Installation (Two Commands in Claude Code)
+## Two Ways to Run ADDER
 
-Open Claude Code and enter these two commands in order:
+**(a) Ask Claude Code.** Open Claude Code in the company folder and type `Value MSFT for me`. The kit's `CLAUDE.md` loads with the session, and Claude follows it: it runs the commands below in order, launches its research subagents, fills the assumptions file and stops once to ask you the judgment questions. You answer, read what it reports, and close the items only a person can close. This is the way the book uses.
+
+**(b) Type the commands yourself.** Every step below shows the command, what you will see and what you decide. Use this to learn what the kit does, to rerun one step, or when you fill the assumptions file yourself.
+
+The steps are the same either way. In (a) Claude types the commands in steps 6 to 12 and you answer at the points marked **You decide**.
+
+The examples use Microsoft (`MSFT`, fiscal year ends in June) with valuation date `2026-12-07` and its last 10-Q quarter end `2026-09-30`. Replace them with your company and dates.
+
+---
+
+## Quick Start
+
+### 1. Install the plugin
+
+In Claude Code:
 
 ```text
 /plugin marketplace add youngnamcpa/adder-en
 /plugin install adder@adder-en
 ```
 
+Without the plugin, clone the repository instead (`git clone https://github.com/youngnamcpa/adder-en.git`) and use the `init_kit.py` command in step 2.
+
+### 2. Make a company folder and unpack the kit
+
+Create an empty folder for one company (for example `Documents/ADDER/MSFT`), open Claude Code in it and run:
+
+```text
+/adder:init
+```
+
+Without the plugin, from a terminal:
+
+```bash
+python3 -X utf8 <path to adder-en>/adder/키트/scripts/init_kit.py --target Documents/ADDER/MSFT
+```
+
+You will see a line with `Unpacked kit · v1.2.1` and the folder, then the number of files written. The folder now holds `CLAUDE.md`, `scripts/` (English entry points), `스크립트/` (the kit's tools; their names are Korean), the four assumption templates and the empty workbook scaffold.
+
+### 3. Install the Python packages
+
+`/adder:init` asks before it installs. By hand, inside the company folder:
+
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+This installs `requests`, `openpyxl` and `xlrd`. On macOS a Homebrew Python refuses system-wide installs (`externally-managed-environment`); create a virtual environment first and use it for every command after this:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
+```
+
+### 4. Run the preflight check
+
+Reopen Claude Code in the same folder (so `CLAUDE.md` loads) and run `/preflight`, or in a terminal:
+
+```bash
+python3 -X utf8 scripts/preflight.py
+```
+
+You will see a table of 11 items. Four are required: ① Python, ② `requests, openpyxl, xlrd`, ⑤ SEC contact, ⑨ write access. Under `Next:` the check prints the command that fixes each item that is not `ok`. Do not start a valuation while a required item is missing.
+
+### 5. Store your SEC contact email (once per computer)
+
+```bash
+python3 -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL
+```
+
+Type the address at the hidden prompt. On Windows it is saved in your user environment variables; on macOS and Linux it is added to `~/.zshrc` or `~/.bashrc`. Close and reopen the terminal and Claude Code, then run the preflight again: ⑤ and ⑥ `SEC EDGAR connection` should read `ok`. Details: `QUICKSTART_SEC.md` in the company folder.
+
+Optional, same way: `--save ALPHAVANTAGE_API_KEY` (item ⑪; the free key allows 25 requests a day), the US base-rate panel with `python3 -X utf8 scripts/base_rates.py --download --country US` (item ⑦), and `/riskfree` in Claude Code to see the current 10-year Treasury yield and the Damodaran equity risk premium (`python3 -X utf8 스크립트/market_data.py --country US`).
+
+In way (a), type `Value MSFT for me` now. Claude takes steps 6 to 12 and stops at step 10 with its questions.
+
+### 6. Choose a template and set the company, dates and fiscal year-end month
+
+Copy one template to `가정_<TICKER>.json` (the assumptions file; `가정` means assumptions):
+
+| Template | Use it for |
+|---|---|
+| `가정_템플릿_기본형.json` (basic) | Most companies: growth-rate revenue, costs as a ratio to revenue or linked to inflation. Start here when unsure |
+| `가정_템플릿_물량단가형.json` (volume x price) | Companies that disclose units sold and selling prices |
+| `가정_템플릿_설비동인형.json` (capacity-driven) | Companies whose plants set revenue and cost (semiconductors, batteries, displays) |
+| `가정_템플릿_도착점형.json` (target path) | Young companies with under three years of history or revenue growing several-fold |
+
+A filled example sits next to each template (`가정_예시*.json`).
+
+```bash
+cp 가정_템플릿_기본형.json 가정_MSFT.json
+```
+
+Open `가정_MSFT.json` in a text editor and set:
+
+- `메타.회사명` (company name, used in the workbook file name) and `메타.종목코드` (ticker)
+- `기간.결산월`: the month the company's fiscal year ends, from the 10-K cover. **The template says 12.** Microsoft is 6, Apple 9, NVIDIA and Walmart 1. Left at 12 for a June filer, every column is labeled with the wrong fiscal year
+
+Then put the two dates on the columns:
+
+```bash
+python3 -X utf8 스크립트/가정열맞춤.py 가정_MSFT.json --평가기준일 2026-12-07 --재무기준일 2026-09-30
+```
+
+`--평가기준일` is the valuation date T (today, or the date you value at). `--재무기준일` is the financial data date F: the period end of the last 10-Q or 10-K filed before T. You will see the new columns, for Microsoft `FY2024A · FY2025A · FY2026A · 1Q27A · 9M27E · FY2028E ... TV`. **You decide**: the columns must match the company's fiscal years. If they do not, fix `기간.결산월` and run the command again.
+
+The keys of the assumptions file are Korean and stay Korean (the engine reads them). Write every value you type, names, basis notes and review comments, in English: Korean you write there fails the English workbook check.
+
+### 7. Download the SEC filings
+
+```bash
+python3 -X utf8 스크립트/sec_fetch.py --ticker MSFT --가정 가정_MSFT.json
+```
+
+You will see the company's filing list (form, period, filing date, accession number), then `companyfacts 저장` (companyfacts saved, about 5 MB), the tag counts, and the two reports it chose: the 10-Q for F and the last 10-K. Everything lands in `_raw/`. Later steps read these files and do not call the SEC again.
+
+Then build the long history the fit checks read:
+
+```bash
+python3 -X utf8 스크립트/sec_앵커.py --결산월 6
+python3 -X utf8 스크립트/이력판정.py --가정 가정_MSFT.json --시장 US
+```
+
+`sec_앵커.py` writes `_raw/앵커_시계열.json` (ten years of revenue and operating income); `이력판정.py` lists the audited years. Without them, DCF fit check `DCF적합성.py` reports zero audited years and calls the company unfit for DCF.
+
+### 8. Assemble the reported statements (sheet 13)
+
+```bash
+python3 -X utf8 스크립트/회차실행.py 돌기 --가정 가정_MSFT.json --국가 US --단계 원천
+```
+
+This runs A2 (`sec_원천.py`), which writes the balance sheet, income statement and share rows to `_raw/원천_조립.json` with the XBRL tags it used, and lists the questions it could not answer (`원천 물음`, source questions).
+
+No tool copies them into the assumptions file yet; in way (a) Claude does it. By hand: for each row in the `원천` block of `_raw/원천_조립.json`, write one value per actual column (in the order of `잔액일`) to `원천.<row>` of `가정_MSFT.json`, divide money amounts by `메타.환산배율`, and put the source (the tags under `태그`) in `원천근거.<row>`. A row the company does not report gets 0 with its basis, not an empty cell: an empty actual cell leaves the workbook incomplete (check C-06). Do not copy row 97 (sheet 13 computes it as 95 - 96), and enter row 98 (preferred stock) yourself as a money amount. The rules for preferred stock and the other edge cases are in [CHANGELOG.md](CHANGELOG.md).
+
+Then fill the rows the copy leaves empty, by rule:
+
+```bash
+python3 -X utf8 스크립트/공시채움.py 가정_MSFT.json --적기
+```
+
+It fills shares issued and treasury shares (rows 95 and 96), depreciation (77, 78), leases (39, 47), single-segment revenue (86) and the non-controlling interest rate (220). If you use one revenue segment, set `구조.매출구분` to one segment before this step, or row 86 stays empty.
+
+### 9. First pass of the run chain
+
+```bash
+python3 -X utf8 스크립트/회차실행.py 돌기 --가정 가정_MSFT.json --국가 US
+```
+
+The chain runs its stages in order and skips stages already done with the same inputs: source assembly, the between-dates capital transactions (dividends, repurchases and issues in (F, T]), earnings material (`IR`), cost and revenue driver sources, the engine, the workbook build and fill, the sensitivity tools, the self-check, the workbook close and English export, the engine cross-check, the hand-off ledger and the delivery gate (`납품관문`). `회차실행.py 목록 --가정 가정_MSFT.json --국가 US` lists the stages.
+
+On the first pass the engine stops on the forecast cells the template leaves empty and names them (for example `TV 칸이 비었습니다`: the TV cell is empty). That is expected: the forecast is yours to set in step 10.
+
+### 10. Set the forecast (You decide)
+
+This is where the valuation is made. In way (a) Claude prepares the evidence and stops once with all its questions together; it does not choose for you. The default questions are:
+
+- the credit rating basis for the cost of debt (`Kd`)
+- whether to deduct non-controlling interests
+- the scenario axes: the two or three inputs that move value most, ranked by a rough sensitivity run, with the evidence range for each
+
+It also sends notices (the peer sample, the driver map) that go ahead unless you object, and adds any value the model marked as a person's choice. Answer in plain English.
+
+By hand, fill in `가정_MSFT.json`: Bear/Base/Bull values for revenue growth, cost ratios, sales-to-capital, the WACC inputs (risk-free rate, equity risk premium, unlevered beta, credit spread, marginal tax rate; `/riskfree` gives the first two), terminal growth `g`, the diluted share count, the classification of balances the tools flagged, and the narrative. The template's basis notes say what each cell needs and where to find it; every value needs a basis starting with `[Filing]`, `[Observed]`, `[Calculated]` or `[Judgment]`. Rows you do not use can keep the template's text: it is exported in English.
+
+Then run the chain again (step 9 command). Stages whose inputs did not change are skipped.
+
+### 11. Close the hand-off items and checks
+
+The chain ends with three lists. Each line names the row and what is missing; the fix is yours.
+
+- **Hand-off ledger** (`넘긴 몫`, items the tools handed to a person):
+  ```bash
+  python3 -X utf8 스크립트/넘긴몫.py 가정_MSFT.json --보기
+  python3 -X utf8 스크립트/넘긴몫.py 가정_MSFT.json --사유 <key> "<what you decided, with its source>"
+  ```
+  Write the decision in finished form with its source; a reason that says the matter is still open is refused. For a classification, switch or numeric key add `--확인 <current value>`.
+- **Between-dates rows 131 to 135** (dividends, repurchases, issues between F and T) are not closed with `--사유`. Enter the value in the valuation-date column of `원천.<row>` and start the row's third evidence entry with `Human confirmed: <source>`, or `Confirmed none: <source>` with the value 0 when nothing happened. Name a real document and date (for example `Confirmed none: 8-K filed 2026-11-20 (Item 8.01), no repurchase announced after 2026-09-30`). Hedged, pending or test wording is refused.
+- **Self-check errors and warnings**: `python3 -X utf8 스크립트/자체검사.py 가정_MSFT.json`. Fix errors in the assumptions; answer warnings in `검토의견` (review comments), for example `"검토의견": {"R-08": {"의견": "<at least 15 characters in English>", "작성일": "2026-12-07"}}`.
+- **Contradiction ledger** (two sources that disagree): `python3 -X utf8 스크립트/모순장부.py 가정_MSFT.json --보기`. Close critical and high items one by one under `검토의견.R-69.건별`, keyed by the item ID `M-...`.
+- **Earnings material (check 63)**: read the latest earnings release and the full call transcript, then record them with `스크립트/IR묶음.py 전사` and `IR묶음.py 읽음` (`python3 -X utf8 스크립트/IR묶음.py 점검 --가정 가정_MSFT.json` shows what is missing). The transcript is not downloaded by any tool.
+- **Closing price**: with an Alpha Vantage key, `python3 -X utf8 스크립트/회차실행.py 돌기 --가정 가정_MSFT.json --국가 US --단계 주가 --종목 MSFT`, then run the chain with `--종가 <close>`. Without a close, row 99 stays empty and self-check ⑲ keeps the gate closed.
+
+The detailed rules for each list (which words close a line, which are refused) are in [CHANGELOG.md](CHANGELOG.md).
+
+### 12. Pass the delivery gate
+
+Run the chain again; it ends at the gate. To see the gate alone:
+
+```bash
+python3 -X utf8 스크립트/납품관문.py 가정_MSFT.json
+```
+
+It prints `[통과]` (passed) or `[미통과]` (not passed) for each of ten conditions, with the reason (`까닭`) and where to fix it (`고칠 자리`). The workbook is ready when the last line reads `판정: 통과`. The gate only blocks; it changes no value.
+
+The workbook is `짓기/<company name>_DCF.xlsx`, in English, with the internal copy `짓기/_internal_ko.xlsx` kept for the cross-check.
+
+### 13. Write the Letter (valuation memo)
+
+```bash
+python3 -X utf8 scripts/build_en_letter.py 가정_MSFT.json --workbook 짓기/Microsoft_DCF.xlsx -o Letter_MSFT.md
+```
+
+(`Microsoft_DCF.xlsx` when `메타.회사명` is `Microsoft`; use the file name the chain wrote in `짓기/`.)
+
+It writes `Letter_MSFT.md` and `Letter_MSFT.html`: the valuation summary, whether the delivery gate passed, the items still open, entries marked TEST ONLY and whether the call transcript was read. A memo written before the gate passes says so.
+
 ---
 
-## Quick Start: From Empty Folder to Your First Valuation
+## If the Screen Shows Korean
 
-1. **Create an empty folder** for the company you want to value (for example, `Documents/ADDER/NVIDIA`) and open Claude Code in that folder.
-2. **Unpack the kit**:
-   ```text
-   /adder:init
-   ```
-   Confirm when asked to install the Python packages (`requests`, `openpyxl`, `xlrd`).
-3. **Reopen Claude Code in the same folder** (so `CLAUDE.md` loads at session start) and run the environment check:
-   ```text
-   /preflight
-   ```
-4. **Store your SEC EDGAR contact email** (one-time setup — no registration or API key required; SEC fair-access rules simply ask for a contact email in request headers):
-   ```bash
-   python -X utf8 scripts/preflight.py --save SEC_CONTACT_EMAIL
-   ```
-   Reopen your terminal and Claude Code, then run `/preflight` once more to confirm `⑥ SEC EDGAR connection` reads `ok`.
-5. **Run a valuation**:
-   ```text
-   Value NVIDIA for me
-   ```
-   ADDER launches its parallel research lines, stops once with the key economic assumption choices that require human judgment, and produces the finished **17-sheet English `.xlsx` workbook** (`<Company>_DCF.xlsx`) with built-in integrity, completeness, and review checks on `15. Checks`.
+The workbook and the Letter are in English. The kit's tools are not fully translated yet: file names, command flags, assumption-file keys and many console messages are Korean. In way (a), ask Claude to explain a message. Words you will meet most:
 
-### What the run chain does
-
-- `python -X utf8 스크립트/회차실행.py 돌기 --가정 가정_<TICKER>.json --국가 US` runs the kit's stages in order: sources, engine, workbook build and fill, close, checks, cross-check, and the delivery gate (`납품관문`). The workbook lands in `짓기/<Company>_DCF.xlsx`.
-- The chain does not copy the assembled statements onto sheet 13. `스크립트/sec_원천.py` (A2) writes them to `_raw/원천_조립.json`, and the kit has no tool that moves them into the assumptions file yet. Today a person, or the Claude session, moves them: each line in its `원천` block goes to `원천.<line>` of the assumptions file, one value per actual column in the order of `잔액일`. Divide money amounts by `메타.환산배율`. Write the source in `원천근거.<line>` (the tags are in `태그`). Share counts are the exception: the A2 table has lines 95 (shares issued), 96 (treasury shares) and 97 (shares outstanding), but the assumptions file has no line 97, because sheet 13 computes it as 95 - 96. Leave 95 and 96 to the `공시채움.py` step below, do not copy 97, and enter line 98 by hand. Line 98 is a money amount, not a share count: the engine deducts it from equity value in the bridge (sheet 2), so a share count entered there is deducted as dollars. Self-check ⑳ raises an error when the line's evidence reads as a share count or the value equals `관측.우선주.주식수`, and a warning when the value is too large to be the preferred amount, but it cannot catch every case. Write it in the money unit of the assumptions file (the filed amount divided by `메타.환산배율`, like the other money lines) and choose the treatment in `구조.가치조정.우선주`: `없음` (no preferred stock) 98 = 0; `시가차감` (deduct at market value) 98 = preferred shares x preferred price / `메타.환산배율`; `부채성` (redeemable or classified as debt) put the amount in interest-bearing debt and 98 = 0; `지분동등` (economically equal to common, such as convertible preferred) 98 = 0 and put the common-equivalent share count in line 956. Record the preferred share count and price in `관측.우선주` (`주식수`, `종가`, `출처`, `기준일`). A2 reads the preferred carrying amount. It looks for the balance-sheet tags listed under `우선주태그` in `스크립트/sec_원천문턱.json` (PreferredStockValue and related names), and when one has a nonzero value in the financial data date column it records the amount in `_raw/원천_조립.json` under `우선주` as a candidate (tag, values by column and, when filed, the common-equivalent dilutive share count from the tags under `우선주전환주식수태그`). It does not copy the amount to line 98, because line 98 depends on the treatment. It raises a source question for line 98 instead, shown in the hand-off ledger (`넘긴몫.py --보기`) until line 98 has a value and its evidence, and self-check ⑳ warns while A2 shows preferred stock, line 98 is 0 and the treatment is `없음`. A2 also raises that question, even with line 98 at 0, when the filing carries only a preferred signal: a preferred share count (`우선주주식수태그`), cash from issuing preferred stock (`우선주발행태그`) or preferred dividends (`우선주배당태그`), and ⑳ warns while line 98 is 0 and no treatment is chosen. The tag list is a setting in that file, not in the code, and a filer can tag its preferred stock under a name the list does not have: read the balance sheet and the equity note before choosing `없음`.
-- Then run `python -X utf8 스크립트/공시채움.py 가정_<TICKER>.json --적기` once. It fills, by rule, the lines the copy leaves empty: step ⑤-1 takes US shares issued and treasury shares (lines 95 and 96) from the A2 share rows, and other steps fill depreciation (77, 78), lease lines (39, 47), single-segment revenue (86) and the non-controlling interest rate (220). The chain's `사이채움` stage runs only step ⑦, so it does not do this. Without these two steps the engine stops on an empty line 95.
-- Self-check 63 closes the delivery gate until the latest earnings material has been read in full. The chain's `IR` stage runs `python -X utf8 스크립트/IR묶음.py 받기 --가정 가정_<TICKER>.json`, which saves the 8-K Item 2.02 exhibits (press release, shareholder letter, slides) of the financial data date's quarter to `_raw/IR/<date>/`. The earnings call transcript is not downloaded by any tool. Read the full transcript and record it with `python -X utf8 스크립트/IR묶음.py 전사 --가정 가정_<TICKER>.json --파일 <transcript.txt> --출처 <URL>` when the site allows a plain download, or with `--출처 <URL> --글자수 <characters without spaces> --화자수 <speakers> --질의응답 예` after reading it in a browser (`--분기 직전` records the previous quarter's call, which the check asks for as a warning). A transcript under 12,000 characters counts as a summary and does not pass. If the company held no call, run `python -X utf8 스크립트/IR묶음.py 해당없음 --가정 가정_<TICKER>.json --까닭 "<reason, at least 10 characters>"`. The tool checks that record against the saved press release, the same 8-K body, saved web material and the reason itself, and refuses it (exit code 1) when one of them has a sentence about a call being held. If the company held a call but no transcript can be obtained, add `--콜있음`: the record then says "call held, transcript not read" and the check raises a warning instead of passing silently. A no-call record already written that conflicts with a filed call sentence is an error for the current quarter and a warning for the previous quarter. When the material and the transcript are read, run `python -X utf8 스크립트/IR묶음.py 읽음 --가정 가정_<TICKER>.json --누가 본선 --메모 "<what changed in the assumptions>"`. `python -X utf8 스크립트/IR묶음.py 점검 --가정 가정_<TICKER>.json` shows what is still missing (exit code 0 when complete). A review comment does not close check 63.
-- When the financial data date (F) differs from the valuation date (T), the chain also runs `스크립트/사이자본거래.py` (dividends, repurchases and share issues between the two dates, from SEC filings) and its `사이채움` stage, which is step ⑦ of `스크립트/공시채움.py` (writes them to sheet 13 lines 131 to 135). If your chain does not list these steps, run them yourself before the workbook stages.
-- A line the tools could not verify stays blank and keeps the delivery gate closed. Close it by entering the value and starting the line's third evidence entry with `Human confirmed: <source>`, or `Confirmed none: <source>` when there was no event. The kit's own messages (the hand-off ledger `넘긴몫.py --보기`, self-check and the blank line's closing note) print the Korean marks `사람 확인: 출처` and `없음 확인: 출처`; they are the same marks (`출처` = source) and either language closes the line. Replace `출처` or `<source>` with the real source (a document type, date, page, accession number or filing name): a placeholder such as `source`, `N/A`, `TBD` or a pending word does not close it. The source is also refused when it negates the mark or reads as a test entry (`NOT confirmed`, `not verified`, `unconfirmed`, `placeholder`, `not an observed fact`, `TEST ONLY`, `dummy`), and when it claims there was no event but hedges it (`may`, `might`, `could`, `likely`, `apparently`, `subject to change`; a quoted filing sentence and the month May do not count). The kit names the reason in Korean before the closing note: `적은 표지를 받지 않았다(…)` means "the mark you wrote was not accepted (…)", `표지를 부정하는 말 · 시험 표식` means "words that negate the mark or a test mark", and `없음 주장에 양태 낱말` means "a hedge word in a no-event claim". A source with a pending fragment is refused too: a bracketed `(tentative)`, `(interim)` or `(provisional)`, or `가확인` and `임시 확인` (tentatively confirmed); the kit prints `미결 토막 「…」 이 있어 출처로 받지 않는다`, which means "the source holds a pending fragment, so it is not accepted". `Confirmed none` is itself a no-event claim, so a hedge anywhere after it refuses the mark, and "no" followed by a noun such as items, dividends or repurchases counts as a no-event claim. A colon form such as `pending: none` is read as a heading and accepted. A closed value is still compared with the year-to-date value that ends at F: when it equals that value, or the closing text names a year-to-date period (`nine months`, `YTD`) or a period ending on or before F, `사이자본거래.py --닫힘견줌` prints a warning (`닫힘 경보`, closed-value warning). The line stays closed; check that the value belongs to (F, T]. These marks belong in the line's evidence entry. A reason given with `넘긴몫.py --사유 <key> "<reason>"` is checked differently: write what you decided and the source, because a reason that is only the mark can be refused for stating no decision.
-- The closing price stage (`주가`) is off by default; the chain runs only the index stage (`지수`). Turn it on with `python -X utf8 스크립트/회차실행.py 돌기 --가정 가정_<TICKER>.json --국가 US --단계 주가 --종목 <TICKER>`, which saves daily closes to `레터_주가.csv`. Then run the chain with `--종가 <close>`: the chain writes the valuation-date close to sheet 13 line 99 and matches it against `레터_주가.csv`. Without `--종가` line 99 stays blank and self-check ⑲ keeps the delivery gate closed.
-- Prices come from Alpha Vantage. Store the key once with `python -X utf8 scripts/preflight.py --save ALPHAVANTAGE_API_KEY` (`/preflight` item ⑪). The free key allows 25 requests a day; when it runs out the price and index stages stop without making up values. Try again the next day, or save daily closes you are allowed to use as `레터_주가.csv` and `레터_지수.csv` (`#` source lines, then `date,close`) and give the close with `--종가`.
-- The index stage runs only when the financial data date differs from the valuation date. When Alpha Vantage refuses it for the daily limit, the stage writes the day, its inputs (jurisdiction, both dates and the index setting) and the message to `_raw/지수받기/한도실패.json`. Later chain runs on the same day with the same inputs do not call Alpha Vantage again; they print the recorded failure. A new day or changed inputs call it again, and to retry on the same day you move that file out of `_raw/지수받기/`. Other failures (no key, network) are not recorded. The failure message is in Korean: `하루 한도(무료 키 25회)` means the daily limit of the free key (25 requests). A failed index stage does not close the delivery gate; it only leaves the market-move comparison without index data. The closing price stage keeps no such record and calls Alpha Vantage each time it runs. A successful index stage is remembered too (`_raw/지수받기/성공.json`): later chain runs on the same day with the same inputs do not call Alpha Vantage again while `레터_지수.csv` still holds the same number of rows.
-- Check ㉟ (review number R-69) raises one warning for each critical or high item in the contradiction ledger (`_raw/모순장부.json`, item IDs `M-…`). A one-line review comment in `검토의견.R-69` does not close these warnings, and a hand-off ledger reason (`넘긴몫.py --사유`) does not either. Close them item by item under `건별` (per item) in the same review comment, keyed by the ledger ID, with a status text of at least 10 characters (`장부건별.최소글자` in `스크립트/자체검사문턱.json`), for example `"검토의견": {"R-69": {"의견": "Ledger high items handled one by one", "근거": "_raw/모순장부.json", "작성일": "2026-12-06", "건별": {"M-06-5afd29": "Checked: row 37 FY2023A to FY2025A equals loans and notes payable on the 10-K balance sheet; kept", "M-04": "Resolved as a definition difference: cash capex 1,063 and PP&E change plus depreciation 655 differ by disposals and FX; the forecast uses the cash flow line"}}}`. The self-check names each item still missing in Korean: ``건마다 `검토의견.R-69.건별 = {"M-…": "처리 상태와 까닭"}` 을 적는다`` means "for each item write `검토의견.R-69.건별 = {"M-…": "status and reason"}`". The kit accepts a status text that states how the item ended: resolved against a named source, carried into a scenario, unverifiable with its cause, or kept under monitoring with what is watched. Put the status first: the kit reads the head of the text (the part before the first colon, semicolon or full stop, up to 60 characters; `장부건별열린꼴` in `스크립트/자체검사문턱.json`). A head that says the item is left open, open, pending, unresolved or not resolved (or 미해결, 보류, 남김, 그대로 둠) does not close the item unless resolved, reflected or accepted comes before that word, and the self-check prints ``건별 처리 상태가 열린 꼴(…)이다``, which means "the per-item status is an open form". The kit reads only the head, so "Checked; left open because …" still closes, and words outside that list (for example `on hold` or `TBD`) are not caught: do not use them for an item that is not finished.
-- Between the two dates `사이자본거래.py` also reads an ASR (accelerated share repurchase) final settlement in the financial date's quarterly report or an 8-K. It becomes an unverifiable candidate for lines 132 and 135 (shares received, and the cash when the sentence names it), put before the regular repurchase reason, and the lines stay blank until a person closes them. A business combination completed in (F, T] and its cash are kept as a reference event: a candidate change in net debt or non-operating assets that a person decides on. It does not touch lines 131 to 135.
-- For a company with a finance arm (captive finance), A2 fills empty debt lines 37, 38, 45 and 46 from the sum of the axis members in the saved XBRL instance (`차원차입` in `_raw/원천_조립.json`) and records the finance members' assets and debt under `금융부문`. DCF fit check 7 (`DCF적합성.py`) warns when the finance segment holds 20% or more of assets or 30% or more of debt, and self-check 51 lists it as R-167 (Korean `금융 부문 비중`). Whether to value the finance arm apart and where finance receivables and finance debt go on sheet 13 is a person's decision. When a balance sheet subtotal leaves 1% of total assets or more unallocated, A2 raises a source question for each large unused balance sheet line, with the filed amount. A reason for a source question whose amount (with a unit) matches no filed amount raises a reason warning (`까닭경보`) in the hand-off ledger but does not stop the close.
-- Self-check 71 reads the cash adjustment mark in the notes of WACC basis 10 (`WACC근거.10`): `cash adjustment done` or `cash-adjusted` (Korean `현금 보정 마침`) when the unlevered beta already carries the cash adjustment, `before cash adjustment` or `not cash-adjusted` (`현금 보정 전`) when it does not. The forms are `현금보정표지꼴` in `스크립트/자체검사문턱.json`.
-- The closed-value check also reads a one-quarter period. A closing text that names a three-month period ending on or before F (`three months ended August 2, 2026`) raises the closed-value warning. So does a text that names F's own quarter (`in the third quarter`, `in Q3`), or a value equal to the value of F's quarter, when the text has no (F, T] date or declaration word (`payable`, `of record`, `today declared`); a text that cites only an 8-K declaration is not compared with that value. The warning now reaches self-check ⑳ (one warning per line), the hand-off ledger and the delivery gate. The ledger holds a critical line keyed `사이닫힘값:<line>:<value>`; a changed value opens a new line. Correct the valuation-date value to the between-dates value or, when the value is right, close the line with `넘긴몫.py --사유 사이닫힘값:<line>:<value> "<source and the period the value covers>"`. That reason also moves the self-check ⑳ warning to the list. The gate's fix hint says this in Korean: `사이닫힘값 줄(13번 N)은 사람이 닫은 값이 (재무기준일, 평가기준일] 값이 아닐 수 있다는 경보다` means "the closed-value line for line N warns that a value a person closed may not belong to (financial data date, valuation date]". In the closing mark, `no` or `zero` followed by any word is a no-event claim, `to our knowledge`, `we believe`, `we think` and `reportedly` are hedges, `next week` and `next month` are pending words, and a hyphen or dash may stand in for the colon (`pending - none`).
-- Between the two dates the kit also reads a passive dividend declaration (`a quarterly dividend of $1.62 per share was declared`, as in a 10-Q subsequent event note) and dates a `today declared` press release by its header date. When an ASR candidate and an unverifiable regular repurchase stand together on lines 132 and 135, the evidence cell opens with one summary of both (`Summary: …` in the English workbook), so the 300-character cut keeps the regular repurchase basis.
-- The hand-off ledger reads a reason (`넘긴몫.py --사유`) clause by clause and judges each clause about this line by how it ends. A clause that ends open (in progress, waiting, future, obligation, condition, hedge, question, not finished), such as `still under review`, `the auditor disagrees`, `we will confirm next week` or `which may change`, refuses the reason. A clause that names a disagreement passes when it says there is none (`no disagreement`) or when a later clause says how it ended (`It was resolved on 2026-11-20 at 46 days`); `the disagreement remains` refuses. A reply or consent word closes when it is used as a received fact, a date or a source (`per the company reply dated 2026-11-20`, `consent obtained`, `no reply needed`) and stays open when the reply has not come (`no reply received`). Clauses whose subject is another row (`row 37 is still under review`) or a source document are left out. Write the decision in finished form with its source; if the decision is not made, leave the line open. The kit prints the refusal in Korean: `마디가 끝나지 않은 서술(…)로 … 결정이 아직 열려 있습니다` means "the clause ends unfinished, so the decision is still open", and `이견 「…」 을 적고 그 뒤에 이견을 받는 끝남 마디(…)가 없습니다` means "the reason names a disagreement and no later clause says how it ended". The forms are `넘긴몫까닭경보.가림.마디끝` in `스크립트/자체검사문턱.json`. Self-check ⑭ likewise refuses an effective tax rate reason whose fourth entry ends open (`awaiting`, `once received`, `in progress`, a bracketed `(tentative)` or `[TEST]`; forms `세율까닭열림꼴`). When two linked run folders share a name, the ledger's link notice and warning carry each run's assumptions fingerprint head and ledger time (`가정 지문 …, 장부 작성 …`).
-- A reason for a source question that carries a filed amount is checked against sheet 13 at the valuation-date column: `moved to row N` (put, placed, added or included in row N) is refused when row N holds less than the filed amount, and `not put in any row` is refused when a row already holds that amount; `left out of the model` passes when the row is an explicit exclusion. When finance receivables stay outside the bridge while finance debt stays in interest-bearing debt, the ledger raises a reason warning, and DCF fit check 7 raises a finance asymmetry warning (R-167) when the share of finance debt in interest-bearing debt exceeds the share of finance receivables in the bridge by 0.3 or more (`금융비대칭몫` in `스크립트/sec_원천문턱.json`). For a balance sheet with no current subtotals A2 compares total assets and total liabilities with all detail rows, and reads extension tags and dimensional facts of the filed balance sheet (inline XBRL) as unallocated source question candidates, marked as finance receivables or debt when the name looks like one. Values are not moved; a person decides the row. A 52/53-week company whose older 10-K balance dates are calendar month-ends is now recorded from the latest run of year ends on one weekday (at least three years). The earnings call check also reads call sentences such as `investor earnings call` and `4Q 2026 Earnings Call` in an 8-K Item 7.01 or EX-99.2, so a no-call record conflicts with them.
-- A value on lines 131 to 135 that a person changed by hand is now checked like a hand-closed line even when no unverifiable event touched it: when the valuation-date value differs from the between-dates output, when the `[Default]` mark the tool left is changed, or when the third evidence entry carries a hand-close mark. Close it with `Human confirmed: <source>` in the third entry (or `Confirmed none: <source>` with the value 0). Self-check ⑳, the hand-off ledger (key `사이확인불가:<line>`) and the gate print the head `사람이 바꾼 사이 자본거래 값이 사람닫음 표지로 닫히지 않았다: 13번 N`, which means "a between-dates value a person changed is not closed with a hand-close mark: line N". A `Confirmed none` mark on a nonzero value is refused (`없음 표지 「…」 인데 기준일 열 값이 … 이다` means "a none mark, but the valuation-date value is …"). A no-event claim must name an event (`no buybacks`, `no dividends declared`; `no change in policy` alone does not close the line), and a claim that also says an event took place (`approved`, `declared`, `repurchases of 1M`) does not close it: the kit prints `없음 주장이 사건(…)에 대한 것이 아니라` ("the no-event claim is not about an event") and `없음 주장과 함께 사건 「…」 이 있다고 적어` ("the text says an event took place next to the no-event claim"). A clause of the source that ends open is refused with `마디 「…」 끝이 열림` ("the clause … ends open"); a document described in a relative clause (`a plan which may be used`) is not a hedge.
-- The closed-value check reads `three months ended D` as the quarter of F when the period starts before F, even if D is after F, does not count a date after `ended` or `through` as an (F, T] mark, and reads year-to-date words as arithmetic when the closing text names a date range that starts after F (`covers August 3 to November 1, 2026`). A `--사유` reason on a `사이닫힘값` line that names only periods ending on or before F is refused: `사유가 재무기준일 … 이하 기간만 적었다` means "the reason names only periods on or before the financial data date". Name the (F, T] period or date (declaration, record or payment date, or a range that starts after F), or say that the earlier value stands in for it (`upper bound`, `as a proxy`, `(F, T] amount not filed`). The kit also reads a record date written as `holders … at the close of trading on` and an `announced today … has declared` release dated by its header. When a periodic report says an authorization was fully used in a month after F, the line 132 reason carries a candidate (the authorization total less the repurchases up to F) as text only (`Candidate (reference only, not entered as a value)` in the English workbook); it does not hold when part of the authorization was used before the year-to-date period began.
-- The hand-off ledger closes a disagreement only with a clause about this line (another row, `only` or `partly` does not close it), keeps `once received`, `upon receipt` and a reply due date open, reads text in brackets as its own clause, reads business facts in progress (`receivables continue to grow`) as reasons rather than open decisions, reads `does not agree` as a disagreement, and accepts `withdrew the objection`, `which was pending, has concluded` and `this row is final`. Amounts in an English reason are matched to the cited note (from `NOTE 1:` to the next note) or to the companyfacts value with the same tag and year. A source question accepts `Added to row N` and `not put in any row` as decisions, and `left out` for debt is refused when that amount is in no row, unless finance debt and finance receivables are both left outside the bridge. A2 prefers 10-K and 10-Q facts over DEF 14A and S-8 facts for the same date, reads company extension axes for debt, and raises a source question when a line jumps five times or more between columns while the filings disagree. The finance asymmetry check is measured both ways, and for a company with a finance segment the R-165 and R-167 signals carry a fingerprint (`(의견에 적을 수: …)` means "can be written in the review opinion: …") that the review opinion quotes to close them. Self-check ⑭ reads open forms outside the first two entries with the ledger's clause rules. The link notice names the fingerprint of the assumptions file (`가정 파일 지문`) and the warning the fingerprint written in the ledger and result files (`장부 · 결과 파일에 적힌 가정 지문`).
-- A `Confirmed none` claim (value 0) on a line where the tool raised an unverifiable event is now matched to that event. It is refused when the tool read an (F, T] event amount for the line (`없음(0)으로 닫았는데 도구가 (F, T] 사건을 읽었다` means "closed as none (0), but the tool read an (F, T] event"), and otherwise it closes only when the text carries a mark that covers (F, T]: a range or a month that starts after F, a declaration or payment word, or an 8-K or press release dated after F. The quarterly report for F covers only up to F and is not such a mark (`없음 주장이 도구가 세운 확인 불가 사건(…)을 맞대지 않았다` means "the no-event claim does not answer the unverifiable event the tool raised"). A month whose first day is on or before F (`in October 2026` when F is October 2) and a later quarter name without a date (`fourth quarter`) are not marks. The line stays open in self-check ⑳, the hand-off ledger and the gate.
-- A hand-close mark now closes only a no-event claim or a source that confirms the value. A source that says an event was decided (`dividend declared`, `buyback approved`, `결의함` meaning "resolved") is refused even with a value, while `paid` can confirm a value. Hearsay (`as management said`, `IR told us`), an unfinished check (`not finished`, `incomplete`, `yet`, so `no buybacks as yet` is refused too) and an exception or future condition (`other than`, `except`, `for now`, `is expected`) are refused wherever they stand. A modal verb inside quotes (`"may" be declared`) is not a decision. The kit prints `사건 「…」 이 있다고 적어` ("says the event … took place"), `전언` (hearsay), `끝나지 않은 확인` (unfinished check), `예외 · 앞날` (exception or future) and `끝나지 않은 서술` (an unfinished clause, judged with the hand-off ledger's clause rules). Self-check ⑳ and the ledger now print an open line's value with `닫는 표지 없음` ("no closing mark") or `적은 닫는 표지를 받지 않음` ("the closing mark written was not accepted"), and `엔진은 이 값 … 을 그대로 이월 다리에 쓰는데 사람이 닫지 않은 값이다` means "the engine uses this value in the bridge although no person closed it"; only a blank line says `엔진은 빈칸을 0 으로 읽어` ("the engine reads the blank as 0").
-- A `--사유` reason on a `사이닫힘값` line is accepted only when it names an (F, T] date or period or says that the earlier value stands in as a proxy or upper bound. A quarter name (`third quarter`, `Q3`, `3Q`, `quarter ended`), a range that starts on or before F and a reason with no period (`per the 10-Q`) are refused: `분기 이름 「…」 은 (F, T] 표지가 아니다` means "a quarter name is not an (F, T] mark", `범위 「…」 가 재무기준일 이하에서 시작한다` means "the range starts on or before the financial data date", and `사유에 (재무기준일 …, 평가기준일 …] 기간 · 날짜가 없다` means "the reason names no date or period between the two dates". The closed-value check now also compares a hand-closed value with the year-to-date and quarterly values of periods that ended before F (up to 370 days before, `F앞값일` in `스크립트/사이자본거래문턱.json`) when the value is that value rounded to its own digits (`값 = F 앞 기간 값` means "the value equals the value of a period before F"), reads `quarter ended F`, and does not read a bracketed date without an event word or a cover page share date as an (F, T] mark. This comparison needs a fresh `사이자본거래.py` run; an older `_raw/사이자본거래.json` has no such values.
-- The hand-off ledger closes a disagreement with a lone resolving clause (`it was resolved`) only for the nearest disagreement before it, and reads account names in a resolving clause against the assumption row names, so a clause about another account does not close this line. A reply or dispute in progress (`reply "pending"`, `has not withdrawn`) stays open, `did not object` does not keep the line open, and after a past objection `fixed at X` alone is refused (`지난 반대 뒤 해소 마디가 없다` means "no clause resolves the past objection"). `agreed with the auditor at N days` is refused when N is not in the line's text, a number in a dropped draft tail is matched only with the source after it, and the ledger reads note heads such as `(23) Subsequent Event` and `12. Profit per share`. Self-check ⑭ judges the fourth entry of an effective tax rate reason with the same clause rules, accepts facts in progress or ahead (`the exemption continues`) and keeps `partly confirmed` open. A link notice that caught a run folder whose ledger and result files hold no assumptions fingerprint says so (`… 가정 지문이 없어 … 지문으로 확인하지 못했습니다` means "no assumptions fingerprint, so it could not be checked by fingerprint").
-- A2 raises a source question for a contingent consideration liability (from companyfacts and the fair value axis facts of the saved instance) when its valuation-date value is 1% of total assets or more, with the filed amount; in earlier columns only it adds a caution. A column jump question also stands when the tag chosen for a line differs between columns and the value jumps more than five times; the question is unnumbered (`열간 급변 N …`, a column jump on line N), so moving values with A2 does not close it and only a reason does. When finance debt and finance receivables are both taken out of the bridge, DCF fit check 7 warns when interest-bearing debt leaves out non-finance debt (`차입 누락`, share `차입누락몫` in `스크립트/sec_원천문턱.json`) and names the A2 source debt. A review opinion may write the R-165 and R-167 fingerprints in English as `Exclusion fingerprint <hex>` and `Finance fingerprint <hex>` (or `Financial fingerprint <hex>`; `지문영어낱말` in `스크립트/자체검사문턱.json`); a number without the hex is still refused. The driver source reads employee counts with the company name as subject and adds two groups in one sentence (hourly and salaried, full-time and part-time; `직원구분낱말` in `스크립트/동인원천문턱.json`).
-- A `Confirmed none` claim that cites a document is now matched to the documents filed between the two dates that `사이자본거래.py` saves (`사이문서` in `_raw/사이자본거래.json`: form, Item and event date, and for a saved 8-K its subject and period end). The claim is refused when the cited document records this line's event or the tool raised this line's unverifiable event from it (`없음 주장이 인용한 문서가 이 칸 사건을 적었다` means "a document the no-event claim cites records this line's event"), and when a cited 8-K is not evidence: an earnings release (Item 2.02) for a period that ends on or before F, an Item other than 7.01 or 8.01, an 8-K on another subject or filed before F, an accession number missing from the filing list, or a 10-Q cited as an 8-K (`없음 주장이 인용한 8-K 가 (F, T] 에 사건이 없다는 근거가 아니다` means "an 8-K the no-event claim cites is not evidence that there was no event between the two dates"). On a line where the tool raised no unverifiable event, another cited source such as the 10-Q still closes the line next to such an 8-K. A `Confirmed none` that sets to 0 an (F, T] event the tool entered from the filings ([Filing]) is reopened (`도구가 (F, T] 사건을 읽어 이 칸에 넣었다` means "the tool read an (F, T] event and entered it on this line"). The closing hint no longer offers the date of an 8-K after F as a way to close: the date of an earnings release or an officer 8-K is not evidence of no event.
-- A US between-dates output built by an earlier kit (`_raw/사이자본거래.json` without the keys in `미국산출필수키` of `스크립트/사이자본거래문턱.json`: values before F and the document list) is reported: `사이자본거래.py --닫힘견줌` ends with a finding (`옛 산출 경보`, old output warning), the hand-off ledger holds the critical line `사이미실행` (`사이 자본거래 산출이 옛 판이다` means "the between-dates output is an old version"), and self-check ⑳ and the gate stay closed until the between-dates stage runs again (`회차실행.py 돌기 --단계 사이,사이채움`). A refused `--사유` reason on a `사이닫힘값` line is now kept on that ledger line under `사유못닫음` (`사유` the reason, `까닭` the refusal, `시각` the time); a reason already accepted for the same key stays. When F's balance sheet has no dividends payable tag but the earlier annual report has one, the line 133 note reads `F 태그 없음` ("no tag at F") instead of "no balance at F". The hand-close decision forms add `approved maintaining … dividend` and `dividend of $X per share declared`; a no-event claim on a nonzero value is refused (`사건 없음을 적었는데 기준일 열 값이 …` means "says there was no event but the valuation-date value is …"); and hand close and self-check ⑭ judge open clauses with the same function as the hand-off ledger (`마디열림판정`) plus the extra open forms `열림판별덧꼴` (hearsay, `not finished`, a negated `yet`, `partly confirmed`, `confirmed except`).
-- A2 compares each column of a line filled from tags of different breadth with the broad tag and raises an unnumbered question when double counting and a missing item offset (`열마다 넓은 태그 상쇄`, broad tag offsets by column); a broad tag change that explains a subtotal gap is written as one assembly note. A column jump reason is matched to the current row value on sheet 13 and the question reopens when the value changes (`사유 못 닫음`, reason cannot close). A company without a finance segment axis whose finance receivable balances (installment, loan or device payment receivables) reach 1% of total assets gets a use question for them (`유동화차입표지`, `할부채권제외꼴` in `스크립트/sec_원천문턱.json`). Without a segment axis, the missing debt check (`차입 누락`) takes as its floor the surface debt less the amounts a person set apart on explicit exclusion or debt-like rows, and its warning head (`차입 누락(금융 차입 · 금융채권 비대칭)`, missing debt with the finance debt and receivables asymmetry) reaches the hand-off ledger line and the gate. Self-check ㉘ warns when indefinite-lived intangible assets (companyfacts `IndefiniteLived…` at the valuation date, such as spectrum licenses; `무기한무형` in `스크립트/자체검사문턱.json`) seem to sit in the amortisation base of line 18. The company type table adds US telecom words, a software type removed by financial ratios is not brought back by relative weight, and employee count sentences in the present tense (`has`, `employs`) are read last. A contradiction ledger status written as `resolved` (any case) is read as resolved and the original text is kept (`상태원글`).
-- Hand-off ledger reasons: `agreed with the auditor at N days` is refused whenever N is not the current value; hearsay such as `said in the call` stays open; a lone `it was resolved` with no disagreement before it stays open. Account names in a reason are matched to the other row names after removing spaces and a current or non-current qualifier: a name that equals another row or its component is another row, and a name that contains this line's name or that another row also holds is undecided. `the former` and `the latter` pick the earlier or later of two disagreements.
-- The optional memo (`scripts/build_en_letter.py`) states whether the delivery gate passed (open conditions are named in English), how many items are still open, which entries are TEST ONLY, and whether the earnings call transcript was read. A check 63 closed with `IR묶음.py 해당없음` (no call) or with a summary prints "earnings call transcript not read", and when the kit's call check finds a call sentence (in the saved earnings release, the same 8-K body, saved web material or the reason itself) the memo says the no-call record conflicts with the filing. A record made with `--콜있음` prints "earnings call held but the transcript was not read" with the filed call sentence. When the source assembly (`_raw/원천_조립.json`) records them, the memo also states how the model's column names map to the company's own fiscal year names (the model names a year by the calendar year in which it ends, so a 10-K's "fiscal 2025" ending in early 2026 is the `FY2026A` column), which reported years of a 52/53-week company had 53 weeks, and cash paid for business combinations inside the year-to-date column as filed (first from `사업결합.기준일누계` in the source assembly, which marks that cash as an acquisition candidate with a note and, at 0.1% of the last full year's revenue or more, a source question; the memo says whether the kit only marks the column or its acquisition size check lists it). When the source assembly records no 52/53-week year (an assembly made before integration-48) but the latest 10-K year ends in `_raw/companyfacts.json` fall on one weekday for at least three years (older facts can carry calendar month-ends), the memo reads the year ends from those facts with the kit's own rule, names the company fiscal year of the last reported column with its end date, and says the source assembly did not record the 52/53-week year. Without that information it writes none of these lines. A hand-closed line 131 to 135 that the closed-value check flags gets a line naming why (the year-to-date value or the value of F's quarter, or the period the closing text names). When that warning is closed in the hand-off ledger with `--사유`, the line says "closed by reviewer" and quotes the reason, so an open warning and a closed one read differently. A line changed by hand without an accepted hand-close mark reads "changed by hand but not closed with a hand-close mark", a refused hand-close mark names the kind of refusal in English, and a closed-value warning whose `--사유` reason the kit refused stays open and says why the reason was refused. A `Confirmed none` line that the kit reopens because the tool read an event on it reads "closed as none by hand but reopened by the kit" with the reason in English; a closed-value warning names the earlier period whose value the line equals; and a refused closed-value reason names the quarter name, the range that starts on or before F, or the missing period. A refused closed-value reason that the ledger keeps for the current value is quoted with its English refusal and time; a refusal kept for an earlier value is not written. A `Confirmed none` reopened because a cited document records the event, because a cited 8-K is not evidence, or because the tool had entered the event on the line says so in English, and an old between-dates output is named with the way to rebuild it. The memo also names a possible missing debt (DCF fit check 7) and indefinite-lived intangibles in the amortisation base (self-check 28) when the kit raises them.
+| Korean | English |
+|---|---|
+| `통과` / `미통과` | passed / not passed |
+| `오류` / `경보` | error / warning |
+| `미결` | open item |
+| `까닭` / `사유` | reason |
+| `고칠 자리` | where to fix |
+| `넘긴 몫` | hand-off items (for a person) |
+| `납품 관문` | delivery gate |
+| `확인 불가` | could not be verified |
+| `사람 확인: 출처` / `없음 확인: 출처` | `Human confirmed: <source>` / `Confirmed none: <source>` (either language closes a line) |
+| `가정` / `원천` / `근거` | assumptions / reported source rows / basis |
+| `비관` / `기준` / `낙관` | Bear / Base / Bull |
 
 ---
 
 ## Language
 
-- The workbook's sheet names, labels, formulas, dropdowns, check descriptions and the notes the kit's tools write are in American English. At workbook close the kit checks the exported workbook. The delivery gate (`납품관문`) does not pass while a cell still holds a Korean word, a cell differs from the kit's translation table, a link is broken, or the recalculated numbers differ from the internal copy.
-- Only kit file names, command flags and setting keys (`공시채움.py`, `--종가`) stay in Korean, and the check lists them by cell address. Any other Korean word left in a cell fails the check: text you write in Korean in the assumptions file, template guidance you leave unchanged and quotes from Korean source documents too (the failure names the kind). Write the assumptions file's prose in English.
-- The kit itself is not fully translated. Script names, command flags, assumption-file keys and most tool console messages are in Korean, and so is most of the kit's `CLAUDE.md`.
+- The workbook's sheet names, labels, formulas, dropdowns, check descriptions and the notes the kit's tools write are in American English. At workbook close the kit checks the exported workbook. The delivery gate does not pass while a cell still holds a Korean word, a cell differs from the kit's translation table, a link is broken, or the recalculated numbers differ from the internal copy.
+- Only kit file names, command flags and setting keys (`공시채움.py`, `--종가`) stay in Korean, and the check lists them by cell address. Template guidance you leave unchanged is exported in English. Korean you write yourself in the assumptions file, and quotes from Korean source documents, fail the check (the failure names the kind). Write the assumptions file's prose in English.
+- Most of the kit's `CLAUDE.md` is Korean; Claude reads it. Its first section is an English summary of what Claude does and where it stops.
 
 ---
 
 ## Reference Workbook Included
 
-- [`examples/NVIDIA_DCF_T1118_EN.xlsx`](examples/NVIDIA_DCF_T1118_EN.xlsx) — Complete 17-sheet English DCF valuation workbook from *Value Your Own Stocks (Second Edition)* (valuation date November 18, 2026; financial data date July 26, 2026).
+- [`examples/NVIDIA_DCF_T1118_EN.xlsx`](examples/NVIDIA_DCF_T1118_EN.xlsx): complete English DCF valuation workbook from *Value Your Own Stocks (Second Edition)* (valuation date November 18, 2026; financial data date July 26, 2026).
 
-### The 17 Sheets Produced by ADDER
+### The 18 Sheets Produced by ADDER
 
 | Tab | Sheet Name | Role |
 |---:|---|---|
+| 0 | `0. Summary` | One-page reader summary: value per share by scenario, what drives it, limits |
 | 1 | `1. Value_per_share` | Executive summary, Bear/Base/Bull value bridge, and key drivers |
 | 2 | `2. DCF` | FCFF projection, mid-year discounting, terminal value, and equity roll-forward |
 | 3 | `3. WACC_working` | Unlevered peer beta, synthetic credit spread, cost of equity, and WACC |
@@ -115,7 +281,7 @@ Open Claude Code and enter these two commands in order:
 | 9 | `9. NWC_working` | Working capital days (DSO, DIO, DPO), deferred revenue, and NWC investment |
 | 10 | `10. Tax_working` | Effective vs. marginal tax rate convergence, R&D amortization, and NOLs |
 | 11 | `11. NOA_working` | Non-operating assets, debt, leases, and equity bridge classifications |
-| 12 | `12. Assumptions_scenarios` | **Single input sheet** — Bear/Base/Bull assumptions, basis, and sources |
+| 12 | `12. Assumptions_scenarios` | **Single input sheet**: Bear/Base/Bull assumptions, basis, and sources |
 | 13 | `13. Source_financials` | Reported 10-K/10-Q statements with SEC accession numbers |
 | 14 | `14. Sensitivity` | Two-way WACC/growth/margin grids, Reverse DCF, and scenario waterfall |
 | 15 | `15. Checks` | Automated Integrity, Completeness, and Review checks |
@@ -131,7 +297,7 @@ Open Claude Code and enter these two commands in order:
   2. Inside each company working folder: `/adder:update` (updates kit scripts while preserving your assumptions, SEC filings, and `.xlsx` workbooks)
 - **Optional US Empirical Base-Rate Panel** (SEC Financial Statement Data Sets):
   ```bash
-  python -X utf8 scripts/base_rates.py --download --country US
+  python3 -X utf8 scripts/base_rates.py --download --country US
   ```
 - **Uninstall plugin**:
   ```text
