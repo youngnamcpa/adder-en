@@ -1,0 +1,78 @@
+{
+  "제목": "Preflight check",
+  "항목": {
+    "1": "Python",
+    "2": "requests · openpyxl",
+    "3": "Excel recalculation",
+    "4": "Excel application",
+    "5": "Letter video (browser · ffmpeg)",
+    "6": "DART API key",
+    "7": "SEC contact",
+    "8": "DART connection",
+    "9": "SEC connection",
+    "10": "DART MCP",
+    "11": "Base-rate panel",
+    "12": "Version",
+    "13": "Write access",
+    "14": "Law lookup (LAW_OC)",
+    "15": "Branch permissions (subagents)",
+    "16": "ECOS API key",
+    "17": "KOSIS API key",
+    "18": "ADDER hook (plugin)"
+  },
+  "상태말": {
+    "통과": "ok",
+    "미비": "missing",
+    "선택없음": "not installed (optional)",
+    "건너뜀": "skipped",
+    "보류": "later (deferred)",
+    "확인못함": "unverified"
+  },
+  "다음": {
+    "없음": "Next: nothing. Start with “value <company> for me”.",
+    "있음": "Next:"
+  },
+  "안내": {
+    "1": "Install Python 3.11 or later (python.org). You have to install it yourself.",
+    "2": "This Python lacks the required packages. Create the kit's own virtual environment, install the packages there and run this check again with that Python. Run the three lines below in order, as they are (no manual step).\n    {만들기}\n    {넣기}\n    {다시}\n  Do not pip install into the system or Homebrew Python (Homebrew blocks it). In Claude Code the ADDER hook finds this environment, so `python3` · `python` in this folder and the hooks all use that Python.",
+    "3": "With Excel: `{키트파이썬} -m pip install pywin32`. Without Excel: `{키트파이썬} -m pip install formulas` — used to recalculate workbook formulas.",
+    "3둘": "The three lines under ② also install formulas into the kit virtual environment (nothing else to run). To use Excel with pywin32, run `{가상파이썬} -m pip install pywin32` afterwards.",
+    "3가상": "This Python blocks pip installs (system or Homebrew Python). Create the kit virtual environment, install everything including formulas and run this check again with that Python. Run the three lines below in order, as they are.\n    {만들기}\n    {넣기}\n    {다시}",
+    "5": "Letter PDF and video need Edge or Chrome and ffmpeg (the letter text and HTML work without them).",
+    "6": "Only needed for Korean companies: a free OpenDART API key. Individuals get it right away.\n  1) opendart.fss.or.kr 2) top menu 「인증키 신청/관리」 → 「인증키 신청」 3) choose individual, enter e-mail, password, environment and purpose 4) the 40-character key arrives by e-mail.\n  Store it from a terminal with `python -X utf8 스크립트/준비점검.py --저장 OPENDART_API_KEY`. It is not shown on screen and is kept only in this computer's environment variables. Details: 시작하기_인증키.md",
+    "7": "For US companies the SEC asks for a contact: nothing to issue, no sign-up; your own e-mail address. Without it, overseas peers (SEC-filing comparable companies) are also left out when you value a Korean company (the valuation does not stop).\n  Store it with `python -X utf8 스크립트/준비점검.py --저장 SEC_CONTACT_EMAIL`. Details: 시작하기_인증키.md",
+    "8": "Cannot reach DART — see the cause below.",
+    "9": "Cannot reach SEC — see the cause below.",
+    "10": "Korean companies need the DART MCP connection. ADDER uses it to look up filings — add a DART MCP server (`dart`) to `.mcp.json` and restart Claude (see `.mcp.예시.json`).",
+    "11": "The base-rate panel is optional. With it, letters get “how did similar companies actually do” signals — `python 스크립트/기저율.py --받기`.",
+    "12": "A newer version exists — run `/plugin marketplace update adder-en`, then `/adder:키트갱신` in this folder.",
+    "12지문": "Judgment rule cards cannot find the release fingerprint (`배포지문.json`), so the rules will not close. Install the plugin (`/plugin install adder@adder-en`), or if you started with `--plugin-dir`, re-spread the kit into this folder from that plugin with `/adder:키트갱신`, then run this check again.",
+    "13": "Cannot write to this folder or the shared cache — reopen in a folder you can write to.",
+    "14": "To fetch tax tables and statute text from the Ministry of Government Legislation you need an OC value from open.law.go.kr: sign up → 「OPEN API 신청」 → approval by staff (1–2 days) → check it under 「API인증키관리」.\n  Store it with `python -X utf8 스크립트/준비점검.py --저장 LAW_OC`. Without it the kit uses the bundled tax tables and statute cache. Details: 시작하기_인증키.md",
+    "15": "Allow python execution, WebSearch and WebFetch in Claude settings (or permissions.allow in ~/.claude/settings.json). Branch subagents cannot show approval prompts and stop without these rules. You must change permission settings yourself.",
+    "16": "Bank of Korea ECOS key (optional) — ecos.bok.or.kr/api 「인증키 신청」. This version of the kit runs without it. `--저장 ECOS_API_KEY` · Details: 시작하기_인증키.md",
+    "17": "KOSIS key (optional) — kosis.kr/openapi 「활용신청」 (approved automatically). This version of the kit runs without it. `--저장 KOSIS_API_KEY` · Details: 시작하기_인증키.md",
+    "18": "The ADDER plugin hook that writes the branch launch ledger is off. Without it the run stops only at the final compile (조사관문), after every branch has run.\n  1) In Claude Code run `/plugin marketplace add youngnamcpa/adder-en` 2) `/plugin install adder@adder-en` (if already installed, enable adder in `/plugin`; if it is an old version, run `/plugin marketplace update adder-en`) 3) restart Claude Code and run this check again.",
+    "18확인못함": "Could not confirm that the ADDER plugin hook is on. Open `/plugin` in Claude Code and check that adder is installed and enabled. If not, enable it, restart Claude Code and run this check again."
+  },
+  "훅말": {
+    "건너뜀": "Run outside Claude Code, so the hook was not checked. Run this again inside Claude Code when you open a run",
+    "확인못함": "No value to identify this session (CLAUDE_CODE_SESSION_ID), so the hook could not be checked",
+    "통과": "on (the hook left a marker just before this check)",
+    "꺼짐": "off (the hook left no marker for this session when this check was called. Only runs that Claude calls through its Bash tool count. If you ran it with `!` or another shell, run `/preflight` again)"
+  },
+  "저장": {
+    "물음": "Paste the value and press Enter (empty = later): ",
+    "됨": "Saved ({곳}). Open a new terminal and restart Claude so the MCP picks it up.",
+    "보류": "Noted as “later” (deferred). You will be asked again the first time you value a company from that market.",
+    "꼴틀림": "Wrong format ({까닭}) — not saved."
+  },
+  "첫시작": [
+    "First time? Add your keys first. This computer has neither a DART API key nor an SEC contact.",
+    "  · Korean companies: OpenDART API key (free · individuals get it right away) → `python -X utf8 스크립트/준비점검.py --저장 OPENDART_API_KEY`",
+    "  · US companies: your own e-mail (nothing to issue) → `python -X utf8 스크립트/준비점검.py --저장 SEC_CONTACT_EMAIL`",
+    "  · Even if you only value Korean companies, without the SEC contact overseas peers (SEC-filing comparable companies) are left out. The valuation does not stop.",
+    "  · Where to apply, which menus, what to keep private: 시작하기_인증키.md in the kit folder",
+    "  · To do both later, run `python -X utf8 스크립트/준비점검.py --설치` and leave the values empty (recorded as “later”)."
+  ]
+}

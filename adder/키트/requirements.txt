@@ -1,0 +1,19 @@
+# ADDER(키트) 파이썬 패키지 — python 3.11 이상
+# 필수
+requests
+openpyxl
+xlrd
+# 선택 — 엑셀 수식 재계산: Windows + Excel 이면 pywin32, 엑셀이 없으면 formulas(준비점검 ③ 이 고른다)
+# pywin32; sys_platform == "win32"
+# formulas
+# 선택 — 한국IR협의회 리서치 보고서 받기(kirs_리포트.py): 사이트 인증서 사슬이 certifi 로 검증되지 않아 운영체제 저장소를 쓴다
+# truststore
+# 선택: PDF 글 뽑기(pdf글.py · IR묶음.py). 없으면 pdftotext 로 내려간다
+# pymupdf
+#
+# 키트 파이썬은 키트 전용 가상환경 ~/.dcf캐시/venv 하나다(이 컴퓨터에서 한 번 · 평가 폴더마다 다시 만들지 않는다).
+# 시스템 · 홈브루 파이썬에 pip install 하지 않는다(홈브루는 PEP 668 로 막는다). 준비점검 ② 가 빠지면 아래 세 줄을 이 컴퓨터의 경로로 찍는다
+#   python3 -m venv ~/.dcf캐시/venv
+#   ~/.dcf캐시/venv/bin/python -m pip install -r requirements.txt truststore pymupdf formulas
+#   ~/.dcf캐시/venv/bin/python -X utf8 스크립트/준비점검.py
+# 윈도우는 ~/.dcf캐시/venv/Scripts/python.exe. 클로드코드에서는 ADDER 훅이 이 가상환경을 찾아 python3 · python 명령과 훅이 모두 그 파이썬으로 돈다

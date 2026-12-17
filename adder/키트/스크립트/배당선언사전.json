@@ -1,0 +1,10 @@
+{
+ "_설명": "사이자본거래.py 미국 판의 배당 선언 읽기 사전. 8-K · 보도자료 문장 가운데 확정 선언이 아닌 정책 · 조건 문장을 가른다. 도구는 이 파일만 읽고 값을 스스로 바꾸지 않는다. 바꾸면 개정이력에 날짜 · 무엇 · 왜를 적는다. 회사 · 업종 이름은 없다",
+ "조건어": {
+  "값": ["subject to", "expects", "expected to", "intends", "intend to", "anticipates", "plans to", "if approved", "if declared", "may pay", "would pay", "future dividends", "dividend policy"],
+  "뜻": "선언 문장(선언 동사 앞뒤 같은 문장)에 이 말이 들면 확정 선언이 아니다. 사건으로 만들지 않는다. 대소문자 무시 · 낱말 경계"
+ },
+ "개정이력": [
+  {"날": "2026-12-13", "무엇": "처음 정함", "왜": "「will pay」 꼴을 넓히자 정책 문장(expects … subject to Board approval) · 조건 문장(If approved …)이 선언으로 읽혔다"}
+ ]
+}

@@ -1,0 +1,62 @@
+{
+  "description": "ADDER branch launch ledger and kit Python. The hooks run with the kit Python (키트파이썬.sh, the kit virtual environment first); in a shell without sh (Windows PowerShell) they fall back to python. The ledger hook always exits 0, so it never runs twice. At session start it writes a PATH line so Bash commands in the valuation folder use the same Python. Only inside a valuation folder, it records subagent starts and stops and changes to branch outputs in _raw/_발동장부.jsonl, and refuses calls in which the main session writes branch outputs or the ledger itself.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/키트파이썬.sh\" 환경 || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/키트파이썬.sh\" 훅 || python -B -X utf8 \"${CLAUDE_PLUGIN_ROOT}/키트/스크립트/발동장부.py\" 훅",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Agent|Task|Write|Edit|MultiEdit|NotebookEdit|Bash)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/키트파이썬.sh\" 훅 || python -B -X utf8 \"${CLAUDE_PLUGIN_ROOT}/키트/스크립트/발동장부.py\" 훅",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/키트파이썬.sh\" 훅 || python -B -X utf8 \"${CLAUDE_PLUGIN_ROOT}/키트/스크립트/발동장부.py\" 훅",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/키트파이썬.sh\" 훅 || python -B -X utf8 \"${CLAUDE_PLUGIN_ROOT}/키트/스크립트/발동장부.py\" 훅",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
